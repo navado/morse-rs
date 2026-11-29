@@ -9,3 +9,6 @@ pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
 
 mod frontend;
 pub use frontend::{envelope, find_carrier, find_carrier_with, Carrier, Envelope, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ};
+
+mod detector;
+pub use detector::{detect, merge_glitches, KeyEvent};
