@@ -1,0 +1,25 @@
+[package]
+name = "morse-decoder"
+description = "Morse decoder pipeline: ingest, front end, detector, timing, lookup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+morse-core.workspace = true
+hound.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+morse-synth.workspace = true
+tempfile.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "decode"
+harness = false

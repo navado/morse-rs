@@ -1,0 +1,8 @@
+//! Batch Morse decoder. One module per pipeline stage; each stage is a pure
+//! function so the streaming decoder (M3) can wrap them with state.
+
+mod ingest;
+mod types;
+
+pub use ingest::read_wav;
+pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
