@@ -6,3 +6,6 @@ mod types;
 
 pub use ingest::read_wav;
 pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
+
+mod frontend;
+pub use frontend::{envelope, find_carrier, find_carrier_with, Carrier, Envelope, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ};
