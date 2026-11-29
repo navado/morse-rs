@@ -1,0 +1,12 @@
+[package]
+name = "morse-core"
+description = "Shared types, code tables and timing model for the Morse decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+rand.workspace = true
+rand_distr.workspace = true

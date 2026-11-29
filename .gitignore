@@ -1,0 +1,7 @@
+/target
+/data/
+/out/
+*.wav
+*.y4m
+!datasets/**
+.DS_Store

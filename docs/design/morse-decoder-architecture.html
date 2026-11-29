@@ -1,0 +1,638 @@
+<title>Morse Decoder Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: technical design doc. Narrow reading column, sticky contents rail on wide screens, stage cards in a grid, catalog tables scroll on their own. */
+:root {
+  --bg: #f4f6f7;
+  --surface: #ffffff;
+  --fg: #15202a;
+  --muted: #586774;
+  --line: #d6dde2;
+  --accent: #0a6a86;
+  --accent-soft: #e2eff3;
+  --signal: #c9741f;
+  --high: #b83a26;
+  --med: #9a6d00;
+  --low: #2f7d4f;
+  --code-bg: #eef2f4;
+  --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "IBM Plex Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1418; --surface: #151d23; --fg: #e2e9ed; --muted: #94a3ae; --line: #29353e;
+    --accent: #5ab8d3; --accent-soft: #16303a; --signal: #ef9f4c;
+    --high: #f07a63; --med: #dfb44b; --low: #6ec890; --code-bg: #1b252c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1418; --surface: #151d23; --fg: #e2e9ed; --muted: #94a3ae; --line: #29353e;
+  --accent: #5ab8d3; --accent-soft: #16303a; --signal: #ef9f4c;
+  --high: #f07a63; --med: #dfb44b; --low: #6ec890; --code-bg: #1b252c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 15.5px; line-height: 1.6; }
+.wrap {
+  max-width: 1180px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+  display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 48px;
+}
+@media (max-width: 900px) { .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; } nav.toc { position: static !important; } }
+nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); align-self: start; font-size: 13.5px; }
+nav.toc .label { font-family: var(--f-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; counter-reset: s -1; }
+.decisions { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.dec { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 4px; align-content: start; }
+.dec .topic { font-family: var(--f-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--low); }
+.dec b { font-weight: 600; }
+.dec p { margin: 0; font-size: 14px; color: var(--muted); }
+nav.toc li { counter-increment: s; }
+nav.toc a { color: var(--fg); text-decoration: none; display: block; padding: 2px 0 2px 10px; border-left: 2px solid var(--line); }
+nav.toc a::before { content: counter(s) "  "; font-family: var(--f-mono); color: var(--muted); font-size: 12px; }
+nav.toc a:hover, nav.toc a:focus-visible { border-left-color: var(--accent); color: var(--accent); outline: none; }
+main { min-width: 0; display: grid; gap: 56px; }
+header.doc { display: grid; gap: 14px; }
+.eyebrow { font-family: var(--f-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: clamp(30px, 4.4vw, 44px); letter-spacing: -.01em; }
+h2 { font-size: 26px; }
+h3 { font-size: 17px; }
+section { display: grid; gap: 18px; scroll-margin-top: 24px; }
+section > p, header.doc > p, .prose { max-width: 70ch; margin: 0; }
+.sec-num { font-family: var(--f-mono); color: var(--muted); font-size: 14px; font-weight: 400; margin-right: 10px; }
+code, .mono { font-family: var(--f-mono); font-size: .9em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre.code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; font-family: var(--f-mono); font-size: 13px; line-height: 1.55; margin: 0; }
+.meta-row { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: var(--f-mono); font-size: 12.5px; color: var(--muted); }
+.meta-row b { color: var(--fg); font-weight: 500; }
+
+/* timing strip */
+.strip-box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: grid; gap: 10px; }
+.strip { display: flex; height: 22px; width: 100%; overflow: hidden; border-radius: 3px; background: var(--code-bg); }
+.strip span { display: block; height: 100%; }
+.strip .on { background: var(--signal); }
+.strip-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.strip-legend .sw { display: inline-block; width: 10px; height: 10px; background: var(--signal); border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.strip-chars { display: flex; font-family: var(--f-mono); font-size: 11px; color: var(--muted); }
+.strip-chars span { overflow: hidden; white-space: nowrap; }
+
+/* tables */
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { font-family: var(--f-mono); font-size: 11.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--code-bg); white-space: nowrap; }
+td.k { font-weight: 600; white-space: nowrap; }
+td ul { margin: 0; padding-left: 18px; }
+.num { font-variant-numeric: tabular-nums; font-family: var(--f-mono); font-size: 13px; }
+
+/* risk pills */
+.pill { display: inline-block; font-family: var(--f-mono); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.high { color: var(--high); } .pill.med { color: var(--med); } .pill.low { color: var(--low); }
+.stage-tag { font-family: var(--f-mono); font-size: 12px; color: var(--accent); white-space: nowrap; }
+
+/* stage cards */
+.stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.stage { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.stage .head { display: flex; align-items: baseline; gap: 10px; }
+.stage .id { font-family: var(--f-mono); font-size: 12px; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 4px; }
+.stage p { margin: 0; font-size: 14px; }
+.io { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; font-family: var(--f-mono); font-size: 12px; }
+.io dt { color: var(--muted); }
+.io dd { margin: 0; overflow-wrap: anywhere; }
+.stage ul { margin: 0; padding-left: 18px; font-size: 13.5px; }
+
+/* diagram */
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; }
+.diagram pre.mermaid { margin: 0; display: flex; justify-content: center; }
+
+/* approach comparison */
+.cols3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.opt { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: grid; gap: 8px; align-content: start; }
+.opt.pick { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.opt .tag { font-family: var(--f-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.opt.pick .tag { color: var(--accent); }
+.opt ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.opt p { margin: 0; font-size: 14px; }
+
+.callout { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 6px 6px 0; max-width: 78ch; }
+.callout p { margin: 0; }
+
+ol.phases { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; counter-reset: p; }
+ol.phases li { counter-increment: p; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+ol.phases li::before { content: "M" counter(p, decimal); font-family: var(--f-mono); color: var(--accent); font-weight: 500; }
+ol.phases li > div { min-width: 0; }
+ol.phases b { display: block; }
+ol.phases span { color: var(--muted); font-size: 14px; }
+
+.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.q { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 6px; align-content: start; }
+.q .topic { font-family: var(--f-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+.q p { margin: 0; font-size: 14px; }
+.q .why { color: var(--muted); font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<div class="wrap">
+  <nav class="toc" aria-label="Contents">
+    <div class="label">Contents</div>
+    <ol>
+      <li><a href="#decisions">Decisions</a></li>
+      <li><a href="#problem">Problem</a></li>
+      <li><a href="#unknowns">Unknowns</a></li>
+      <li><a href="#pipeline">Pipeline</a></li>
+      <li><a href="#modules">Module contracts</a></li>
+      <li><a href="#streaming">Streaming</a></li>
+      <li><a href="#sessions">Session state</a></li>
+      <li><a href="#catalog">Problems &amp; fixes</a></li>
+      <li><a href="#approach">Approach</a></li>
+      <li><a href="#eval">Evaluation</a></li>
+      <li><a href="#phases">Milestones</a></li>
+      <li><a href="#questions">Open questions</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="doc">
+      <div class="eyebrow">Design draft · v0.9 · 29 Nov 2026</div>
+      <h1>Morse Decoder: problem analysis and pipeline architecture</h1>
+      <p>We take an audio or video file that contains a Morse signal of unknown length, speed, keying style, carrier and language, and return the decoded text. A second entry point accepts a byte buffer in chunks and emits text incrementally. This page breaks the problem into independent stages with typed contracts, lists what goes wrong at each stage, and records the decisions still open.</p>
+      <div class="meta-row">
+        <span>Input <b>file | stream buffer</b></span>
+        <span>Output <b>text + segments + metadata</b></span>
+        <span>Status <b>requirements complete, ready for M1</b></span>
+      </div>
+    </header>
+
+    <section id="decisions">
+      <h2><span class="sec-num">0</span>Decisions so far</h2>
+      <div class="decisions">
+        <div class="dec"><div class="topic">Sources · decided</div><b>Every source type</b><p>Clean tones, real radio recordings, video light flashes, video soundtracks, and keyboard taps in two styles: one key held for the element length (straight key), or two keys for dit and dah driving an iambic keyer emulation. The keyer plays a sidetone, so iambic input decodes as an ordinary tone.</p></div>
+        <div class="dec"><div class="topic">Alphabets · decided</div><b>All known tables</b><p>Latin and its extensions, Cyrillic, Greek, Hebrew, Arabic, Persian, Wabun, SKATS, plus related variants (see the coverage table in section 4). Alphabet can switch inside one message.</p></div>
+        <div class="dec"><div class="topic">Core · decided</div><b>Rust core, C ABI</b><p>Hosts: Python, iOS/Android, browser (WASM), server and CLI. Details in section 7.</p></div>
+        <div class="dec"><div class="topic">Streaming · decided</div><b>Raw PCM and frames, near real-time</b><p>Characters within about 200 ms of the letter gap. Compressed formats are decoded only on the file path.</p></div>
+        <div class="dec"><div class="topic">Live capture · decided</div><b>Live audio and video, 30 s rolling window</b><p>An optional capture module feeds microphone and camera into the stream decoder and keeps the last 30 seconds for re-decoding. Text older than the window is final.</p></div>
+        <div class="dec"><div class="topic">Size · decided</div><b>Small core + language packs</b><p>Core of 1–2 MB with ITU Latin built in. Other tables and language models download on demand, about 50–300 KB each.</p></div>
+        <div class="dec"><div class="topic">Code packs · decided</div><b>Packs for compact codes</b><p>Q codes, Z codes, CW abbreviations, ham exchanges and national equivalents (e.g. Cyrillic Щ-codes) ship as packs, same mechanism as languages.</p></div>
+        <div class="dec"><div class="topic">Signals · decided</div><b>Channel mode</b><p>Decode <code>all</code> signals, the <code>strongest</code>, or <code>top_n(N)</code>, with a minimum SNR.</p></div>
+        <div class="dec"><div class="topic">Runtime · decided</div><b>Fully offline, fastest practical</b><p>No network in the core. Speed targets set from benchmarks, not guessed up front.</p></div>
+        <div class="dec"><div class="topic">Accuracy · decided</div><b>Under 1 % CER, envelope accepted</b><p>Under 1 % at SNR ≥ 6 dB, jitter ≤ 25 %, alphabet locked; under 5 % from 0 to 6 dB; best effort below. Starting point, revisited after benchmarks.</p></div>
+        <div class="dec"><div class="topic">Code meanings · decided</div><b>English meanings for now</b><p>Token meanings ship in English. The pack format keeps a locale field so translations can be added later without a format change.</p></div>
+        <div class="dec"><div class="topic">Data · decided</div><b>Public + synthetic, own recordings held out</b><p>Train and tune on synthetic and public data; your recordings stay a test set the system never learns from.</p></div>
+        <div class="dec"><div class="topic">Device floor · decided</div><b>Low floor, auto-adjusting</b><p>2021 mid-range Android, iPhone XR/XS, Chrome and Safari 16.4+ single-thread WASM with SIMD. A start-up speed test picks the preset; it steps down when the device heats up. File decoding always uses <code>accurate</code>.</p></div>
+        <div class="dec"><div class="topic">Sessions · decided</div><b>Save and resume decoder state</b><p>A session can be snapshotted and resumed later with its learned probabilities: speed, carrier, alphabet and language beliefs, recent text context.</p></div>
+      </div>
+      <div class="callout"><p>The slowest host sets the real-time budget: single-threaded WASM and mid-range phones. Every stage on the streaming path has to fit there.</p></div>
+      <div class="callout"><p>Two of these pull against each other. Near real-time output needs the alphabet early, but telling alphabets apart needs several words of evidence. The design emits raw code groups and provisional characters at once, then sends one <code>revise</code> event when the alphabet locks. A caller-supplied alphabet hint removes the delay.</p></div>
+    </section>
+
+    <section id="problem">
+      <h2><span class="sec-num">1</span>Problem</h2>
+      <p>Morse is on/off keying with a strict relative timing grammar. Everything is measured in <b>units</b>, where one unit is the length of a dit. Absolute speed is not known in advance, so the decoder must learn the unit length from the signal itself.</p>
+      <div class="strip-box" aria-label="Timing of the text CQ DE as Morse units">
+        <div class="strip" id="strip"></div>
+        <div class="strip-chars" id="stripChars"></div>
+        <div class="strip-legend">
+          <span><span class="sw"></span>key down</span>
+          <span>dit = 1u</span><span>dah = 3u</span><span>intra-char gap = 1u</span><span>letter gap = 3u</span><span>word gap = 7u</span>
+          <span>dit (ms) = 1200 / WPM</span>
+        </div>
+      </div>
+      <p>Decoding is a chain of inferences, each built on the one before: <b>where</b> the signal is (which frequency, which pixel region), <b>when</b> the key is down, <b>how long</b> a unit is right now, <b>which symbols</b> those durations represent, <b>which alphabet</b> maps them to characters, and <b>which text</b> is most plausible. An error early in the chain spreads to every later stage, so each stage passes on probabilities instead of hard decisions wherever it can.</p>
+    </section>
+
+    <section id="unknowns">
+      <h2><span class="sec-num">2</span>Unknowns and how we estimate them</h2>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Unknown</th><th>Plausible range</th><th>Why it is hard</th><th>Estimation strategy</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Carrier frequency</td><td class="num">200–3000 Hz (audio)</td><td>Several tones may coexist; drift and chirp move the peak.</td><td>Long-window spectrogram, peak persistence plus on/off variance scoring per bin; track drift with a narrow PLL or peak tracker.</td></tr>
+            <tr><td class="k">Signal location (video)</td><td class="num">any ROI, 1 px to full frame</td><td>Lamp, LED, screen or mirror; camera motion; auto-exposure.</td><td>Per-pixel temporal variance map, cluster high-variance pixels into blobs, score each blob's trace for binary bimodality.</td></tr>
+            <tr><td class="k">Speed</td><td class="num">5–60 WPM (dit 240–20 ms)</td><td>Can change mid-transmission; hand keying is loose.</td><td>Histogram of mark/space durations, 2-cluster (marks) and 3-cluster (spaces) fit in log-time; online tracker with exponential forgetting.</td></tr>
+            <tr><td class="k">Keying style</td><td class="num">machine, paddle, straight key, Farnsworth</td><td>Dah:dit ratio drifts from 3:1 to 2:1 or 4:1; gaps are stretched in Farnsworth.</td><td>Estimate mark and space clocks separately; allow per-operator ratio learned on the fly.</td></tr>
+            <tr><td class="k">Keying medium</td><td class="num">continuous tone, light level, or keyboard clicks</td><td>Keyboard taps have no carrier: a key-down is bounded by a press click and a release click, both broadband transients.</td><td>Classify the medium first (tone persistence vs. transient onsets), then route to the matching front end.</td></tr>
+            <tr><td class="k">Polarity</td><td class="num">tone = mark, or inverted</td><td>Some video sources are "light off = key down".</td><td>Decode both polarities, keep the one with the better timing fit and language score.</td></tr>
+            <tr><td class="k">Alphabet</td><td class="num">ITU Latin, Cyrillic, Greek, Hebrew, Arabic, Persian, Wabun, SKATS, …</td><td>Most tables reuse the same code points, so the code alone cannot tell them apart.</td><td>Decode under every enabled table, score with per-language character n-grams; honour Wabun shift prosigns (<code>DO</code> / <code>SN</code>).</td></tr>
+            <tr><td class="k">Content type</td><td class="num">plain text, call signs, Q-codes, 5-letter groups</td><td>Cipher groups and call signs defeat a language model.</td><td>Detect low LM perplexity gain and fall back to a near-uniform prior plus ham-radio grammar (call sign regex, Q-codes, RST).</td></tr>
+            <tr><td class="k">Signal presence &amp; length</td><td class="num">seconds to hours</td><td>Long silences, multiple bursts, no Morse at all.</td><td>Voice-activity-style segmenter; return an explicit "no signal" result instead of noise text.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="pipeline">
+      <h2><span class="sec-num">3</span>Pipeline</h2>
+      <p>Two media-specific front ends reduce audio and video to the same thing: one or more <b>keying envelopes</b>, which are 1-D time series of "how much the key looks down" with an SNR estimate. Everything after that point does not care where the signal came from.</p>
+      <div class="diagram">
+<pre class="mermaid">
+flowchart TD
+  LIVE["Live capture module (optional)&lt;br/&gt;mic + camera, 30 s ring buffer"] --> IN
+  SNAP[("SessionState&lt;br/&gt;snapshot / resume")] -. "priors" .-> S3
+  SNAP -. "priors" .-> S5
+  IN["Input&lt;br/&gt;file path or stream buffer"] --> S0["S0 Ingest &amp; demux&lt;br/&gt;ffmpeg decode, resample, chunk"]
+  S0 -->|"PCM"| S1A["S1a Audio front end&lt;br/&gt;spectrogram, carrier search,&lt;br/&gt;narrow band filter, envelope"]
+  S0 -->|"PCM, transients"| S1K["S1k Tap front end&lt;br/&gt;onset detection, press/release&lt;br/&gt;pairing, synthetic envelope"]
+  S1K --> ENV
+  S0 -->|"frames"| S1V["S1v Video front end&lt;br/&gt;variance map, ROI blobs,&lt;br/&gt;luminance trace, detrend"]
+  S1A --> ENV["Keying envelopes&lt;br/&gt;one per candidate channel + SNR"]
+  S1V --> ENV
+  ENV --> S2["S2 Mark/space detector&lt;br/&gt;adaptive threshold or 2-state HMM"]
+  S2 --> S3["S3 Timing model&lt;br/&gt;duration clustering, WPM tracker"]
+  S3 --> S4["S4 Symbol decoder&lt;br/&gt;lattice of code groups with probabilities"]
+  S4 --> S5["S5 Alphabet &amp; language ID&lt;br/&gt;decode per table, n-gram scoring"]
+  S5 --> S6["S6 Text post-processor&lt;br/&gt;prosigns, LM beam rescoring"]
+  S6 --> OUT["DecodeResult&lt;br/&gt;text, segments, confidence, metadata"]
+  S3 -. "unit length feedback" .-> S2
+  S5 -. "language prior" .-> S4
+</pre>
+      </div>
+      <div class="callout"><p>The two dashed arrows are the only feedback loops. Keep them explicit so each stage can still be tested alone with fixed inputs.</p></div>
+    </section>
+
+    <section id="modules">
+      <h2><span class="sec-num">4</span>Module contracts</h2>
+      <p>Each stage is a pure transform from one typed value to the next. Batch mode chains them over the whole file. Streaming mode wraps the same transforms in stateful <code>push()</code> objects (section 5).</p>
+      <div class="stages">
+        <div class="stage">
+          <div class="head"><span class="id">S0</span><h3>Ingest</h3></div>
+          <p>Probe container, demux streams, decode to raw samples or frames, resample audio to a fixed rate.</p>
+          <dl class="io"><dt>in</dt><dd>path | bytes chunk</dd><dt>out</dt><dd>PCMChunk(sr, t0, float32[]) · FrameChunk(fps, t0, gray[H,W][])</dd></dl>
+          <ul><li>ffmpeg / PyAV; probe both audio and video tracks</li><li>Audio at 8 kHz mono is enough for CW tones</li><li>Video downscaled to grayscale, real timestamps kept (VFR)</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S1a</span><h3>Audio front end</h3></div>
+          <p>Find tone carriers and turn each into an amplitude envelope.</p>
+          <dl class="io"><dt>in</dt><dd>PCMChunk</dd><dt>out</dt><dd>Envelope[](channel_id, f_hz, rate, values[], snr_db)</dd></dl>
+          <ul><li>STFT, rank bins by on/off variance and persistence</li><li>Goertzel or complex mixer + low-pass per carrier</li><li>Bandwidth set from estimated speed (faster = wider)</li><li>Drift tracking for unstable transmitters</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S1v</span><h3>Video front end</h3></div>
+          <p>Find blinking regions and turn each into a brightness trace.</p>
+          <dl class="io"><dt>in</dt><dd>FrameChunk</dd><dt>out</dt><dd>Envelope[](channel_id, roi, rate=fps, values[], snr_db)</dd></dl>
+          <ul><li>Temporal variance or frame-difference map</li><li>Blob clustering, optional optical-flow stabilisation</li><li>Detrend against auto-exposure and global flicker</li><li>Rate is capped by frame rate (see catalog)</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S1k</span><h3>Keyboard tap front end</h3></div>
+          <p>Turn keyboard click sounds into key events. Two modes, detected automatically or set by config.</p>
+          <dl class="io"><dt>in</dt><dd>PCMChunk</dd><dt>out</dt><dd>Envelope (straight mode) · KeyEvent[] with key id (iambic mode)</dd></dl>
+          <ul><li>Spectral-flux onset detection; cluster onsets by spectrum into keys and press/release</li><li><b>Straight mode</b>: one key, hold length = element length. Pair press with release, emit an envelope to S2</li><li><b>Iambic mode</b>: the keyer's sidetone is in the recording, so the router sends it to S1a like any tone. Keyer output has machine timing, the easiest case for S3</li><li>Click-only iambic decoding (key identity, hold time / keyer period) stays as a fallback, not a milestone</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S2</span><h3>Mark/space detector</h3></div>
+          <p>Convert an envelope into key-down and key-up intervals with confidence.</p>
+          <dl class="io"><dt>in</dt><dd>Envelope</dd><dt>out</dt><dd>KeyEvent[](state, t_start, dur, p)</dd></dl>
+          <ul><li>Baseline: rolling noise floor and peak, threshold with hysteresis</li><li>Better: 2-state HMM / Viterbi with min-duration prior from S3</li><li>Glitch merge below 0.3 unit</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S3</span><h3>Timing model</h3></div>
+          <p>Learn unit length and classify each interval.</p>
+          <dl class="io"><dt>in</dt><dd>KeyEvent[]</dd><dt>out</dt><dd>Element[](dit|dah|gap1|gap3|gap7, p) · TimingState(wpm, dit_s, dah_ratio, fw_ratio)</dd></dl>
+          <ul><li>Log-duration GMM: 2 mark clusters, 3 space clusters</li><li>Online re-estimation with forgetting factor</li><li>Separate mark and space clocks (Farnsworth)</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S4</span><h3>Symbol decoder</h3></div>
+          <p>Group elements into code groups, keeping alternatives where timing is ambiguous.</p>
+          <dl class="io"><dt>in</dt><dd>Element[]</dd><dt>out</dt><dd>Lattice of CodeGroup(".-", t, p) and word breaks</dd></dl>
+          <ul><li>Alternatives where a gap could be 1u or 3u</li><li>Invalid codes kept as <code>?</code> with raw pattern</li><li>Prosigns as single tokens (<code>&lt;AR&gt;</code>, <code>&lt;SK&gt;</code>, <code>&lt;BT&gt;</code>)</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S5</span><h3>Alphabet &amp; language ID</h3></div>
+          <p>Pick the code table and language that best explain the lattice.</p>
+          <dl class="io"><dt>in</dt><dd>Lattice</dd><dt>out</dt><dd>Hypothesis[](table, lang, score)</dd></dl>
+          <ul><li>Code tables as data files, one plugin per table</li><li>Character n-gram LM per language</li><li>Segment-level HMM over alphabet states with a switch penalty, so one message can mix tables</li><li>Explicit shifts (Wabun <code>DO</code>/<code>SN</code>) force the state; Latin call signs and Q-codes get a cheap "ham Latin" state</li></ul>
+        </div>
+        <div class="stage">
+          <div class="head"><span class="id">S6</span><h3>Text post-processor</h3></div>
+          <p>Beam-search the lattice under the chosen language model and format output.</p>
+          <dl class="io"><dt>in</dt><dd>Lattice + Hypothesis</dd><dt>out</dt><dd>DecodeResult</dd></dl>
+          <ul><li>Word LM / dictionary correction, optional</li><li>Ham grammar: call signs, Q-codes, RST, <code>CQ</code></li><li>Raw dit/dah transcript always kept alongside text</li></ul>
+        </div>
+      </div>
+      <h3>Result shape</h3>
+<pre class="code">DecodeResult {
+  text: str                       # best full transcript
+  channels: [                     # one per detected signal
+    { channel_id, source: "audio" | "video",
+      carrier_hz | roi, snr_db,
+      timing: { wpm_mean, wpm_range, dah_ratio, farnsworth },
+      alphabet, language, polarity,
+      segments: [ { t_start, t_end, text, raw: ".- -...", confidence,
+                    tokens: [ { text: "QTH", kind: "q_code",
+                                pack: "ham-q", meaning: "my location is" } ] } ],
+      alternatives: [ { text, score } ] }
+  ]
+  status: "ok" | "no_signal" | "low_confidence"
+}</pre>
+      <h3>Alphabet coverage (S5 plugins)</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Table</th><th>Decoding notes</th></tr></thead>
+          <tbody>
+            <tr><td class="k">ITU Latin</td><td>Base set: letters, digits, punctuation, prosigns. Default when evidence is thin.</td></tr>
+            <tr><td class="k">Latin extensions</td><td>German, Polish, Scandinavian, Spanish, Turkish, Czech letters. Mostly additive codes, often keyed inconsistently.</td></tr>
+            <tr><td class="k">Cyrillic</td><td>Russian, Ukrainian, Bulgarian, Serbian variants share most codes with Latin. Separable only by language model.</td></tr>
+            <tr><td class="k">Greek</td><td>Partial overlap with Latin codes; diphthong handling.</td></tr>
+            <tr><td class="k">Hebrew, Arabic, Persian</td><td>Right-to-left output; reuse Latin code points with different letters.</td></tr>
+            <tr><td class="k">Japanese Wabun</td><td>Kana table entered with <code>DO</code> (-..---) and left with <code>SN</code> (...-.). Dakuten and handakuten are separate codes that modify the previous kana.</td></tr>
+            <tr><td class="k">Korean SKATS</td><td>Codes map to jamo; S6 composes jamo into Hangul syllables.</td></tr>
+            <tr><td class="k">American (railroad) Morse</td><td>Different timing model: spaces inside characters and long dashes. Needs its own S3/S4 variant, not just a new table.</td></tr>
+            <tr><td class="k">Chinese telegraph code</td><td>Sent as 4-digit groups. A codebook layer in S6 maps groups to Hanzi.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Code packs (S5/S6 plugins)</h3>
+      <p class="prose">Operators compress traffic into short codes that a normal language model treats as noise. A code pack teaches S5 and S6 that <code>QRZ?</code> or <code>5NN TU</code> is likely text, raises its score in the beam search, and attaches a meaning to it in the output. Packs are layered over a language pack and can be active together.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Pack</th><th>Contents</th><th>Notes</th></tr></thead>
+          <tbody>
+            <tr><td class="k">ham-q</td><td>Amateur Q codes: QTH, QRM, QRN, QSB, QSL, QRZ, QRS, QRQ, QSY, …</td><td>Statement and question forms (<code>QRS</code> / <code>QRS?</code>).</td></tr>
+            <tr><td class="k">ham-abbr</td><td>CW abbreviations and procedure: CQ, DE, K, KN, BK, 73, 88, TU, FB, OM, YL, R, RST, 5NN, cut numbers</td><td>Cut numbers (<code>N</code>=9, <code>T</code>=0, <code>A</code>=1) need context: only inside reports and serials.</td></tr>
+            <tr><td class="k">ham-contest</td><td>Exchange grammars for common contests: RST + serial, zone, state, grid square</td><td>Strong structural prior, large accuracy gain on contest audio.</td></tr>
+            <tr><td class="k">callsign</td><td>ITU prefix table and call sign pattern</td><td>Validates and repairs call signs; no word LM applied inside them.</td></tr>
+            <tr><td class="k">maritime / aviation</td><td>Service Q codes, SINPO, International Code of Signals groups, distress procedure</td><td>Includes SOS and urgency prosigns as protected tokens.</td></tr>
+            <tr><td class="k">z-codes</td><td>ACP 131 Z codes (military and NATO radio)</td><td>Public edition only.</td></tr>
+            <tr><td class="k">national</td><td>Russian Щ-codes (Щ shares the code of Q), Japanese and Korean ham abbreviations, other national operating phrases</td><td>Tied to the alphabet state from S5, so <code>--.-</code> reads as Q or Щ consistently.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="streaming">
+      <h2><span class="sec-num">5</span>Streaming</h2>
+      <p>Streaming reuses the same stage logic. Each stage keeps a small state and a bounded look-back buffer, so memory does not grow with stream length.</p>
+<pre class="code">dec = StreamDecoder(config)          # same config as batch
+# config.channels = TopN(3, min_snr_db=3) | All | Strongest
+# config.packs    = ["ru", "ham-q", "ham-abbr", "callsign"]
+dec.push_pcm(samples, sr, t_capture)        # live or buffered audio
+dec.push_frame(gray, w, h, t_capture)       # live or buffered video
+for ev in dec.poll():
+    # ev.kind: "partial" | "final" | "revise" | "meta"
+    handle(ev)
+for ev in dec.flush(): handle(ev)
+
+decode_file(path, config) -> DecodeResult   # batch = push all + flush
+
+# optional live module, host side
+cap = LiveCapture(mic=True, camera=True, window_s=30)
+cap.attach(dec)                             # forwards chunks with timestamps
+cap.redecode_window() -> DecodeResult       # full re-decode of the last 30 s
+
+# session memory
+state = dec.snapshot()                      # SessionState, versioned bytes
+dec2  = StreamDecoder.resume(state, config) # continues with learned priors
+dec3  = StreamDecoder(config, priors=Priors(wpm=22, alphabet="cyrillic"))</pre>
+      <h3>Live capture module</h3>
+      <p>A separate, optional module. The core stays a pure decoder; capture lives in the host bindings because microphone and camera access is platform-specific (AVFoundation, CameraX/AudioRecord, getUserMedia, PortAudio/V4L2 on desktop).</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Concern</th><th>Design</th></tr></thead>
+          <tbody>
+            <tr><td class="k">30 s ring buffer</td><td>Rolling, capture runs indefinitely. Audio at 8 kHz mono float: about 0.96 MB. Video: full-frame grayscale at 160×120, 30 fps, about 17 MB; once the ROI is found, keep only the ROI crop and its brightness trace, under 0.5 MB.</td></tr>
+            <tr><td class="k">Re-decode</td><td>When the alphabet locks, the speed estimate jumps, or a new channel appears, the decoder re-runs the whole window in the background and emits <code>revise</code> events. This also recovers the cold-start seconds. Segments that leave the window are sent as <code>final</code> and are never revised.</td></tr>
+            <tr><td class="k">Window length</td><td>30 s holds about 5 words at 10 WPM and 20 words at 40 WPM. Enough for alphabet ID in most cases; slow mixed-alphabet traffic may still lock after text has gone final, so the snapshot carries the beliefs forward instead.</td></tr>
+            <tr><td class="k">Audio and video together</td><td>Both are decoded as separate channels. If they carry the same message (camera filming a lamp with a beeper), segments that agree in time are fused for higher confidence.</td></tr>
+            <tr><td class="k">Capture settings</td><td>Request fixed exposure, fixed frame rate and the highest fps available; turn off audio AGC and noise suppression, which can erase or pump a CW tone.</td></tr>
+            <tr><td class="k">Session end</td><td>On stop, <code>flush()</code> finalises text, and the host may export the 60 s window as a file for later batch decoding.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Concern</th><th>Design</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Cold start</td><td>The first 3–10 seconds are needed before carrier and speed are known. Buffer, then decode the warm-up audio retroactively once the model locks. Speed and carrier hints from the caller shorten this to one or two characters.</td></tr>
+            <tr><td class="k">Latency budget</td><td>Target is about 200 ms after the letter gap closes. A letter gap is 3 units, so at 5 WPM the gap alone is 720 ms; latency is measured from gap end, not from key-up. Processing per 10 ms hop must stay well under 10 ms on the target CPU.</td></tr>
+            <tr><td class="k">Latency vs. accuracy</td><td>Emit raw code groups and characters immediately as <code>partial</code>. Promote to <code>final</code> after a configurable look-ahead (default one word). LM correction only touches <code>partial</code> text.</td></tr>
+            <tr><td class="k">Revisions</td><td>Alphabet and language may flip after more evidence. Send <code>revise</code> events with a segment id rather than silently rewriting text the client already showed.</td></tr>
+            <tr><td class="k">Compressed container in chunks</td><td>Byte chunks of MP4/MKV are not decodable on arbitrary boundaries. Feed bytes to a persistent ffmpeg/PyAV demuxer process, or require raw PCM for low-latency use. Note that MP4 with a trailing moov atom cannot be streamed at all.</td></tr>
+            <tr><td class="k">State reset</td><td>Detect long silence or a carrier change and reset S3 so a new operator at a new speed is learned fresh.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sessions">
+      <h2><span class="sec-num">5b</span>Session state</h2>
+      <p>A snapshot holds what the decoder has learned, not the audio. It lets a host pause and resume, move a session between devices, or start a new recording of a known station without a cold start.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Part of SessionState</th><th>Contents</th><th>Used by</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Channel beliefs</td><td>Per channel: carrier frequency or ROI, polarity, SNR, front-end type, last-seen time</td><td class="stage-tag">S1</td></tr>
+            <tr><td class="k">Detector state</td><td>Noise floor, peak level, HMM state probabilities</td><td class="stage-tag">S2</td></tr>
+            <tr><td class="k">Timing model</td><td>Mark and space cluster means and variances, WPM, dah ratio, Farnsworth ratio, confidence</td><td class="stage-tag">S3</td></tr>
+            <tr><td class="k">Alphabet and language posterior</td><td>Probability per table and language, current segment-HMM state, Wabun shift state</td><td class="stage-tag">S5</td></tr>
+            <tr><td class="k">Text context</td><td>Last few characters of the n-gram context, open lattice tail</td><td class="stage-tag">S4 S6</td></tr>
+            <tr><td class="k">Header</td><td>Format version, core version, config hash, timestamp</td><td>all</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul class="prose">
+        <li><b>Size</b>: a few KB per channel, so it fits in app storage, a database row or a URL-safe string.</li>
+        <li><b>Staleness</b>: on resume, beliefs are softened by the time elapsed (variance inflated, alphabet posterior pulled toward the prior), so an old snapshot guides the decoder without locking it into the wrong speed.</li>
+        <li><b>Mismatch</b>: if the carrier or speed no longer fits, the decoder drops that channel's priors and relearns. The snapshot only gives it a head start.</li>
+        <li><b>Priors without a snapshot</b>: callers can pass partial priors (speed, alphabet, carrier) by hand.</li>
+        <li><b>Compatibility</b>: versioned binary format with forward migration; an unknown version is rejected with a clear error and the decoder starts fresh.</li>
+        <li><b>Privacy</b>: the text context holds a few decoded characters. Hosts that store snapshots should treat them as user data; a config flag leaves the text context out.</li>
+      </ul>
+    </section>
+
+    <section id="catalog">
+      <h2><span class="sec-num">6</span>Problems and possible solutions</h2>
+      <p>Grouped by the stage where each problem appears. Severity is the expected effect on character error rate if the problem is left untreated.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Problem</th><th>Stage</th><th>Severity</th><th>Possible solutions</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Low SNR, white noise</td><td class="stage-tag">S1a S2</td><td><span class="pill high">high</span></td><td><ul><li>Narrow matched filter sized to the speed</li><li>HMM detector instead of a hard threshold</li><li>Soft decisions carried through to the LM</li></ul></td></tr>
+            <tr><td class="k">QRM: several signals at once</td><td class="stage-tag">S1a</td><td><span class="pill high">high</span></td><td><ul><li>Decode every carrier as its own channel</li><li>Channel mode: <code>all</code>, <code>strongest</code> or <code>top_n(N)</code>, with a minimum SNR</li><li>Ranking by SNR × decode confidence, re-ranked as the stream goes on</li><li>Overlapping tones need notch or source separation</li></ul></td></tr>
+            <tr><td class="k">QSB: fading</td><td class="stage-tag">S2</td><td><span class="pill med">med</span></td><td><ul><li>Automatic gain control on the envelope</li><li>Threshold relative to local peak, short window</li></ul></td></tr>
+            <tr><td class="k">Impulse noise, static crashes</td><td class="stage-tag">S1a S2</td><td><span class="pill med">med</span></td><td><ul><li>Noise blanker before the filter</li><li>Reject marks wider than the carrier band in the spectrogram</li></ul></td></tr>
+            <tr><td class="k">Carrier drift or chirp</td><td class="stage-tag">S1a</td><td><span class="pill med">med</span></td><td><ul><li>Peak tracker with a slow loop</li><li>Wider filter at the cost of SNR</li></ul></td></tr>
+            <tr><td class="k">Hand-keying jitter, bad ratios</td><td class="stage-tag">S3</td><td><span class="pill high">high</span></td><td><ul><li>Clustering in log-duration rather than fixed 2u / 5u cut-offs</li><li>Per-operator adaptive ratio</li><li>Keep both readings in the lattice when ambiguous; LM decides</li></ul></td></tr>
+            <tr><td class="k">Speed change mid-stream</td><td class="stage-tag">S3</td><td><span class="pill med">med</span></td><td><ul><li>Online estimator with forgetting factor</li><li>Change-point detection triggers re-estimation</li></ul></td></tr>
+            <tr><td class="k">Farnsworth spacing</td><td class="stage-tag">S3</td><td><span class="pill low">low</span></td><td><ul><li>Independent mark and space clocks</li></ul></td></tr>
+            <tr><td class="k">Run-together letters, merged words</td><td class="stage-tag">S4 S6</td><td><span class="pill med">med</span></td><td><ul><li>Lattice with split/merge alternatives</li><li>Word-level LM picks segmentation</li></ul></td></tr>
+            <tr><td class="k">Video frame rate too low for the speed</td><td class="stage-tag">S1v</td><td><span class="pill high">high</span></td><td><ul><li>A dit needs at least 2 frames: at 30 fps that caps reliable decoding near <b>18 WPM</b>, at 60 fps near 36 WPM</li><li>Sub-frame timing from partial-exposure brightness</li><li>Report "speed exceeds frame rate" instead of guessing</li></ul></td></tr>
+            <tr><td class="k">Auto-exposure, rolling shutter, compression</td><td class="stage-tag">S1v</td><td><span class="pill med">med</span></td><td><ul><li>Normalise ROI brightness against a background region</li><li>Rolling shutter: read rows separately for sub-frame timing</li><li>Ignore keyframe-boundary brightness pumping</li></ul></td></tr>
+            <tr><td class="k">Moving camera or moving light</td><td class="stage-tag">S1v</td><td><span class="pill med">med</span></td><td><ul><li>Frame stabilisation, then blob tracking</li><li>Fall back to tracking the brightest blob</li></ul></td></tr>
+            <tr><td class="k">Alphabet ambiguity</td><td class="stage-tag">S5</td><td><span class="pill high">high</span></td><td><ul><li>Same codes mean different letters per table; only language statistics can separate them</li><li>Short messages may stay ambiguous: return ranked alternatives</li><li>Let callers pass a hint to skip detection</li></ul></td></tr>
+            <tr><td class="k">Non-language content</td><td class="stage-tag">S5 S6</td><td><span class="pill med">med</span></td><td><ul><li>Detect when the LM does not help and disable correction</li><li>Ham-radio grammar for call signs and abbreviations</li></ul></td></tr>
+            <tr><td class="k">No Morse present</td><td class="stage-tag">S1 S2</td><td><span class="pill med">med</span></td><td><ul><li>Presence classifier: bimodal envelope plus timing fit quality</li><li>Return <code>no_signal</code> status</li></ul></td></tr>
+            <tr><td class="k">Keyboard: release click inaudible</td><td class="stage-tag">S1k</td><td><span class="pill high">high</span></td><td><ul><li>Fall back to single-click mode with a configured meaning</li><li>Estimate hold time from the press-click decay when the key is held down</li></ul></td></tr>
+            <tr><td class="k">Keyboard: other typing or room noise</td><td class="stage-tag">S1k</td><td><span class="pill med">med</span></td><td><ul><li>Per-key acoustic fingerprint, cluster onsets by spectrum</li><li>Keep only the cluster whose timing fits Morse grammar</li></ul></td></tr>
+            <tr><td class="k">Keyboard: very irregular rhythm</td><td class="stage-tag">S3</td><td><span class="pill high">high</span></td><td><ul><li>Fast-adapting timing model, short memory</li><li>Wider lattice of gap readings; rely more on the language model</li></ul></td></tr>
+            <tr><td class="k">Alphabet locks late in near real-time</td><td class="stage-tag">S5</td><td><span class="pill med">med</span></td><td><ul><li>Provisional Latin output, one <code>revise</code> event on lock</li><li>Caller-supplied alphabet hint</li><li>Session memory: reuse the last locked alphabet for the same channel</li></ul></td></tr>
+            <tr><td class="k">Mixed alphabets in one message (required)</td><td class="stage-tag">S5</td><td><span class="pill high">high</span></td><td><ul><li>Segment-level HMM over alphabet states with a switch penalty</li><li>Explicit shifts (Wabun <code>DO</code>/<code>SN</code>) set the state directly</li><li>Switch penalty tuned on mixed synthetic traffic: too low flickers between tables, too high misses short Latin inserts</li></ul></td></tr>
+            <tr><td class="k">Iambic sidetone mixed with key clicks</td><td class="stage-tag">S1a</td><td><span class="pill low">low</span></td><td><ul><li>Narrow tone filter rejects broadband clicks</li><li>Router prefers the tone path whenever a stable carrier is present</li></ul></td></tr>
+            <tr><td class="k">Live: audio and video drift apart</td><td class="stage-tag">Live</td><td><span class="pill med">med</span></td><td><ul><li>Every chunk carries a host capture timestamp on one shared clock</li><li>Channels decode independently; fuse only on aligned segments</li></ul></td></tr>
+            <tr><td class="k">Live: camera frame rate drops</td><td class="stage-tag">S1v</td><td><span class="pill med">med</span></td><td><ul><li>Use real frame timestamps, never an assumed fps</li><li>Lock exposure and frame rate on capture when the platform allows</li><li>Lower the reported speed ceiling when fps falls</li></ul></td></tr>
+            <tr><td class="k">Non-CW modulation (MCW, FSK, voice)</td><td class="stage-tag">S1a</td><td><span class="pill low">low</span></td><td><ul><li>MCW: envelope detector still works</li><li>Others: out of scope unless required</li></ul></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="approach">
+      <h2><span class="sec-num">7</span>Decoding approach</h2>
+      <p>Three ways to build stages S2 through S6. The front ends (S0, S1) are classic DSP in all three.</p>
+      <div class="cols3">
+        <div class="opt">
+          <div class="tag">Option A</div>
+          <h3>Classic DSP + rules</h3>
+          <p>Threshold, clustering, table lookup.</p>
+          <ul><li>Small, explainable, no training data</li><li>Fast on any device</li><li>Breaks down on bad SNR and sloppy hand keying</li></ul>
+        </div>
+        <div class="opt pick">
+          <div class="tag">Recommended start</div>
+          <h3>Probabilistic hybrid</h3>
+          <p>DSP front end, HMM detector, soft timing model, lattice and n-gram LM.</p>
+          <ul><li>Each stage testable and swappable</li><li>Handles ambiguity explicitly</li><li>Clear upgrade path: drop a neural model into S2–S4 later</li></ul>
+        </div>
+        <div class="opt">
+          <div class="tag">Option C</div>
+          <h3>End-to-end neural</h3>
+          <p>CRNN or transformer on spectrogram / envelope with CTC loss.</p>
+          <ul><li>Best accuracy at low SNR when trained well</li><li>Needs a strong synthetic data generator and GPU training</li><li>Harder to explain errors; per-alphabet output heads</li></ul>
+        </div>
+      </div>
+      <h3>Native stack (proposal)</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Concern</th><th>Proposal</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Core language</td><td>Rust. Memory safety for untrusted media input, simple cross-compiling, good DSP crates. C++ is the alternative if an existing C++ codebase must link it directly.</td></tr>
+            <tr><td class="k">Public interface</td><td>One Rust API, four wrappers: C ABI (<code>cbindgen</code>) for server and CLI, PyO3 for Python, UniFFI for Swift and Kotlin, <code>wasm-bindgen</code> for the browser.</td></tr>
+            <tr><td class="k">Build profiles</td><td><b>full</b>: FFmpeg, video, all front ends (server, CLI, Python). <b>lite</b>: PCM and frame input only, no FFmpeg (WASM, mobile). On lite hosts the platform decodes media (WebCodecs, AVFoundation, MediaCodec) and passes samples or frames in.</td></tr>
+            <tr><td class="k">Media decode</td><td>FFmpeg via <code>ffmpeg-next</code> in the full profile. <code>symphonia</code> (pure Rust) for common audio files in the lite profile.</td></tr>
+            <tr><td class="k">Real-time budget</td><td>Streaming path must run single-threaded in WASM at under 25 % of one core. No allocation in the per-hop loop; LM tables memory-mapped or compact enough for mobile.</td></tr>
+            <tr><td class="k">Offline</td><td>No network calls in the core, ever. Packs are local files; the host decides whether and when to fetch new ones.</td></tr>
+            <tr><td class="k">Speed design rules</td><td>Decimate to the lowest usable rate early; run the full FFT only for carrier search, then a Goertzel or mixer per tracked carrier; SIMD FFT; fixed-size buffers; beam width and look-ahead as config knobs so speed vs. accuracy can be tuned per host. File decoding runs channels on separate threads.</td></tr>
+            <tr><td class="k">Device floor</td><td>The slowest supported device must run the <code>fast</code> preset in real time. Proposed floors: Android mid-range from about 2021 (Snapdragon 6-series class), iPhone XR/XS (A12), Chrome and Safari 16.4+ with WASM SIMD on one thread. Threads in WASM need cross-origin isolation headers from the host page, so the single-thread build is the baseline. A short calibration run at start-up picks the highest preset the device sustains.</td></tr>
+            <tr><td class="k">Auto-adjust</td><td>The decoder measures processing time per hop. If it stays above budget (25 % of one core) for a few seconds, it steps down one level: fewer channels, narrower beam, slower ROI scan, neural stage off. It steps back up after a sustained period under budget, with hysteresis so it does not flap. Each change is sent as a <code>meta</code> event so the host can show it.</td></tr>
+            <tr><td class="k">Benchmarks</td><td><code>criterion</code> micro-benchmarks per stage, plus an end-to-end real-time factor per host (x86 server, Apple Silicon, mid-range Android, WASM in Chrome and Safari). Tracked in CI so regressions show up per commit.</td></tr>
+            <tr><td class="k">DSP</td><td><code>rustfft</code> / <code>realfft</code>, hand-written Goertzel, biquads and HMM. No heavy framework.</td></tr>
+            <tr><td class="k">Video</td><td>Grayscale frames from FFmpeg; variance maps and blob detection written in the core, no OpenCV dependency unless stabilisation needs it.</td></tr>
+            <tr><td class="k">Language packs</td><td>One pack per language: code table + quantised character n-gram model, built offline. ITU Latin and English are compiled in; the rest load as files (server, CLI, Python ship all of them; WASM and mobile fetch on demand). Packs are versioned and signed, and the host does the download, so the core never touches the network.</td></tr>
+            <tr><td class="k">Detecting a missing pack</td><td>A tiny built-in alphabet classifier (code-group statistics only, a few KB for all tables) runs with no packs installed. When it points to a table that isn't loaded, the decoder emits a <code>meta</code> event <code>pack_needed: "ja-wabun"</code>; the host fetches it and the 30 s window is re-decoded with it.</td></tr>
+            <tr><td class="k">Optional neural stage</td><td>Trained in Python, exported to ONNX, run through ONNX Runtime (<code>ort</code>) behind a feature flag.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="eval">
+      <h2><span class="sec-num">8</span>Evaluation</h2>
+      <p>A synthetic generator is the first thing to build. It gives exact ground truth for every stage and drives regression tests and any later model training.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Generator knob</th><th>Range</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Speed / Farnsworth</td><td class="num">5–60 WPM, char speed ≥ effective speed</td></tr>
+            <tr><td class="k">Timing jitter</td><td class="num">0–35 % per element, dah ratio 2.2–4.0</td></tr>
+            <tr><td class="k">Noise &amp; channel</td><td class="num">SNR −10 to +30 dB (in 500 Hz), fading, impulse, QRM tones, drift</td></tr>
+            <tr><td class="k">Video</td><td class="num">15/24/30/60 fps, ROI size, exposure drift, H.264 bitrate, camera shake</td></tr>
+            <tr><td class="k">Text</td><td class="num">per-language corpora, call-sign traffic, random groups</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Metrics: <b>CER</b> and <b>WER</b> on text, WPM estimate error, alphabet-ID accuracy, carrier detection recall, streaming latency to first <code>final</code> character. A small hand-labelled set of real recordings (HF radio, YouTube videos of signal lamps) checks that synthetic results carry over.</p>
+      <p>Data plan: synthetic data for training and tuning; public recordings with known text (code practice broadcasts and archives, licence permitting) for validation; public text corpora per language for the n-gram models; your own recordings held out as the final test set and never used for tuning.</p>
+      <h3 id="accuracy">Accuracy target: 1 % vs. 5 % CER</h3>
+      <p>Character error rate counts wrong, missing and extra characters per 100. At 1 % a reader meets about one error every 20 words; at 5 % about one every 4 words. A single number cannot hold in every condition: below some SNR, and for very short messages in an ambiguous alphabet, the information to decode correctly is not in the signal. So the target needs an operating envelope, and outside it the decoder reports <code>low_confidence</code> instead of pretending.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Condition (proposed, set by benchmarks)</th><th>1 % CER</th><th>5 % CER</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Clean tone or keyer, SNR ≥ 10 dB</td><td>Reachable with the hybrid design</td><td>Reachable with simple thresholds</td></tr>
+            <tr><td class="k">Hand keying, jitter up to 25 %, SNR 3–10 dB</td><td>Needs HMM detector, lattice, LM beam search and code packs</td><td>Hybrid without a word LM</td></tr>
+            <tr><td class="k">Weak signal, SNR 0–3 dB, fading, QRM</td><td>Likely needs the neural stage; may not be reachable</td><td>Hybrid with good filtering</td></tr>
+            <tr><td class="k">Video at its speed ceiling</td><td>Needs high fps or sub-frame timing</td><td>Standard frame-level decoding</td></tr>
+            <tr><td class="k">Short message, alphabet unknown</td><td>Needs alphabet hint or session priors</td><td>Usually fine after a few words</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="cols3">
+        <div class="opt">
+          <div class="tag">What 1 % costs</div>
+          <ul><li>Look-ahead before text is final: about one word, so final text lags by 1–3 s (partials still at 200 ms)</li><li>Wider beam search and bigger language models: more CPU and larger packs</li><li>Neural stage probably required for weak signals, with training effort and ONNX runtime on device</li><li>Much larger test sets: proving 1 % needs tens of thousands of characters per condition</li></ul>
+        </div>
+        <div class="opt">
+          <div class="tag">What 5 % makes easier</div>
+          <ul><li>Classic DSP plus a small HMM covers most conditions; no neural stage</li><li>Final text almost at once, little revising</li><li>Smaller packs and a narrow beam: comfortable WASM and phone budgets</li><li>Weaker alphabet ID is acceptable, faster lock on short messages</li><li>Milestones M2–M4 finish sooner</li></ul>
+        </div>
+        <div class="opt pick">
+          <div class="tag">Proposal</div>
+          <ul><li><b>Under 1 %</b> inside the envelope: SNR ≥ 6 dB, jitter ≤ 25 %, alphabet locked</li><li><b>Under 5 %</b> from 0 to 6 dB</li><li>Below that, best effort with <code>low_confidence</code></li><li>A <code>quality</code> preset (<code>fast</code> / <code>balanced</code> / <code>accurate</code>) chooses beam, look-ahead and neural stage per host</li></ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="phases">
+      <h2><span class="sec-num">9</span>Milestones</h2>
+      <ol class="phases">
+        <li><div><b>Generator + evaluation harness</b><span>Synthetic audio/video, ground-truth timing, CER/WER reports per condition, speed benchmarks per host, public validation set, held-out set from your recordings.</span></div></li>
+        <li><div><b>Clean audio, single tone, ITU Latin</b><span>Rust crate skeleton, C ABI, PyO3 bindings. S0, S1a, threshold S2, clustering S3, lookup S4. End-to-end CLI.</span></div></li>
+        <li><div><b>Streaming PCM path</b><span>push/flush, partial/final/revise events, per-hop CPU budget and 200 ms latency tests. Built early because near real-time shapes every stage's state.</span></div></li>
+        <li><div><b>Robust audio</b><span>HMM detector, adaptive timing, lattice, multi-carrier channels, no-signal detection.</span></div></li>
+        <li><div><b>Keyboard tap front end</b><span>Onset detection, key clustering, straight-key mode. Iambic input is covered by the tone path.</span></div></li>
+        <li><div><b>Video front end</b><span>ROI discovery, brightness trace, frame-rate limits reported. Soundtrack routed to the audio path.</span></div></li>
+        <li><div><b>Alphabets and language models</b><span>All table plugins, n-gram LMs, segment-level alphabet HMM for mixed traffic, Wabun shifts, SKATS composition, American Morse timing variant, Chinese codebook.</span></div></li>
+        <li><div><b>Host bindings</b><span>PyO3 first (needed by the harness), then WASM lite build, then UniFFI mobile, each with a streaming latency test on real hardware.</span></div></li>
+        <li><div><b>Live capture module</b><span>Mic and camera adapters per platform, shared-clock timestamps, 30 s rolling buffer, background re-decode, audio/video fusion.</span></div></li>
+        <li><div><b>Session state</b><span>Snapshot and resume, staleness decay, manual priors, versioned format with migration tests.</span></div></li>
+        <li><div><b>Code packs</b><span>ham-q, ham-abbr, callsign, contest, maritime/aviation, Z codes, national packs; token meanings in output.</span></div></li>
+        <li><div><b>Neural S2–S4 (optional)</b><span>Trained on generator output; A/B against the hybrid on the same harness.</span></div></li>
+      </ol>
+    </section>
+
+    <section id="questions">
+      <h2><span class="sec-num">10</span>Open questions</h2>
+      <p>All requirement questions are answered. New questions will come from M1 results: real speeds on floor devices, accuracy per condition on the public validation set, and whether the neural stage is needed to hold the envelope.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  var M = { A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--.."};
+  var text = "CQ DE", strip = document.getElementById("strip"), chars = document.getElementById("stripChars");
+  var parts = [], labels = [];
+  var words = text.split(" ");
+  words.forEach(function (w, wi) {
+    w.split("").forEach(function (ch, ci) {
+      var code = M[ch], len = 0;
+      code.split("").forEach(function (s, si) {
+        var u = s === "." ? 1 : 3; parts.push([1, u]); len += u;
+        if (si < code.length - 1) { parts.push([0, 1]); len += 1; }
+      });
+      var gap = ci < w.length - 1 ? 3 : (wi < words.length - 1 ? 7 : 0);
+      if (gap) parts.push([0, gap]);
+      labels.push([ch + " " + code, len + gap]);
+    });
+  });
+  parts.forEach(function (p) {
+    var s = document.createElement("span");
+    if (p[0]) s.className = "on";
+    s.style.flex = p[1] + " 0 0";
+    strip.appendChild(s);
+  });
+  labels.forEach(function (l) {
+    var s = document.createElement("span");
+    s.textContent = l[0];
+    s.style.flex = l[1] + " 0 0";
+    chars.appendChild(s);
+  });
+})();
+</script>
