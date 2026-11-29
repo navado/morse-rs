@@ -116,7 +116,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
             for &snr in &m.snr_db {
                 for &jit in &m.jitter {
                     let seed: u64 = rng.gen();
-                    let snr_tag = snr.map(|s| format!("{s}")).unwrap_or_else(|| "clean".into());
+                    let snr_tag = snr.map(|s| format!("{s}")).unwrap_or("clean".into());
                     out.push(CaseSpec {
                         id: format!("a-w{}-s{}-j{}-r{r}", fmt_num(wpm), snr.map(fmt_num).unwrap_or("clean".into()), fmt_num(jit)),
                         tags: vec!["kind=audio".into(), format!("wpm={wpm}"), format!("snr={snr_tag}"), format!("jitter={jit}")],
