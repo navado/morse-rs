@@ -75,8 +75,8 @@ impl CarrierSearch {
             self.pending.extend_from_slice(&src[..take]);
             src = &src[take..];
             if self.pending.len() == n {
-                for i in 0..n {
-                    buf[i] = Complex::new(self.pending[i] as f64 * self.win[i], 0.0);
+                for ((b, &x), &w) in buf.iter_mut().zip(&self.pending).zip(&self.win) {
+                    *b = Complex::new(x as f64 * w, 0.0);
                 }
                 self.fft.process(&mut buf);
                 let d = self.decay.unwrap_or(1.0);
@@ -174,7 +174,7 @@ impl Mixer {
         for &x in samples {
             self.acc += self.osc * x as f64;
             self.osc *= self.rot;
-            if self.index % 1024 == 0 {
+            if self.index.is_multiple_of(1024) {
                 self.osc /= self.osc.norm(); // keep the oscillator on the unit circle
             }
             self.index += 1;
