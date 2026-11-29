@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::detector::{detect, merge_glitches, KeyEvent};
-use crate::frontend::{baseband, envelope_bb, find_carrier_with, Baseband, Carrier};
+use crate::frontend::{baseband, envelope_bb_k, find_carrier_with, Baseband, Carrier};
 use crate::ingest::read_wav;
 use crate::lookup::elements_to_text;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
@@ -19,8 +19,8 @@ pub struct Analysis {
     pub misfit: f32,
 }
 
-fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64) -> Vec<KeyEvent> {
-    merge_glitches(&detect(&envelope_bb(bb, smooth_s)), glitch_s)
+fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64, stages: usize) -> Vec<KeyEvent> {
+    merge_glitches(&detect(&envelope_bb_k(bb, smooth_s, stages)), glitch_s)
 }
 
 /// Detect and time the keying. Without `warm`, the first pass tries several
@@ -38,7 +38,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
         None => {
             let mut first: Option<(f64, TimingEstimate, Vec<KeyEvent>)> = None;
             for &smooth in &cfg.first_pass_smooth_s {
-                let ev = pass(bb, smooth, 0.5 * smooth as f64);
+                let ev = pass(bb, smooth, 0.5 * smooth as f64, cfg.smooth_stages);
                 let fit = settled(&ev);
                 if let Some(est) = estimate(&fit) {
                     let score = fit_score(&fit, est.dit_s);
@@ -55,7 +55,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
     let passes = if warm.is_some() { cfg.refine_passes.max(1) } else { cfg.refine_passes };
     for _ in 0..passes {
         let smooth = (est.dit_s * cfg.smooth_dits as f64).clamp(0.003, 0.06) as f32;
-        let e = pass(bb, smooth, 0.3 * est.dit_s);
+        let e = pass(bb, smooth, 0.3 * est.dit_s, cfg.smooth_stages);
         let next = estimate(&settled(&e)).unwrap_or(est);
         let stable = (next.dit_s / est.dit_s - 1.0).abs() < 0.02;
         est = next;

@@ -57,11 +57,13 @@ pub struct DecoderConfig {
     pub max_misfit: f32,
     /// Keep the text of low-confidence results (default: return empty text).
     pub emit_low_confidence: bool,
+    /// Cascaded smoothing stages in the envelope (1 = plain boxcar).
+    pub smooth_stages: usize,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3 }
     }
 }
 

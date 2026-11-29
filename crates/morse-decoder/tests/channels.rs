@@ -40,3 +40,14 @@ fn noise_has_no_channels() {
     let pcm = Pcm { sr: 8000, samples: morse_synth::render_audio(&s, &morse_synth::ToneParams::default(), &ch, 8000, 0.0).unwrap() };
     assert!(find_channels(&pcm, ChannelMode::All, 2.0).is_empty());
 }
+
+#[test]
+fn weak_station_next_to_strong_one() {
+    // wanted station 125 Hz from one 20 dB stronger (contest band spacing)
+    let (weak, _) = render("CQ TEST DL1ABC DL1ABC", 30.0, 800.0, Some(25.0), 8000);
+    let (strong, _) = render("TU 5NN 14 TEST 5NN 14 TU", 34.0, 925.0, None, 8000);
+    let pcm = mix(&weak, &strong, 10.0);
+    let r = decode_channels(&pcm, &DecoderConfig::default(), ChannelMode::All);
+    let w = r.iter().find(|(c, _)| (c.freq_hz - 800.0).abs() < 10.0).expect("weak channel found");
+    assert_eq!(w.1.text, "CQ TEST DL1ABC DL1ABC");
+}

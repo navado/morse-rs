@@ -265,24 +265,36 @@ pub struct Envelope {
 /// Centred boxcar of `smooth_s` over the baseband, magnitude times two
 /// (a tone of amplitude A mixes down to A/2).
 pub fn envelope_bb(bb: &Baseband, smooth_s: f32) -> Envelope {
-    let len = ((smooth_s as f64 * bb.rate_hz).round() as usize).max(1);
-    let mut pre = Vec::with_capacity(bb.values.len() + 1);
-    let mut s = Complex::new(0.0f64, 0.0);
-    pre.push(s);
-    for v in &bb.values {
-        s += Complex::new(v.re as f64, v.im as f64);
-        pre.push(s);
-    }
-    let n = bb.values.len();
+    envelope_bb_k(bb, smooth_s, 1)
+}
+
+/// Like `envelope_bb`, with `stages` cascaded boxcars on the complex
+/// baseband before the magnitude. Each stage is `1/sqrt(stages)` as long, so
+/// the time resolution stays about the same while the sidelobes fall from
+/// -13 dB (one stage) to -26 dB (two) or -39 dB (three): a strong neighbour
+/// 100-200 Hz away no longer leaks into the channel.
+pub fn envelope_bb_k(bb: &Baseband, smooth_s: f32, stages: usize) -> Envelope {
+    let stages = stages.max(1);
+    let len = ((smooth_s as f64 * bb.rate_hz / (stages as f64).sqrt()).round() as usize).max(1);
+    let mut cur: Vec<Complex<f64>> = bb.values.iter().map(|v| Complex::new(v.re as f64, v.im as f64)).collect();
+    let n = cur.len();
     let half = len / 2;
-    let values = (0..n)
-        .map(|i| {
+    let mut pre = Vec::with_capacity(n + 1);
+    for _ in 0..stages {
+        pre.clear();
+        let mut s = Complex::new(0.0f64, 0.0);
+        pre.push(s);
+        for v in &cur {
+            s += v;
+            pre.push(s);
+        }
+        for (i, out) in cur.iter_mut().enumerate() {
             let a = i.saturating_sub(half);
             let b = (i + len - half).min(n);
-            (2.0 * (pre[b] - pre[a]).norm() / (b - a).max(1) as f64) as f32
-        })
-        .collect();
-    Envelope { rate_hz: bb.rate_hz as f32, values }
+            *out = (pre[b] - pre[a]) / (b - a).max(1) as f64;
+        }
+    }
+    Envelope { rate_hz: bb.rate_hz as f32, values: cur.iter().map(|c| (2.0 * c.norm()) as f32).collect() }
 }
 
 /// Mix the carrier to DC, average over a centred boxcar of `smooth_s`, take
