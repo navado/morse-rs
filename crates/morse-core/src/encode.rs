@@ -22,7 +22,7 @@ pub fn encode(text: &str, opts: EncodeOpts) -> Result<Vec<Element>, CoreError> {
         }
         if c == '<' {
             let name: String = chars.by_ref().take_while(|&x| x != '>').collect();
-            let code = prosign_code(&name).ok_or_else(|| CoreError::UnknownProsign(name))?;
+            let code = prosign_code(&name).ok_or(CoreError::UnknownProsign(name))?;
             codes.push(Some(code));
             continue;
         }
