@@ -60,6 +60,36 @@ pub fn fit_score(events: &[KeyEvent], dit_s: f64) -> f64 {
     fit_cost(&marks, &spaces, dit_s) / ev.len() as f64
 }
 
+/// Word-gap threshold at the first natural break above the character gaps.
+/// The character-gap level is a low quantile of the long gaps (most long gaps
+/// are character gaps); the split is the largest jump (at least 1.25x) between
+/// consecutive sorted gaps that stays below 4x that level. Pauses between
+/// transmissions are far longer and so never set the threshold; Farnsworth
+/// spacing scales all gaps together and keeps working. `None` if no such jump.
+fn natural_word_split(long: &[f64]) -> Option<f64> {
+    if long.len() < 3 {
+        return None;
+    }
+    let mut g = long.to_vec();
+    g.sort_by(|a, b| a.total_cmp(b));
+    let c = g[(g.len() - 1) * 3 / 10];
+    let mut best: Option<(f64, f64)> = None;
+    for w in g.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if a < c {
+            continue;
+        }
+        if b > 4.0 * c {
+            break;
+        }
+        let r = b / a;
+        if r >= 1.25 && best.is_none_or(|x| r > x.0) {
+            best = Some((r, (a * b).sqrt()));
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// Estimate the unit (dit) length and the decision thresholds.
 pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     let ev = interior(events);
@@ -90,7 +120,7 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
         _ => 2.0 * u,
     };
     let long: Vec<f64> = spaces.iter().copied().filter(|&d| d >= 2.0 * u).collect();
-    let word_split = match two_means_log(&long, 1.6) {
+    let word_split = natural_word_split(&long).unwrap_or_else(|| match two_means_log(&long, 1.6) {
         Some((c, w)) => (c * w).sqrt(),
         None => match long.first() {
             // one kind of long gap: char gaps unless they sit near 7 units
@@ -100,7 +130,7 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
             }
             None => 5.0 * u,
         },
-    };
+    });
     Some(TimingEstimate { dit_s: u, wpm: (1.2 / u) as f32, mark_split_s: mark_split, char_split_s: 2.0 * u, word_split_s: word_split })
 }
 

@@ -48,3 +48,35 @@ fn moderate_jitter() {
 fn no_marks_is_none() {
     assert!(estimate(&[KeyEvent { on: false, start_s: 0.0, dur_s: 1.0 }]).is_none());
 }
+
+/// Contest pattern: tight word gaps (5 units) and long pauses between
+/// transmissions, as measured on real WebSDR recordings.
+#[test]
+fn word_gaps_with_long_pauses_between_overs() {
+    let p = TimingParams { wpm: 32.0, ..Default::default() };
+    let u = 1.2 / 32.0;
+    let mut ev = vec![KeyEvent { on: false, start_s: 0.0, dur_s: 0.5 }];
+    let mut t = 0.5;
+    let mut want = vec![];
+    for over in 0..6 {
+        if over > 0 {
+            // listening pause of 25-60 units between overs
+            let pause = (25.0 + 7.0 * over as f64) * u;
+            ev.push(KeyEvent { on: false, start_s: t, dur_s: pause });
+            t += pause;
+            want.push(morse_core::Element::Gap7);
+        }
+        let el = encode("TEST LZ9W", EncodeOpts::default()).unwrap();
+        for s in spans("TEST LZ9W", p) {
+            // shorten word gaps to 5 units (contest keyer spacing)
+            let d = if !s.on && s.dur_s > 6.0 * u { 5.0 * u } else { s.dur_s };
+            ev.push(KeyEvent { on: s.on, start_s: t, dur_s: d });
+            t += d;
+        }
+        want.extend(el);
+    }
+    ev.push(KeyEvent { on: false, start_s: t, dur_s: 0.5 });
+    let est = estimate(&ev).unwrap();
+    assert!(est.word_split_s / u > 3.5 && est.word_split_s / u < 5.0, "word split {:.2} u", est.word_split_s / u);
+    assert_eq!(classify(&ev, &est), want);
+}
