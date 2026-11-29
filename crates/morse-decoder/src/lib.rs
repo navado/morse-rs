@@ -19,5 +19,5 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 
 mod lookup;
 mod pipeline;
-pub use lookup::{elements_to_text, UNKNOWN};
-pub use pipeline::{decode_file, decode_pcm};
+pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
+pub use pipeline::{analyse, decode_file, decode_pcm, Analysis};

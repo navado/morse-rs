@@ -65,3 +65,73 @@ fn noise_floor_signal_is_low_confidence() {
     let r = decode_pcm(&pcm, &DecoderConfig { emit_low_confidence: true, ..Default::default() });
     assert!(r.status != Status::LowConfidence || !r.text.is_empty());
 }
+
+#[test]
+fn tokens_match_batch_text_and_truth_times() {
+    use morse_decoder::{analyse, baseband, find_carrier, tokens};
+    let text = "CQ DE W1ABC K";
+    let (pcm, spans) = common::render(text, 20.0, 700.0, Some(12.0), 8000);
+    let batch = decode_pcm(&pcm, &DecoderConfig::default());
+    let c = find_carrier(&pcm).unwrap();
+    let a = analyse(&baseband(&pcm, c.freq_hz), &DecoderConfig::default(), None).unwrap();
+    let toks = tokens(&a.events, &a.est, true);
+    let joined: String = toks.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(joined, batch.text);
+    // first mark of each character in the truth (shifted by the 0.5 s lead)
+    let mut starts = vec![];
+    let mut prev_off: Option<f64> = None;
+    for s in &spans {
+        if s.on && prev_off.is_none_or(|d| d > 2.0 * 0.06) {
+            starts.push(s.start_s + 0.5);
+        }
+        prev_off = (!s.on).then_some(s.dur_s);
+    }
+    let chars: Vec<_> = toks.iter().filter(|t| t.text != " ").collect();
+    assert_eq!(chars.len(), starts.len());
+    for (t, s) in chars.iter().zip(&starts) {
+        assert!((t.start_s - s).abs() < 0.03, "{} at {} vs {}", t.text, t.start_s, s);
+        assert!(t.end_s > t.start_s);
+    }
+}
+
+#[test]
+fn open_trailing_character_needs_a_closed_gap() {
+    use morse_decoder::{tokens, KeyEvent, TimingEstimate};
+    let est = TimingEstimate { dit_s: 0.06, wpm: 20.0, mark_split_s: 0.1, char_split_s: 0.12, word_split_s: 0.3 };
+    let ev = |v: &[(bool, f64)]| {
+        let mut t = 0.0;
+        v.iter()
+            .map(|&(on, d)| {
+                let e = KeyEvent { on, start_s: t, dur_s: d };
+                t += d;
+                e
+            })
+            .collect::<Vec<_>>()
+    };
+    let open = ev(&[(false, 0.5), (true, 0.06), (false, 0.06), (true, 0.18), (false, 0.05)]);
+    assert!(tokens(&open, &est, false).is_empty());
+    assert_eq!(tokens(&open, &est, true)[0].text, "A");
+    let gap = ev(&[(false, 0.5), (true, 0.06), (false, 0.06), (true, 0.18), (false, 0.2)]);
+    let t = tokens(&gap, &est, false);
+    assert_eq!(t.len(), 1);
+    assert_eq!((t[0].text.as_str(), t[0].raw.as_str()), ("A", ".-"));
+    assert!((t[0].start_s - 0.5).abs() < 1e-9 && (t[0].end_s - 0.8).abs() < 1e-9);
+    let words = ev(&[(true, 0.06), (false, 0.42), (true, 0.18), (false, 0.2)]);
+    let t: Vec<String> = tokens(&words, &est, false).into_iter().map(|t| t.text).collect();
+    assert_eq!(t, ["E", " ", "T"]);
+}
+
+#[test]
+fn analyse_shifts_times_by_baseband_start() {
+    use morse_decoder::{analyse, baseband, find_carrier};
+    let (pcm, _) = common::render("PARIS PARIS", 20.0, 700.0, None, 8000);
+    let c = find_carrier(&pcm).unwrap();
+    let mut bb = baseband(&pcm, c.freq_hz);
+    let a = analyse(&bb, &DecoderConfig::default(), None).unwrap();
+    bb.start_s = 100.0;
+    let b = analyse(&bb, &DecoderConfig::default(), None).unwrap();
+    assert_eq!(a.events.len(), b.events.len());
+    for (x, y) in a.events.iter().zip(&b.events) {
+        assert!((y.start_s - x.start_s - 100.0).abs() < 1e-6);
+    }
+}
