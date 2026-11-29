@@ -67,3 +67,14 @@ fn empty_is_error() {
 fn lowercase_equals_uppercase() {
     assert_eq!(enc("cq de k").unwrap(), enc("CQ DE K").unwrap());
 }
+
+#[test]
+fn reverse_lookup() {
+    use morse_core::{decode_code, ITU_CHARS};
+    for c in ITU_CHARS.chars() {
+        assert_eq!(decode_code(itu_code(c).unwrap()).unwrap(), c.to_string());
+    }
+    assert_eq!(decode_code("...-.-").unwrap(), "<SK>");
+    assert_eq!(decode_code(".-.-.").unwrap(), "+");
+    assert_eq!(decode_code("........-"), None);
+}

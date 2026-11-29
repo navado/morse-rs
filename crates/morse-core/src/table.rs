@@ -78,3 +78,27 @@ pub fn prosign_code(name: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Every character with an ITU code.
+pub const ITU_CHARS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?'!/()&:;=+-_\"$@";
+/// Prosign names accepted in `<..>` syntax.
+pub const PROSIGNS: &[&str] = &["AR", "AS", "BK", "BT", "CT", "HH", "KN", "SK", "SN", "SOS", "DO"];
+
+/// Reverse lookup: pattern -> text. Characters win over prosigns that share
+/// a code (`.-.-.` is `+`, not `<AR>`); other prosigns come back as `<SK>`.
+pub fn decode_code(pattern: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static MAP: OnceLock<HashMap<&'static str, String>> = OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let mut m = HashMap::new();
+        for p in PROSIGNS {
+            m.insert(prosign_code(p).expect("listed prosign"), format!("<{p}>"));
+        }
+        for c in ITU_CHARS.chars() {
+            m.insert(itu_code(c).expect("listed char"), c.to_string());
+        }
+        m
+    });
+    map.get(pattern).cloned()
+}

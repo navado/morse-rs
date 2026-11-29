@@ -6,7 +6,7 @@ mod table;
 mod types;
 
 pub use encode::{encode, EncodeOpts};
-pub use table::{itu_code, prosign_code};
+pub use table::{decode_code, itu_code, prosign_code, ITU_CHARS, PROSIGNS};
 pub use types::{CoreError, Element};
 
 mod timing;

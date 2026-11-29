@@ -15,3 +15,8 @@ pub use detector::{detect, merge_glitches, KeyEvent};
 
 mod timing;
 pub use timing::{classify, estimate, TimingEstimate};
+
+mod lookup;
+mod pipeline;
+pub use lookup::{elements_to_text, UNKNOWN};
+pub use pipeline::{decode_file, decode_pcm};

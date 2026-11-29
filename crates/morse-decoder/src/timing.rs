@@ -60,15 +60,15 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     // grid search the unit over the supported speed range (with margin)
     let (u_min, u_max) = (1.2 / (MAX_WPM as f64 * 1.3), 1.2 / (MIN_WPM as f64 * 0.7));
     let steps = 600;
-    let mut best = (f64::INFINITY, u_min);
-    for i in 0..=steps {
-        let u = u_min * (u_max / u_min).powf(i as f64 / steps as f64);
-        let c = fit_cost(&marks, &spaces, u);
-        if c < best.0 - 1e-12 {
-            best = (c, u);
-        }
-    }
-    let u0 = best.1;
+    let grid: Vec<(f64, f64)> = (0..=steps)
+        .map(|i| {
+            let u = u_min * (u_max / u_min).powf(i as f64 / steps as f64);
+            (u, fit_cost(&marks, &spaces, u))
+        })
+        .collect();
+    let min_cost = grid.iter().map(|g| g.1).fold(f64::INFINITY, f64::min);
+    // near-ties (e.g. a lone mark: E or T?) resolve to the longer unit, i.e. dits
+    let u0 = grid.iter().rev().find(|g| g.1 <= min_cost + 1e-3).map_or(u_min, |g| g.0);
     // refine: average of durations that sit at 1 unit
     let ones: Vec<f64> = marks.iter().chain(spaces.iter()).copied().filter(|&d| d < 2.0 * u0).collect();
     let u = if ones.is_empty() { u0 } else { ones.iter().sum::<f64>() / ones.len() as f64 };
