@@ -180,3 +180,22 @@ impl Decoder for M2Decoder {
         Ok(morse_decoder::decode_file(media, &self.0)?.text)
     }
 }
+
+/// The M3 streaming decoder fed in 20 ms chunks; scores the final text.
+pub struct StreamingDecoder(pub morse_decoder::StreamConfig);
+
+impl Decoder for StreamingDecoder {
+    fn name(&self) -> &str {
+        "m3-stream"
+    }
+    fn decode_file(&self, media: &Path) -> Result<String> {
+        let pcm = morse_decoder::read_wav(media)?;
+        let mut d = morse_decoder::StreamDecoder::new(pcm.sr, self.0);
+        for c in pcm.samples.chunks((pcm.sr as usize / 50).max(1)) {
+            d.push(c);
+            let _ = d.poll();
+        }
+        let _ = d.flush();
+        Ok(d.final_text().trim_end().to_string())
+    }
+}

@@ -1,8 +1,9 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{decode_file, DecoderConfig};
+use morse_decoder::{decode_file, read_wav, DecoderConfig, StreamConfig, StreamDecoder};
 
 /// Morse decoder.
 #[derive(Parser)]
@@ -21,6 +22,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Feed a WAV file through the streaming decoder and print each event as
+    /// a JSON line (as fast as possible, not paced to real time).
+    Stream {
+        file: PathBuf,
+        /// Chunk size pushed between polls, milliseconds.
+        #[arg(long, default_value_t = 20)]
+        chunk_ms: u32,
+    },
 }
 
 fn main() -> Result<()> {
@@ -32,6 +41,28 @@ fn main() -> Result<()> {
             } else {
                 println!("{}", r.text);
             }
+        }
+        Cmd::Stream { file, chunk_ms } => {
+            let pcm = read_wav(&file)?;
+            let mut d = StreamDecoder::new(pcm.sr, StreamConfig::default());
+            let chunk = ((pcm.sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
+            let mut out = std::io::stdout().lock();
+            let mut emit = |t: f64, evs: Vec<morse_decoder::StreamEvent>| -> Result<()> {
+                for e in evs {
+                    let mut v = serde_json::to_value(&e)?;
+                    v["t"] = serde_json::json!((t * 1000.0).round() / 1000.0);
+                    writeln!(out, "{v}")?;
+                }
+                Ok(())
+            };
+            let mut n = 0usize;
+            for c in pcm.samples.chunks(chunk) {
+                d.push(c);
+                n += c.len();
+                emit(n as f64 / pcm.sr as f64, d.poll())?;
+            }
+            emit(n as f64 / pcm.sr as f64, d.flush())?;
+            eprintln!("{}", d.final_text());
         }
     }
     Ok(())

@@ -185,3 +185,16 @@ fn long_stream_is_bounded_and_correct() {
     assert!(max_shown <= 40, "shown {max_shown}");
     assert_eq!(host.final_text, text.trim());
 }
+
+#[test]
+fn slow_long_words_keep_their_spaces() {
+    // at 5 WPM characters are finalised by age (max_partial_s) mid-word;
+    // the word gap that follows must still be emitted
+    let text = "QTH IS NEAR BERLIN QRM HEAVY";
+    let (pcm, _) = render(text, 5.0, 700.0, None, 8000);
+    let (evs, d) = stream_all(&pcm, 160, StreamConfig::default());
+    let mut host = Host::default();
+    host.apply(&evs);
+    assert_eq!(host.final_text, text);
+    assert_eq!(d.final_text(), text);
+}

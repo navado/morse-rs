@@ -262,10 +262,26 @@ impl StreamDecoder {
         let (carrier_hz, snr_db, wpm) = (l.carrier.freq_hz, l.carrier.peak_db, a.est.wpm);
         self.meta(status, Some(carrier_hz), Some(wpm), Some(snr_db));
         if confident {
-            let fresh: Vec<Token> = tokens(&a.events, &a.est, closed).into_iter().filter(|t| t.start_s >= self.final_t).collect();
+            // a mark cut by the start of the history window is not a character
+            let cut = a.events.first().filter(|e| e.on).map(|e| e.start_s);
+            let final_t = self.final_t;
+            let fresh: Vec<Token> = tokens(&a.events, &a.est, closed)
+                .into_iter()
+                .filter(|t| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9))
+                .collect();
             self.diff(fresh);
         }
-        self.finalise(closed, now, &a.est);
+        if !confident {
+            if closed {
+                // nothing confirms the unconfirmed partials: retract them
+                for seg in self.shown.drain(..) {
+                    self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
+                }
+            }
+            return;
+        }
+        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks);
+        self.finalise(closed, mature, now);
     }
 
     fn diff(&mut self, fresh: Vec<Token>) {
@@ -297,13 +313,15 @@ impl StreamDecoder {
         }
     }
 
-    fn finalise(&mut self, closed: bool, now: f64, est: &TimingEstimate) {
+    /// Look-ahead finalisation waits for a `mature` estimate (enough marks);
+    /// age and end of input finalise regardless.
+    fn finalise(&mut self, closed: bool, mature: bool, now: f64) {
         let mut upto = 0; // number of leading segments to finalise
         if closed {
             upto = self.shown.len();
         } else {
             let breaks: Vec<usize> = self.shown.iter().enumerate().filter(|(_, s)| s.tok.text == " ").map(|(i, _)| i).collect();
-            if breaks.len() > self.cfg.final_lookahead_words {
+            if mature && breaks.len() > self.cfg.final_lookahead_words {
                 upto = breaks[breaks.len() - 1 - self.cfg.final_lookahead_words] + 1;
             }
             while upto < self.shown.len() && self.shown[upto].tok.start_s < now - self.cfg.max_partial_s {
@@ -311,7 +329,7 @@ impl StreamDecoder {
             }
         }
         for seg in self.shown.drain(..upto) {
-            self.final_t = if seg.tok.text == " " { 0.5 * (seg.tok.start_s + seg.tok.end_s) } else { seg.tok.end_s + 0.5 * est.char_split_s };
+            self.final_t = seg.tok.end_s;
             self.final_text.push_str(&seg.tok.text);
             self.pending.push(StreamEvent::Final { seg: seg.id, text: seg.tok.text, raw: seg.tok.raw });
         }
@@ -324,8 +342,6 @@ impl StreamDecoder {
             let d = l.bb.values.len() - keep;
             l.bb.values.drain(..d);
             l.bb.start_s += d as f64 / l.bb.rate_hz;
-            // a mark cut by the window edge must not become a new character
-            self.final_t = self.final_t.max(l.bb.start_s + 0.1);
         }
     }
 

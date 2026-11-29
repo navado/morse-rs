@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use clap::Parser;
-use morse_eval::{report, run_filtered, Decoder, M2Decoder, OracleDecoder};
+use morse_eval::{report, run_filtered, Decoder, M2Decoder, OracleDecoder, StreamingDecoder};
 
 /// Score a decoder on a generated dataset.
 #[derive(Parser)]
@@ -27,7 +27,8 @@ fn main() -> Result<()> {
     let dec: Box<dyn Decoder> = match a.decoder.as_str() {
         "oracle" => Box::new(OracleDecoder),
         "m2" => Box::new(M2Decoder(Default::default())),
-        other => bail!("unknown decoder {other:?}; available: oracle, m2"),
+        "m3-stream" => Box::new(StreamingDecoder(Default::default())),
+        other => bail!("unknown decoder {other:?}; available: oracle, m2, m3-stream"),
     };
     let results = run_filtered(&a.data, dec.as_ref(), &a.filter)?;
     let rep = report(dec.name(), &results);
