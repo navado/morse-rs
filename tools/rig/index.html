@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Morse light rig</title>
+<style>
+:root { --bg:#0e1418; --fg:#e2e9ed; --muted:#94a3ae; --line:#29353e; --accent:#5ab8d3; --signal:#ef9f4c; --bad:#f07a63; --ok:#6ec890; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+h1 { font-size: 20px; margin: 0; }
+p { margin: 0; color: var(--muted); font-size: 14px; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 10px; margin: 0; }
+legend { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; padding: 0 4px; }
+label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+label.row { display: flex; align-items: center; gap: 8px; color: var(--fg); }
+input[type=text], input[type=number], select, textarea { font: 14px ui-monospace, Menlo, monospace; color: var(--fg); background: #151d23; border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: 100%; }
+textarea { min-height: 84px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button { font: 600 15px system-ui, sans-serif; color: var(--fg); background: #151d23; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+button.primary { background: var(--accent); color: #062029; border-color: var(--accent); }
+button:disabled { opacity: .4; }
+.bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.preview { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; touch-action: manipulation; }
+.preview video { width: 100%; display: block; }
+.roi { position: absolute; border: 2px solid var(--signal); pointer-events: none; }
+canvas.trace { width: 100%; height: 80px; display: block; background: #151d23; border: 1px solid var(--line); border-radius: 6px; }
+.stat { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
+.log { font: 12px ui-monospace, Menlo, monospace; background: #151d23; border-radius: 6px; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; }
+#lamp { position: fixed; inset: 0; background: #000; display: none; z-index: 10; }
+#lamp .hud { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; color: #333; font: 12px ui-monospace, monospace; }
+#lamp.on { background: #fff; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<div id="lamp"><div class="hud" id="hud"></div></div>
+<main>
+  <h1>Morse light rig</h1>
+  <p>The phone sends Morse with its screen or torch, films the reflection in a mirror, and saves each clip (WebM) with an exact timing log (JSON). These clips become the real-world test set for the video decoder (M6).</p>
+
+  <fieldset>
+    <legend>Setup</legend>
+    <div class="grid2">
+      <label>Lamp
+        <select id="mode"><option value="screen">Screen (front camera)</option><option value="torch">Torch (rear camera)</option></select>
+      </label>
+      <label>Camera fps (requested)
+        <select id="fps"><option>30</option><option selected>60</option><option>120</option></select>
+      </label>
+      <label>Resolution
+        <select id="res"><option value="640x480">640×480</option><option value="1280x720" selected>1280×720</option><option value="1920x1080">1920×1080</option></select>
+      </label>
+      <label>Exposure compensation <span id="evv">–</span>
+        <input id="ev" type="range" disabled>
+      </label>
+    </div>
+    <label class="row"><input id="lock" type="checkbox" checked> Lock exposure, focus and white balance when a run starts (if the camera allows)</label>
+    <div class="bar"><button id="cam" class="primary">Open camera</button><button id="torchTest" disabled>Torch test</button></div>
+    <div class="preview" id="pv"><video id="video" playsinline muted></video><div class="roi" id="roi" hidden></div></div>
+    <p>Tap the preview on the light's reflection to set the measurement box. The trace below should jump when the lamp flashes.</p>
+    <canvas class="trace" id="trace"></canvas>
+    <div class="stat" id="camStat">camera closed</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Run</legend>
+    <label>Messages (one clip per line)
+      <textarea id="msgs" spellcheck="false">PARIS PARIS
+CQ CQ DE TEST K
+THE QUICK BROWN FOX 73
+SOS SOS</textarea>
+    </label>
+    <div class="grid2">
+      <label>Speeds, WPM (each message at each speed)
+        <input id="wpms" type="text" value="6,10,14">
+      </label>
+      <label>Timing jitter %
+        <input id="jit" type="number" min="0" max="30" value="0">
+      </label>
+      <label>Dark lead and tail, s
+        <input id="lead" type="number" min="0.5" max="5" step="0.5" value="1.5">
+      </label>
+      <label>Tags (comma separated)
+        <input id="tags" type="text" value="mirror=20cm,room=lit,hand=tripod">
+      </label>
+    </div>
+    <div class="bar"><button id="run" class="primary" disabled>Start run</button><button id="stop" disabled>Stop</button></div>
+    <div class="stat" id="runStat"></div>
+    <div class="log" id="log"></div>
+  </fieldset>
+</main>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var ITU = { A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..",
+    "0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+    ".":".-.-.-",",":"--..--","?":"..--..","/":"-..-.","=":"-...-","+":".-.-.","-":"-....-" };
+  var stream = null, track = null, caps = {}, roi = { x: 0.4, y: 0.4, w: 0.2, h: 0.2 };
+  var trace = new Float32Array(400), traceMax = new Float32Array(400), tp = 0;
+  var frameSink = null; // array collecting frames during a recording
+  var lampOn = false, stopReq = false, wakeLock = null;
+
+  function log(s) { var l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; }
+  function mode() { return $("mode").value; }
+
+  // ---------- camera ----------
+  function openCamera() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    var wh = $("res").value.split("x").map(Number);
+    var c = { audio: false, video: { facingMode: mode() === "screen" ? "user" : "environment", width: { ideal: wh[0] }, height: { ideal: wh[1] }, frameRate: { ideal: +$("fps").value } } };
+    return navigator.mediaDevices.getUserMedia(c).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      caps = track.getCapabilities ? track.getCapabilities() : {};
+      var v = $("video"); v.srcObject = s; return v.play();
+    }).then(function () {
+      var ev = $("ev");
+      if (caps.exposureCompensation) {
+        ev.disabled = false; ev.min = caps.exposureCompensation.min; ev.max = caps.exposureCompensation.max; ev.step = caps.exposureCompensation.step || 0.1;
+        ev.value = track.getSettings().exposureCompensation || 0; $("evv").textContent = (+ev.value).toFixed(1);
+      }
+      $("torchTest").disabled = !caps.torch; $("run").disabled = false;
+      showStat(); $("roi").hidden = false; placeRoi(); watchFrames();
+    }).catch(function (e) { $("camStat").innerHTML = '<span class="bad">camera failed: ' + e.name + " " + e.message + "</span>"; });
+  }
+  function showStat() {
+    var s = track.getSettings();
+    $("camStat").textContent = "camera " + (s.width + "×" + s.height) + " @ " + (s.frameRate ? s.frameRate.toFixed(0) : "?") + " fps, facing " + (s.facingMode || "?") +
+      "\ntorch " + (caps.torch ? "yes" : "no") + " · exposure modes " + (caps.exposureMode || []).join("/") + " · focus " + (caps.focusMode || []).join("/") + " · wb " + (caps.whiteBalanceMode || []).join("/");
+  }
+  function adv(o) { return track.applyConstraints({ advanced: [o] }).then(function () { return true; }, function () { return false; }); }
+  function lockCamera() {
+    if (!$("lock").checked) return Promise.resolve();
+    var tries = [];
+    if ((caps.exposureMode || []).indexOf("manual") >= 0) tries.push(adv({ exposureMode: "manual" }));
+    if ((caps.focusMode || []).indexOf("manual") >= 0) tries.push(adv({ focusMode: "manual" }));
+    if ((caps.whiteBalanceMode || []).indexOf("manual") >= 0) tries.push(adv({ whiteBalanceMode: "manual" }));
+    return Promise.all(tries).then(function (r) { log("lock: " + r.map(String).join(",") + " (exposure,focus,wb as available)"); });
+  }
+  function unlockCamera() {
+    var tries = [];
+    if ((caps.exposureMode || []).indexOf("continuous") >= 0) tries.push(adv({ exposureMode: "continuous" }));
+    if ((caps.focusMode || []).indexOf("continuous") >= 0) tries.push(adv({ focusMode: "continuous" }));
+    if ((caps.whiteBalanceMode || []).indexOf("continuous") >= 0) tries.push(adv({ whiteBalanceMode: "continuous" }));
+    return Promise.all(tries);
+  }
+
+  // ---------- per-frame measurement ----------
+  var cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
+  function measure(v) {
+    var W = 64, H = Math.max(1, Math.round(64 * v.videoHeight / Math.max(1, v.videoWidth)));
+    cv.width = W; cv.height = H; cx.drawImage(v, 0, 0, W, H);
+    var d = cx.getImageData(0, 0, W, H).data, sumAll = 0, sumRoi = 0, nRoi = 0, maxRoi = 0;
+    var x0 = Math.floor(roi.x * W), x1 = Math.ceil((roi.x + roi.w) * W), y0 = Math.floor(roi.y * H), y1 = Math.ceil((roi.y + roi.h) * H);
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      var i = (y * W + x) * 4, l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sumAll += l;
+      if (x >= x0 && x < x1 && y >= y0 && y < y1) { sumRoi += l; nRoi++; if (l > maxRoi) maxRoi = l; }
+    }
+    return { mean: sumAll / (W * H), roi: nRoi ? sumRoi / nRoi : 0, roiMax: maxRoi };
+  }
+  function watchFrames() {
+    var v = $("video");
+    if (!v.requestVideoFrameCallback) { log("requestVideoFrameCallback not supported: no per-frame log"); return; }
+    var cb = function (now, md) {
+      var m = measure(v);
+      trace[tp] = m.roi; traceMax[tp] = m.roiMax; tp = (tp + 1) % trace.length; drawTrace();
+      if (frameSink) frameSink.push({ t_ms: +(md.captureTime || md.expectedDisplayTime || now).toFixed(3), media_s: +md.mediaTime.toFixed(4), n: md.presentedFrames, roi: +m.roi.toFixed(2), roi_max: m.roiMax, mean: +m.mean.toFixed(2), lamp: lampOn ? 1 : 0 });
+      v.requestVideoFrameCallback(cb);
+    };
+    v.requestVideoFrameCallback(cb);
+  }
+  function drawTrace() {
+    var c = $("trace"), w = c.clientWidth, h = c.clientHeight, dpr = devicePixelRatio || 1;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    var g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    var n = trace.length; g.strokeStyle = "#5ab8d3"; g.beginPath();
+    for (var i = 0; i < n; i++) { var v = trace[(tp + i) % n] / 255, x = i * w / n, y = h - 4 - v * (h - 8); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  }
+  function placeRoi() {
+    var r = $("roi"); r.style.left = roi.x * 100 + "%"; r.style.top = roi.y * 100 + "%"; r.style.width = roi.w * 100 + "%"; r.style.height = roi.h * 100 + "%";
+  }
+  $("pv").addEventListener("click", function (e) {
+    var b = this.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height;
+    roi.x = Math.min(1 - roi.w, Math.max(0, x - roi.w / 2)); roi.y = Math.min(1 - roi.h, Math.max(0, y - roi.h / 2)); placeRoi();
+  });
+
+  // ---------- lamp ----------
+  var torchBusy = Promise.resolve(), commands = [];
+  function setLamp(on, tSched) {
+    lampOn = on;
+    var t = performance.now();
+    if (mode() === "screen") {
+      $("lamp").classList.toggle("on", on);
+      commands.push({ t_ms: +t.toFixed(3), sched_ms: +tSched.toFixed(3), on: on });
+    } else {
+      var rec = { t_ms: +t.toFixed(3), sched_ms: +tSched.toFixed(3), on: on, done_ms: null };
+      commands.push(rec);
+      torchBusy = torchBusy.then(function () { return adv({ torch: on }); }).then(function () { rec.done_ms = +performance.now().toFixed(3); });
+    }
+  }
+
+  // ---------- message -> spans ----------
+  function gauss() { var u = 1 - Math.random(), v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+  function spansFor(text, wpm, jit) {
+    var u = 1.2 / wpm, out = [], t = 0, j = function (x) { return x * Math.max(0.2, 1 + jit * gauss()); };
+    text.toUpperCase().trim().split(/\s+/).forEach(function (w, wi) {
+      if (wi) t += j(4 * u);
+      w.split("").forEach(function (ch) {
+        var c = ITU[ch]; if (!c) return;
+        c.split("").forEach(function (s, i) {
+          var len = j((s === "." ? 1 : 3) * u);
+          out.push({ on: true, start_s: t, dur_s: len }); t += len;
+          if (i < c.length - 1) t += j(u);
+        });
+        t += j(3 * u);
+      });
+    });
+    return out;
+  }
+
+  // ---------- one clip ----------
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function playSpans(spans, t0) {
+    // drive the lamp from requestAnimationFrame; returns when done
+    return new Promise(function (resolve) {
+      var i = 0, edges = [];
+      spans.forEach(function (s) { edges.push([s.start_s, true], [s.start_s + s.dur_s, false]); });
+      var step = function () {
+        var t = (performance.now() - t0) / 1000;
+        while (i < edges.length && edges[i][0] <= t) { setLamp(edges[i][1], t0 + edges[i][0] * 1000); i++; }
+        $("hud").textContent = stopReq ? "stopping" : "";
+        if (i < edges.length && !stopReq) requestAnimationFrame(step); else { if (lampOn) setLamp(false, performance.now()); resolve(); }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+  function recordClip(text, wpm, idx) {
+    var jit = (+$("jit").value || 0) / 100, lead = (+$("lead").value || 1.5) * 1000;
+    var spans = spansFor(text, wpm, jit);
+    var mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].filter(function (m) { return window.MediaRecorder && MediaRecorder.isTypeSupported(m); })[0];
+    var rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined), chunks = [], recStart = 0;
+    rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
+    var stopped = new Promise(function (r) { rec.onstop = r; });
+    var started = new Promise(function (r) { rec.onstart = function () { recStart = performance.now(); r(); }; });
+    commands = []; frameSink = [];
+    rec.start(1000);
+    return started.then(function () { return sleep(lead); }).then(function () {
+      var t0 = performance.now();
+      return playSpans(spans, t0).then(function () { return t0; });
+    }).then(function (t0) {
+      return torchBusy.then(function () { return sleep(lead); }).then(function () { rec.stop(); return stopped; }).then(function () { return t0; });
+    }).then(function (t0) {
+      var s = track.getSettings(), id = "rig-" + mode() + "-w" + wpm + "-" + new Date().toISOString().replace(/[:.]/g, "").slice(0, 15) + "-" + idx;
+      var ext = (rec.mimeType || "").indexOf("mp4") >= 0 ? "mp4" : "webm";
+      // truth spans: scheduled times relative to recording start; measured command times kept separately
+      var off = (t0 - recStart) / 1000;
+      var truth = {
+        id: id, kind: "rig", text: text.toUpperCase().trim(), wpm: wpm, jitter: jit, mode: mode(), media: id + "." + ext,
+        tags: ["kind=rig", "mode=" + mode(), "wpm=" + wpm, "fps=" + Math.round(s.frameRate || 0)].concat($("tags").value.split(",").map(function (x) { return x.trim(); }).filter(Boolean)),
+        clock: "performance.now() ms; *_s fields are seconds from recorder start",
+        rec_start_ms: +recStart.toFixed(3), msg_start_s: +off.toFixed(4),
+        spans: spans.map(function (x) { return { on: true, start_s: +(x.start_s + off).toFixed(5), dur_s: +x.dur_s.toFixed(5) }; }),
+        commands: commands, frames: frameSink, camera: s, mime: rec.mimeType, roi: roi, user_agent: navigator.userAgent
+      };
+      frameSink = null;
+      save(new Blob(chunks, { type: rec.mimeType }), id + "." + ext);
+      save(new Blob([JSON.stringify(truth)], { type: "application/json" }), id + ".truth.json");
+      var fpsMeas = truth.frames.length > 2 ? (truth.frames.length - 1) / ((truth.frames[truth.frames.length - 1].t_ms - truth.frames[0].t_ms) / 1000) : 0;
+      var lat = commands.filter(function (c) { return c.done_ms; }).map(function (c) { return c.done_ms - c.t_ms; });
+      log(id + ": " + truth.frames.length + " frames (" + fpsMeas.toFixed(1) + " fps), " + spans.length + " marks" + (lat.length ? ", torch call " + Math.min.apply(null, lat).toFixed(0) + "–" + Math.max.apply(null, lat).toFixed(0) + " ms" : ""));
+    });
+  }
+  function save(blob, name) {
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  }
+
+  // ---------- run ----------
+  function run() {
+    var msgs = $("msgs").value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
+    var wpms = $("wpms").value.split(",").map(Number).filter(function (x) { return x >= 3 && x <= 60; });
+    var jobs = []; msgs.forEach(function (m) { wpms.forEach(function (w) { jobs.push([m, w]); }); });
+    if (!jobs.length) return;
+    stopReq = false; $("run").disabled = true; $("stop").disabled = false;
+    var chain = lockCamera();
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { wakeLock = w; }, function () {});
+    if (mode() === "screen") { $("lamp").style.display = "block"; if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {}); }
+    jobs.forEach(function (j, k) {
+      chain = chain.then(function () {
+        if (stopReq) return;
+        $("runStat").textContent = "clip " + (k + 1) + " / " + jobs.length + ": " + j[0] + " @ " + j[1] + " WPM";
+        $("hud").textContent = "";
+        return recordClip(j[0], j[1], k).then(function () { return sleep(800); });
+      });
+    });
+    chain.catch(function (e) { log("error: " + e.message); }).then(function () {
+      $("lamp").style.display = "none"; if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+      if (wakeLock) wakeLock.release(); unlockCamera();
+      $("run").disabled = false; $("stop").disabled = true; $("runStat").textContent = stopReq ? "stopped" : "done: " + jobs.length + " clips saved to Downloads";
+    });
+  }
+  $("cam").addEventListener("click", openCamera);
+  $("mode").addEventListener("change", function () { if (stream) openCamera(); });
+  $("fps").addEventListener("change", function () { if (stream) openCamera(); });
+  $("res").addEventListener("change", function () { if (stream) openCamera(); });
+  $("ev").addEventListener("input", function () { $("evv").textContent = (+this.value).toFixed(1); adv({ exposureCompensation: +this.value }); });
+  $("torchTest").addEventListener("click", function () { adv({ torch: true }).then(function () { return sleep(400); }).then(function () { return adv({ torch: false }); }); });
+  $("run").addEventListener("click", run);
+  $("stop").addEventListener("click", function () { stopReq = true; });
+  $("lamp").addEventListener("click", function () { stopReq = true; });
+  if (!navigator.mediaDevices || !window.isSecureContext) $("camStat").innerHTML = '<span class="bad">Camera needs a secure page: open via http://localhost (USB port forwarding) or https.</span>';
+})();
+</script>
+</body>
+</html>
