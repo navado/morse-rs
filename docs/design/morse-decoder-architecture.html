@@ -182,7 +182,7 @@ html { scroll-behavior: smooth; }
       <div class="meta-row">
         <span>Input <b>file | stream buffer</b></span>
         <span>Output <b>text + segments + metadata</b></span>
-        <span>Status <b>M1 done · M2 next</b></span>
+        <span>Status <b>M2 done · M3 next</b></span>
       </div>
     </header>
 
@@ -210,11 +210,11 @@ html { scroll-behavior: smooth; }
 
     <section id="progress">
       <h2><span class="sec-num">P</span>Plan and progress</h2>
-      <p class="updated">Last updated 29 Nov 2026 · plan file <code>docs/superpowers/plans/2026-11-29-m1-generator-harness.md</code> · 8 commits, 37 tests passing, clippy clean</p>
+      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m2-clean-audio-decoder.md</code> · 16 commits, 63 tests passing, clippy clean · data: synthetic only for now</p>
       <div class="sum">
         <div><span class="n">0</span><span class="l">Running</span></div>
-        <div><span class="n">11</span><span class="l">Planned</span></div>
-        <div><span class="n">1</span><span class="l">Done</span></div>
+        <div><span class="n">10</span><span class="l">Planned</span></div>
+        <div><span class="n">2</span><span class="l">Done</span></div>
         <div><span class="n">0</span><span class="l">Blocked</span></div>
       </div>
       <h3>Milestones</h3>
@@ -223,8 +223,8 @@ html { scroll-behavior: smooth; }
           <thead><tr><th>Milestone</th><th>Status</th><th>Progress</th><th>Now / next</th></tr></thead>
           <tbody>
             <tr><td class="k">M1 Generator + harness</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>126-case dataset, oracle scores 0 % CER</td></tr>
-            <tr><td class="k">M2 Clean audio decoder</td><td><span class="st plan">next</span></td><td class="num">–</td><td>Write plan: S0 ingest, S1a carrier + envelope, threshold S2, clustering S3, lookup S4</td></tr>
-            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
+            <tr><td class="k">M2 Clean audio decoder</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>Acceptance met: 0.00 % CER clean to 12 dB, 5–60 WPM</td></tr>
+            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st plan">next</span></td><td class="num">–</td><td>Write plan: push/poll/flush, partial/final/revise, 200 ms latency test</td></tr>
             <tr><td class="k">M4 Robust audio</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M5 Keyboard tap front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M6 Video front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
@@ -234,6 +234,38 @@ html { scroll-behavior: smooth; }
             <tr><td class="k">M10 Session state</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M11 Code packs</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M12 Neural stage (optional)</td><td><span class="st plan">planned</span></td><td class="num">–</td><td>Decided by M4 accuracy results</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>M2 results: baseline for M4</h3>
+      <p class="prose">Mean CER of the M2 decoder on the 108 synthetic audio cases (6 speeds each). Targets: under 1 % at ≥ 6 dB with jitter ≤ 25 %, under 5 % from 0 to 6 dB.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>SNR (500 Hz)</th><th>Jitter 0</th><th>Jitter 15 %</th><th>Jitter 30 %</th><th>Against target</th></tr></thead>
+          <tbody>
+            <tr><td class="k">clean</td><td class="num">0.00 %</td><td class="num">1.55 %</td><td class="num">28.78 %</td><td><span class="st plan">jitter 15 % just over</span></td></tr>
+            <tr><td class="k">30 dB</td><td class="num">0.00 %</td><td class="num">1.34 %</td><td class="num">28.53 %</td><td><span class="st plan">jitter 15 % just over</span></td></tr>
+            <tr><td class="k">12 dB</td><td class="num">0.00 %</td><td class="num">1.28 %</td><td class="num">32.56 %</td><td><span class="st plan">jitter 15 % just over</span></td></tr>
+            <tr><td class="k">6 dB</td><td class="num">0.85 %</td><td class="num">1.65 %</td><td class="num">34.33 %</td><td><span class="st plan">close</span></td></tr>
+            <tr><td class="k">0 dB</td><td class="num">38.31 %</td><td class="num">39.12 %</td><td class="num">61.06 %</td><td><span class="st block">fails at 30–60 WPM</span></td></tr>
+            <tr><td class="k">−6 dB</td><td class="num">100 %</td><td class="num">100 %</td><td class="num">100 %</td><td>outside envelope; returns <code>low_confidence</code>, no garbage</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="prose">At 0 dB the error rises with speed: 5 WPM 11.3 %, 12 WPM 11.6 %, 20 WPM 16.3 %, 30 WPM 37.7 %, 45 and 60 WPM 100 %. Decode speed: 60 s of audio in 36.5 ms (about 1,600× real time, one core). Jitter 30 % is beyond the 25 % envelope; it is kept as a stress test.</p>
+      <h3>M2 tasks</h3>
+      <p class="prose">Acceptance: CER under 1 % on clean or ≥ 12 dB audio without jitter, 5–60 WPM. Other conditions are measured as the baseline for M4.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Task</th><th>Status</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td class="k">1 Crate, types, WAV ingest</td><td><span class="st done">done</span></td><td>Int/float WAV, any channels to mono; 3 tests</td></tr>
+            <tr><td class="k">2 Carrier search + envelope (S1a)</td><td><span class="st done">done</span></td><td>Averaged spectrum, carrier within 3 Hz down to −6 dB, 8 and 44.1 kHz; 5 tests</td></tr>
+            <tr><td class="k">3 Mark/space detector (S2)</td><td><span class="st done">done</span></td><td>Hysteresis threshold, glitch merge; 4 tests</td></tr>
+            <tr><td class="k">4 Timing model (S3)</td><td><span class="st done">done</span></td><td>Grid search of the unit over 1/3 (marks) and 1/3/7 (gaps); handles all-dit or all-dah text and Farnsworth; 5 tests</td></tr>
+            <tr><td class="k">5 Lookup, pipeline, CLI (S4)</td><td><span class="st done">done</span></td><td>Reverse ITU table and prosigns; <code>morse decode FILE --json</code>; 7 tests</td></tr>
+            <tr><td class="k">6 Evaluation + baseline</td><td><span class="st done">done</span></td><td>Acceptance test (36 cases, mean under 1 %); baseline table above</td></tr>
+            <tr><td class="k">7 Decode speed benchmark</td><td><span class="st done">done</span></td><td>60 s in 36.5 ms</td></tr>
           </tbody>
         </table>
       </div>
@@ -257,8 +289,12 @@ html { scroll-behavior: smooth; }
         <table>
           <thead><tr><th>Item</th><th>Status</th><th>Impact</th><th>Next step</th></tr></thead>
           <tbody>
-            <tr><td class="k">Held-out recordings not in repo yet</td><td><span class="st plan">open</span></td><td>Needed for M2 evaluation</td><td>Owner adds files to <code>data/heldout/</code> (git-ignored) with a <code>.txt</code> transcript next to each</td></tr>
-            <tr><td class="k">Public validation recordings not chosen</td><td><span class="st plan">open</span></td><td>Needed for M2 evaluation</td><td>Pick sources with known text and a licence that allows use; list them before downloading</td></tr>
+            <tr><td class="k">Real recordings (held-out and public)</td><td><span class="st plan">deferred</span></td><td>M2–M4 measured on synthetic data only; synthetic-to-real gap unknown</td><td>Add <code>data/heldout/</code> files and choose public sources before M4 sign-off</td></tr>
+            <tr><td class="k">0 dB fails at 30–60 WPM</td><td><span class="st plan">open</span></td><td>Misses the 5 % target between 0 and 6 dB</td><td>M4: HMM detector with soft decisions, lattice decoding</td></tr>
+            <tr><td class="k">Jitter 15 % slightly over 1 %</td><td><span class="st plan">open</span></td><td>1.3–1.7 % vs 1 % target</td><td>M4: lattice with alternative readings + language model</td></tr>
+            <tr><td class="k">Noise produced long garbage text</td><td><span class="st done">resolved</span></td><td>CER above 500 % at −6 dB</td><td>Timing-misfit gate returns <code>low_confidence</code> with empty text</td></tr>
+            <tr><td class="k">Speed estimate collapsed in noise</td><td><span class="st done">resolved</span></td><td>0 dB read as 88–117 WPM</td><td>Four first-pass widths, best timing fit wins; 0 dB CER 575 % → 38 %</td></tr>
+            <tr><td class="k">Video cases not decodable yet</td><td><span class="st plan">by design</span></td><td>18 video cases excluded with <code>--filter kind=audio</code></td><td>M6 video front end</td></tr>
             <tr><td class="k">Truth JSON lost the last bit of some floats</td><td><span class="st done">resolved</span></td><td>Truth files did not round-trip exactly</td><td>serde_json <code>float_roundtrip</code> enabled</td></tr>
             <tr><td class="k">Video render is the slowest generator step</td><td><span class="st plan">watch</span></td><td>147× real time, fine for M1 datasets</td><td>Optimise only if large video datasets are needed (M6)</td></tr>
           </tbody>
