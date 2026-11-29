@@ -12,3 +12,6 @@ pub use frontend::{envelope, find_carrier, find_carrier_with, Carrier, Envelope,
 
 mod detector;
 pub use detector::{detect, merge_glitches, KeyEvent};
+
+mod timing;
+pub use timing::{classify, estimate, TimingEstimate};
