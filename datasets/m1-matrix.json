@@ -1,0 +1,13 @@
+{
+  "name": "m1",
+  "seed": 20261129,
+  "corpus": "corpus/en.txt",
+  "words_per_case": [5, 12],
+  "repeats": 1,
+  "wpm": [5, 12, 20, 30, 45, 60],
+  "snr_db": [null, 30, 12, 6, 0, -6],
+  "jitter": [0.0, 0.15, 0.3],
+  "video_fps": [15, 30, 60],
+  "sr": 8000,
+  "lead_s": 0.5
+}
