@@ -52,3 +52,70 @@ fn envelope_tracks_keying() {
         }
     }
 }
+
+#[test]
+fn carrier_search_chunked_matches_batch() {
+    use morse_decoder::CarrierSearch;
+    let (pcm, _) = render("CQ DE W1ABC K", 20.0, 700.0, Some(6.0), 8000);
+    let want = find_carrier(&pcm).unwrap();
+    let mut cs = CarrierSearch::new(pcm.sr, None);
+    for c in pcm.samples.chunks(37) {
+        cs.push(c);
+    }
+    let got = cs.current(2.0).unwrap();
+    assert!((got.freq_hz - want.freq_hz).abs() < 1e-3, "{got:?} vs {want:?}");
+    assert!((got.peak_db - want.peak_db).abs() < 1e-3, "{got:?} vs {want:?}");
+    assert!((got.threshold_db - want.threshold_db).abs() < 1e-3);
+}
+
+#[test]
+fn mixer_chunked_matches_baseband() {
+    use morse_decoder::{baseband, Mixer};
+    for sr in [8000u32, 44100] {
+        let (pcm, _) = render("PARIS", 20.0, 700.0, Some(10.0), sr);
+        let want = baseband(&pcm, 700.0);
+        for chunk in [7usize, 4096] {
+            let mut m = Mixer::new(sr, 700.0);
+            let mut out = Vec::new();
+            for c in pcm.samples.chunks(chunk) {
+                m.push(c, &mut out);
+            }
+            assert_eq!(out, want.values, "sr={sr} chunk={chunk}");
+        }
+        assert!((want.rate_hz - sr as f64 / (sr as f64 / 1000.0).round()).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn forgetting_search_finds_late_signal() {
+    use morse_decoder::CarrierSearch;
+    let noise = {
+        let s = vec![morse_core::KeySpan { on: false, start_s: 0.0, dur_s: 60.0 }];
+        let ch = morse_synth::ChannelParams { snr_db: Some(0.0), seed: 4, ..Default::default() };
+        morse_synth::render_audio(&s, &morse_synth::ToneParams::default(), &ch, 8000, 0.0).unwrap()
+    };
+    let (sig, _) = render("PARIS PARIS PARIS", 20.0, 900.0, Some(0.0), 8000);
+    let mut cs = CarrierSearch::new(8000, Some(4.0));
+    cs.push(&noise);
+    assert!(!cs.current(2.0).unwrap().present());
+    let mut found_at = None;
+    for (i, c) in sig.samples.chunks(800).enumerate() {
+        cs.push(c);
+        if let Some(c) = cs.current(2.0).filter(|c| c.present() && (c.freq_hz - 900.0).abs() < 5.0) {
+            let _ = c;
+            found_at = Some(i as f64 * 0.1);
+            break;
+        }
+    }
+    let t = found_at.expect("never found");
+    assert!(t <= 3.0, "found after {t} s");
+}
+
+#[test]
+fn envelope_bb_matches_envelope() {
+    use morse_decoder::{baseband, envelope_bb};
+    let (pcm, _) = render("PARIS", 20.0, 700.0, None, 8000);
+    let a = envelope(&pcm, 700.0, 0.01);
+    let b = envelope_bb(&baseband(&pcm, 700.0), 0.01);
+    assert_eq!(a, b);
+}
