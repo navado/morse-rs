@@ -20,7 +20,10 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_file, decode_pcm, Analysis};
+pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, Analysis};
 
 mod stream;
 pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
+
+mod channels;
+pub use channels::{decode_channels, find_channels, ChannelMode, MIN_CHANNEL_SPACING_HZ};

@@ -89,6 +89,52 @@ impl CarrierSearch {
         }
     }
 
+    /// All local maxima of the average spectrum that stand above the noise
+    /// threshold, strongest first, at least `min_spacing_hz` apart. A peak
+    /// more than 30 dB below a stronger one within 200 Hz is treated as a
+    /// keying sideband and dropped.
+    pub fn peaks(&self, min_peak_db: f32, min_spacing_hz: f32) -> Vec<Carrier> {
+        if self.frames == 0 {
+            return vec![];
+        }
+        let (n, acc) = (self.n, &self.acc);
+        let bin_hz = self.sr as f64 / n as f64;
+        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
+        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(n / 2 - 2);
+        let mut sorted = acc[lo..=hi].to_vec();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let floor = sorted[sorted.len() / 2];
+        if floor <= 0.0 {
+            return vec![];
+        }
+        let eff = match self.decay {
+            Some(d) => (self.frames as f64).min((1.0 + d) / (1.0 - d)),
+            None => self.frames as f64,
+        };
+        let threshold_db = min_peak_db.max(noise_peak_db(eff, hi - lo + 1));
+        let half = ((min_spacing_hz as f64 / bin_hz).ceil() as usize).max(1);
+        let mut cand: Vec<usize> = (lo..=hi)
+            .filter(|&k| {
+                let (a, b) = (k.saturating_sub(half).max(lo), (k + half).min(hi));
+                (a..=b).all(|j| j == k || acc[j] < acc[k] || (acc[j] == acc[k] && j > k))
+            })
+            .filter(|&k| 10.0 * (acc[k] / floor).log10() >= threshold_db as f64)
+            .collect();
+        cand.sort_by(|&a, &b| acc[b].total_cmp(&acc[a]));
+        let mut out: Vec<(usize, Carrier)> = Vec::new();
+        for k in cand {
+            let sideband = out.iter().any(|(j, _)| (*j as f64 - k as f64).abs() * bin_hz < 200.0 && acc[*j] > 1000.0 * acc[k]);
+            if sideband {
+                continue;
+            }
+            let (a, b, c) = (acc[k - 1].max(1e-30).ln(), acc[k].ln(), acc[k + 1].max(1e-30).ln());
+            let denom = a - 2.0 * b + c;
+            let delta = if denom.abs() > 1e-12 { (0.5 * (a - c) / denom).clamp(-0.5, 0.5) } else { 0.0 };
+            out.push((k, Carrier { freq_hz: ((k as f64 + delta) * bin_hz) as f32, peak_db: (10.0 * (acc[k] / floor).log10()) as f32, threshold_db }));
+        }
+        out.into_iter().map(|(_, c)| c).collect()
+    }
+
     /// Frames folded in so far.
     pub fn frames(&self) -> usize {
         self.frames

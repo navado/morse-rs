@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::detector::{detect, merge_glitches, KeyEvent};
-use crate::frontend::{baseband, envelope_bb, find_carrier_with, Baseband};
+use crate::frontend::{baseband, envelope_bb, find_carrier_with, Baseband, Carrier};
 use crate::ingest::read_wav;
 use crate::lookup::elements_to_text;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
@@ -79,7 +79,12 @@ pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     if !carrier.present() {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     }
-    let Some(a) = analyse(&baseband(pcm, carrier.freq_hz), cfg, None, false) else {
+    decode_carrier(&baseband(pcm, carrier.freq_hz), carrier, cfg)
+}
+
+/// Decode one carrier from its baseband.
+pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> DecodeResult {
+    let Some(a) = analyse(bb, cfg, None, false) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
     let (mut text, raw) = elements_to_text(&classify(&a.events, &a.est));
