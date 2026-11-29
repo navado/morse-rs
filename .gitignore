@@ -5,3 +5,4 @@
 *.y4m
 !datasets/**
 .DS_Store
+/.playwright-mcp/

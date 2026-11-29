@@ -66,6 +66,8 @@ nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; c
 .bar i { display: block; height: 100%; background: var(--accent); }
 .updated { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
 nav.toc li { counter-increment: s; }
+nav.toc li.x { counter-increment: none; }
+nav.toc li.x a::before { content: "▸  "; }
 nav.toc a { color: var(--fg); text-decoration: none; display: block; padding: 2px 0 2px 10px; border-left: 2px solid var(--line); }
 nav.toc a::before { content: counter(s) "  "; font-family: var(--f-mono); color: var(--muted); font-size: 12px; }
 nav.toc a:hover, nav.toc a:focus-visible { border-left-color: var(--accent); color: var(--accent); outline: none; }
@@ -152,14 +154,64 @@ ol.phases span { color: var(--muted); font-size: 14px; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 html { scroll-behavior: smooth; }
+/* Try-it playground */
+.play { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 14px; }
+.play button { font: 500 13.5px var(--f-body); color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.play button:hover:not(:disabled) { border-color: var(--accent); }
+.play button:focus-visible, .play input:focus-visible, .play select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.play button:disabled { opacity: .45; cursor: default; }
+.play button.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.play-bar { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.play-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.play-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; }
+@media (max-width: 760px) { .play-grid { grid-template-columns: minmax(0, 1fr); } }
+.play-input, .play-out { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.pane { display: grid; gap: 10px; }
+.play [hidden] { display: none !important; }
+.keypad { display: grid; place-items: center; gap: 2px; min-height: 132px; width: 100%; font: 700 28px var(--f-display) !important; letter-spacing: .12em; user-select: none; -webkit-user-select: none; touch-action: none; border-width: 2px !important; }
+.keypad span { font: 400 12px var(--f-mono); letter-spacing: 0; color: var(--muted); }
+.keypad.down { background: var(--signal) !important; border-color: var(--signal) !important; color: var(--surface); }
+.keypad.down span { color: var(--surface); }
+.paddles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.keypad.small { min-height: 110px; font-size: 40px !important; }
+.hint { margin: 0; font-size: 13.5px; color: var(--muted); }
+.field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.field span { display: flex; justify-content: space-between; gap: 8px; }
+.field b { color: var(--fg); font: 500 12.5px var(--f-mono); font-variant-numeric: tabular-nums; }
+.field input[type=text], .field select { font: 400 14px var(--f-mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; width: 100%; }
+.field input[type=file] { font-size: 13px; color: var(--fg); }
+.field input[type=range] { width: 100%; accent-color: var(--accent); }
+.sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+.readout { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); }
+.readout b { font: 500 13px var(--f-mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+.readout .st { font-size: 11px; }
+.transcript { min-height: 120px; max-height: 220px; overflow-y: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font: 500 20px/1.5 var(--f-mono); letter-spacing: .04em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.partial { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 4px; }
+.caret { display: inline-block; width: .55em; height: 1.05em; vertical-align: -0.15em; background: var(--muted); opacity: .35; margin-left: 1px; }
+#pScope { width: 100%; height: 70px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; display: block; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: -6px; }
+.legend .sw { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.legend .sw.sig { background: var(--accent); }
+.legend .sw.keyd { background: var(--signal); }
+.evlog summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.evlog summary span { font-family: var(--f-mono); }
+.evlog pre { max-height: 220px; overflow: auto; margin: 8px 0 0; background: var(--code-bg); border-radius: 6px; padding: 10px 12px; font: 12px/1.5 var(--f-mono); }
+.file-out { display: grid; gap: 6px; font-size: 13.5px; }
+.file-out .t { font: 500 15px var(--f-mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.play-err { margin: 0; color: var(--high); font-size: 13.5px; }
 </style>
 
 <div class="wrap">
   <nav class="toc" aria-label="Contents">
     <div class="label">Contents</div>
     <ol>
+      <li class="x"><a href="#try">Try it</a></li>
       <li><a href="#decisions">Decisions</a></li>
-      <li><a href="#progress">Plan &amp; progress</a></li>
+      <li class="x"><a href="#progress">Plan &amp; progress</a></li>
       <li><a href="#problem">Problem</a></li>
       <li><a href="#unknowns">Unknowns</a></li>
       <li><a href="#pipeline">Pipeline</a></li>
@@ -182,9 +234,79 @@ html { scroll-behavior: smooth; }
       <div class="meta-row">
         <span>Input <b>file | stream buffer</b></span>
         <span>Output <b>text + segments + metadata</b></span>
-        <span>Status <b>M3 running</b></span>
+        <span>Status <b>M3 done · M4 next</b></span>
       </div>
     </header>
+
+    <section id="try">
+      <h2><span class="sec-num">▸</span>Try it: live decoder</h2>
+      <p class="prose">This runs the real M3 streaming decoder, compiled from the Rust core to WebAssembly (380 KB). Your keying goes through a simulated receiver: a 700 Hz tone plus noise at the SNR you pick, sampled at 8 kHz, pushed to the decoder every 20 ms. Nothing leaves the page.</p>
+      <div class="play" id="play">
+        <div class="play-bar">
+          <div class="seg" role="tablist" aria-label="Input">
+            <button role="tab" data-mode="key" aria-selected="true">Straight key</button>
+            <button role="tab" data-mode="paddle" aria-selected="false">Iambic paddles</button>
+            <button role="tab" data-mode="text" aria-selected="false">Type to send</button>
+            <button role="tab" data-mode="file" aria-selected="false">WAV file</button>
+          </div>
+          <div class="play-actions">
+            <button id="pPower" class="primary" disabled>Loading decoder…</button>
+            <button id="pFlush" disabled>End of message</button>
+            <button id="pReset" disabled>Clear</button>
+          </div>
+        </div>
+
+        <div class="play-grid">
+          <div class="play-input">
+            <div class="pane" data-pane="key">
+              <button class="keypad" id="pKey" aria-label="Straight key: hold to key down">KEY<span>hold, or Space</span></button>
+              <p class="hint">Hold for a dah (3 units), tap for a dit. Leave 3 units between letters, 7 between words. Any steady speed from 5 to 60 WPM works; the decoder learns it.</p>
+            </div>
+            <div class="pane" data-pane="paddle" hidden>
+              <div class="paddles">
+                <button class="keypad small" id="pDit" aria-label="Dit paddle">·<span>Z or [</span></button>
+                <button class="keypad small" id="pDah" aria-label="Dah paddle">–<span>X or ]</span></button>
+              </div>
+              <p class="hint">Iambic keyer (mode B): hold a paddle for a stream of elements, squeeze both to alternate. Timing comes from the WPM slider.</p>
+            </div>
+            <div class="pane" data-pane="text" hidden>
+              <label class="field"><span>Message</span><input id="pText" type="text" value="CQ CQ DE W1ABC W1ABC K" spellcheck="false" autocomplete="off"></label>
+              <button id="pSend" class="primary" disabled>Send</button>
+              <p class="hint">Sent as Morse in real time at the WPM below, with the jitter you set (human fist ≈ 10–20 %). Prosigns as <code>&lt;SK&gt;</code>.</p>
+            </div>
+            <div class="pane" data-pane="file" hidden>
+              <label class="field"><span>Audio file</span><input id="pFile" type="file" accept=".wav,audio/*"></label>
+              <p class="hint">Decoded locally with the batch decoder, then with the streaming decoder for comparison. Any sample rate; stereo is mixed to mono.</p>
+              <div id="pFileOut" class="file-out" hidden></div>
+            </div>
+
+            <div class="sliders">
+              <label class="field"><span>Noise <b id="pSnrV">12 dB</b></span><input id="pSnr" type="range" min="-6" max="31" step="1" value="12"></label>
+              <label class="field"><span>Speed (paddles, text) <b id="pWpmV">20 WPM</b></span><input id="pWpm" type="range" min="5" max="45" step="1" value="20"></label>
+              <label class="field"><span>Jitter (text) <b id="pJitV">10 %</b></span><input id="pJit" type="range" min="0" max="30" step="1" value="10"></label>
+              <label class="field"><span>Listen</span>
+                <select id="pMon"><option value="tone">Sidetone (instant)</option><option value="rx">Receiver audio (tone + noise)</option><option value="off">Muted</option></select>
+              </label>
+            </div>
+          </div>
+
+          <div class="play-out">
+            <div class="readout">
+              <span>Status <b id="pStatus" class="st plan">off</b></span>
+              <span>Carrier <b id="pCar">–</b></span>
+              <span>Speed <b id="pSpd">–</b></span>
+              <span>Carrier peak <b id="pPk">–</b></span>
+            </div>
+            <div class="transcript" aria-live="polite"><span id="pFinal"></span><span id="pPartial" class="partial"></span><span class="caret"></span></div>
+            <canvas id="pScope" height="70" aria-label="Received signal envelope, last 8 seconds"></canvas>
+            <div class="legend"><span><i class="sw sig"></i>tone level at 700 Hz</span><span><i class="sw keyd"></i>key down</span><span>last 8 s</span></div>
+            <details class="evlog"><summary>Event stream <span id="pEvN">0</span></summary><pre id="pLog"></pre></details>
+          </div>
+        </div>
+        <p class="play-err" id="pErr" hidden></p>
+      </div>
+      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter usually appears just before its letter gap closes. Text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
+    </section>
 
     <section id="decisions">
       <h2><span class="sec-num">0</span>Decisions so far</h2>
@@ -210,11 +332,11 @@ html { scroll-behavior: smooth; }
 
     <section id="progress">
       <h2><span class="sec-num">P</span>Plan and progress</h2>
-      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m3-streaming-pcm.md</code> · 18 commits, 63 tests passing, clippy clean · data: synthetic only for now</p>
+      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m3-streaming-pcm.md</code> · 24 commits, 79 tests passing, clippy clean · data: synthetic only for now</p>
       <div class="sum">
-        <div><span class="n">1</span><span class="l">Running</span></div>
+        <div><span class="n">0</span><span class="l">Running</span></div>
         <div><span class="n">9</span><span class="l">Planned</span></div>
-        <div><span class="n">2</span><span class="l">Done</span></div>
+        <div><span class="n">3</span><span class="l">Done</span></div>
         <div><span class="n">0</span><span class="l">Blocked</span></div>
       </div>
       <h3>Milestones</h3>
@@ -224,8 +346,8 @@ html { scroll-behavior: smooth; }
           <tbody>
             <tr><td class="k">M1 Generator + harness</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>126-case dataset, oracle scores 0 % CER</td></tr>
             <tr><td class="k">M2 Clean audio decoder</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>Acceptance met: 0.00 % CER clean to 12 dB, 5–60 WPM</td></tr>
-            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:0%"></i></span>0 / 4</td><td>Task 1: incremental carrier search and 1 kHz baseband</td></tr>
-            <tr><td class="k">M4 Robust audio</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
+            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>4 / 4</td><td>Letters within +10 ms of the letter gap; same accuracy as batch. Live demo above</td></tr>
+            <tr><td class="k">M4 Robust audio</td><td><span class="st plan">next</span></td><td class="num">–</td><td>Write plan: soft-decision detector, lattice + LM, real recordings</td></tr>
             <tr><td class="k">M5 Keyboard tap front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M6 Video front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M7 Alphabets + language packs</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
@@ -234,6 +356,34 @@ html { scroll-behavior: smooth; }
             <tr><td class="k">M10 Session state</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M11 Code packs</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M12 Neural stage (optional)</td><td><span class="st plan">planned</span></td><td class="num">–</td><td>Decided by M4 accuracy results</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>M3 results: streaming</h3>
+      <p class="prose">The streaming decoder re-analyses a bounded 30 s baseband history every 50 ms of audio and diffs the new characters against those already shown. Measured on synthetic audio, 10 ms chunks.</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Measure</th><th>Result</th><th>Target</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Latency after the letter gap closes</td><td class="num">median −40 ms, worst +10 ms</td><td><span class="st done">≤ 200 ms</span> 5 / 20 / 40 WPM, clean and 12 dB</td></tr>
+            <tr><td class="k">Cold start</td><td>Warm-up audio decoded retroactively; first letters appear with no extra delay</td><td><span class="st done">≤ 3 s</span></td></tr>
+            <tr><td class="k">Accuracy vs batch (108 M1 cases)</td><td>Identical on every no-jitter cell; overall 31.0 % vs 31.3 %</td><td><span class="st done">within 0.5 pp</span> except 6 dB / jitter 15 %: +1.3 pp (2 cases, one extra word break each)</td></tr>
+            <tr><td class="k">Chunk size independence</td><td>Event stream identical for 7, 160, 4096 samples or the whole file</td><td><span class="st done">exact</span></td></tr>
+            <tr><td class="k">Memory</td><td>Baseband ≤ 31 k samples, raw ring ≤ 10 s, bounded over 10 min of noise</td><td><span class="st done">bounded</span></td></tr>
+            <tr><td class="k">Speed (60 s, 20 WPM, 6 dB)</td><td class="num">stream 1.76 s (34× real time); batch 23 ms</td><td><span class="st plan">watch</span> fine on desktop; optimise before the phone floor</td></tr>
+            <tr><td class="k">WebAssembly build</td><td class="num">380 KB, C ABI, no JS glue</td><td><span class="st done">core ≤ 1–2 MB</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>M3 tasks</h3>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Task</th><th>Status</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td class="k">1 Incremental front end</td><td><span class="st done">done</span></td><td>Frame-by-frame carrier search, 1 kHz complex baseband mixer; batch now runs on it (6 dB no-jitter 0.85 % → 0.00 %); 4 tests</td></tr>
+            <tr><td class="k">2 Shared analysis + timed tokens</td><td><span class="st done">done</span></td><td><code>analyse()</code> with warm start, characters and word breaks with stream times; 3 tests</td></tr>
+            <tr><td class="k">3 StreamDecoder</td><td><span class="st done">done</span></td><td><code>push / poll / flush</code>, <code>partial / revise / final / meta</code>, one-word look-ahead, silence reset; 8 tests</td></tr>
+            <tr><td class="k">4 Latency, CLI, eval, bench</td><td><span class="st done">done</span></td><td><code>morse stream FILE</code> (JSON lines), <code>m3-stream</code> decoder in the eval harness, latency test, WebAssembly build</td></tr>
           </tbody>
         </table>
       </div>
@@ -252,7 +402,7 @@ html { scroll-behavior: smooth; }
           </tbody>
         </table>
       </div>
-      <p class="prose">At 0 dB the error rises with speed: 5 WPM 11.3 %, 12 WPM 11.6 %, 20 WPM 16.3 %, 30 WPM 37.7 %, 45 and 60 WPM 100 %. Decode speed: 60 s of audio in 36.5 ms (about 1,600× real time, one core). Jitter 30 % is beyond the 25 % envelope; it is kept as a stress test.</p>
+      <p class="prose">At 0 dB the error rises with speed: 5 WPM 11.3 %, 12 WPM 11.6 %, 20 WPM 16.3 %, 30 WPM 37.7 %, 45 and 60 WPM 100 %. Decode speed: 60 s of audio in 36.5 ms at M2, 23 ms after the M3 front-end rework (about 2,600× real time, one core). Jitter 30 % is beyond the 25 % envelope; it is kept as a stress test.</p>
       <h3>M2 tasks</h3>
       <p class="prose">Acceptance: CER under 1 % on clean or ≥ 12 dB audio without jitter, 5–60 WPM. Other conditions are measured as the baseline for M4.</p>
       <div class="tbl">
@@ -289,6 +439,11 @@ html { scroll-behavior: smooth; }
         <table>
           <thead><tr><th>Item</th><th>Status</th><th>Impact</th><th>Next step</th></tr></thead>
           <tbody>
+            <tr><td class="k">Streaming is 70× slower than batch</td><td><span class="st plan">watch</span></td><td>34× real time on desktop; the phone and single-thread WASM floor may be close to 5–10×</td><td>Analyse only the recent tail, reuse events between hops, partial sort for percentiles</td></tr>
+            <tr><td class="k">Stream 6 dB / jitter 15 % +1.3 pp over batch</td><td><span class="st plan">open</span></td><td>Extra word breaks finalised one word later than the batch would decide</td><td>M4 lattice: keep alternatives until the look-ahead closes</td></tr>
+            <tr><td class="k">False carrier lock on 44.1 kHz noise</td><td><span class="st done">resolved</span></td><td>Locked on a noise bin at 15 kHz, lost the first words</td><td>Gamma-tail threshold over bins and frames; reset re-searches the raw ring</td></tr>
+            <tr><td class="k">Word spaces lost at 5 WPM (stream)</td><td><span class="st done">resolved</span></td><td>14 % CER on clean slow traffic</td><td>Final boundary compares token midpoints; regression test</td></tr>
+            <tr><td class="k">Noise text at −6 dB (stream)</td><td><span class="st done">resolved</span></td><td>Short confident flickers on noise were finalised at reset</td><td>Final only on confident analyses; unconfirmed partials retracted</td></tr>
             <tr><td class="k">Real recordings (held-out and public)</td><td><span class="st plan">deferred</span></td><td>M2–M4 measured on synthetic data only; synthetic-to-real gap unknown</td><td>Add <code>data/heldout/</code> files and choose public sources before M4 sign-off</td></tr>
             <tr><td class="k">0 dB fails at 30–60 WPM</td><td><span class="st plan">open</span></td><td>Misses the 5 % target between 0 and 6 dB</td><td>M4: HMM detector with soft decisions, lattice decoding</td></tr>
             <tr><td class="k">Jitter 15 % slightly over 1 %</td><td><span class="st plan">open</span></td><td>1.3–1.7 % vs 1 % target</td><td>M4: lattice with alternative readings + language model</td></tr>
@@ -740,6 +895,339 @@ dec3  = StreamDecoder(config, priors=Priors(wpm=22, alphabet="cyrillic"))</pre>
     s.textContent = l[0];
     s.style.flex = l[1] + " 0 0";
     chars.appendChild(s);
+  });
+})();
+</script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var SR = 8000, TONE = 700, AMP = 0.5, CHUNK_S = 0.02, SCOPE_S = 8, SCOPE_BIN = 0.01;
+  var ITU = { A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..",
+    "0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+    ".":".-.-.-",",":"--..--","?":"..--..","'":".----.","!":"-.-.--","/":"-..-.","(":"-.--.",")":"-.--.-","&":".-...",":":"---...",";":"-.-.-.","=":"-...-","+":".-.-.","-":"-....-","_":"..--.-","\"":".-..-.","$":"...-..-","@":".--.-." };
+  var PROSIGN = { AR:".-.-.",AS:".-...",BK:"-...-.-",BT:"-...-",CT:"-.-.-",KA:"-.-.-",HH:"........",KN:"-.--.",SK:"...-.-",VA:"...-.-",SN:"...-.",VE:"...-.",SOS:"...---..." };
+
+  // ---------- wasm decoder ----------
+  var W = null, H = 0, BUF = 0, BUFN = 0, dec = new TextDecoder();
+  function showErr(msg) { var e = $("pErr"); e.hidden = false; e.textContent = msg; }
+  function loadWasm() {
+    return fetch("morse.wasm").then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.arrayBuffer();
+    }).then(function (b) { return WebAssembly.instantiate(b, {}); }).then(function (m) { W = m.instance.exports; });
+  }
+  function jsonAt(ptr, len) { return len ? JSON.parse(dec.decode(new Uint8Array(W.memory.buffer, ptr, len))) : []; }
+  function ensureBuf(n) {
+    if (n <= BUFN) return;
+    if (BUF) W.md_free(BUF, BUFN);
+    BUFN = Math.max(n, 4096); BUF = W.md_alloc(BUFN);
+  }
+  function pushSamples(h, samples) {
+    ensureBuf(samples.length);
+    new Float32Array(W.memory.buffer, BUF, samples.length).set(samples);
+    W.md_push(h, BUF, samples.length);
+  }
+  function pollEvents(h) { var n = W.md_poll(h); return jsonAt(W.md_out_ptr(h), n); }
+  function flushEvents(h) { var n = W.md_flush(h); return jsonAt(W.md_out_ptr(h), n); }
+
+  // ---------- state ----------
+  var mode = "key", running = false, perf0 = 0, genT = 0, sampleIdx = 0, phase = 0, env = 0;
+  var trans = [];            // pending key transitions [{t, on, src}], sorted by t
+  var keyOn = false;         // key state at genT
+  var ctx = null, osc = null, gain = null, playT = 0, ctxOff = 0;
+  var finalText = "", shown = {}, evCount = 0, logLines = [];
+  var scope = new Float32Array(Math.round(SCOPE_S / SCOPE_BIN)), scopeKey = new Uint8Array(scope.length), scopePos = 0, binI = 0, binQ = 0, binN = 0, binKey = 0;
+  var noiseSigma = 0, timer = 0;
+
+  function now() { return (performance.now() - perf0) / 1000; }
+  function snrDb() { return +$("pSnr").value; }
+  function wpm() { return +$("pWpm").value; }
+  function dit() { return 1.2 / wpm(); }
+  function updNoise() {
+    var s = snrDb();
+    noiseSigma = s > 30 ? 0 : Math.sqrt((AMP * AMP / 2) / Math.pow(10, s / 10) * (SR / 2) / 500);
+    $("pSnrV").textContent = s > 30 ? "clean" : s + " dB";
+  }
+
+  // ---------- key transitions ----------
+  function addTrans(t, on, src) {
+    var i = trans.length;
+    while (i > 0 && trans[i - 1].t > t) i--;
+    trans.splice(i, 0, { t: t, on: on, src: src });
+    if (src !== "key" && ctx) sidetone(on, t - ctxOff); // scheduled ahead on the audio clock
+  }
+  function sidetone(on, atCtx) {
+    if (!gain || $("pMon").value !== "tone") return;
+    var t = Math.max(ctx.currentTime, atCtx);
+    gain.gain.setTargetAtTime(on ? 0.18 : 0, t, 0.0015);
+  }
+  function straight(on) {
+    if (!running) return;
+    $("pKey").classList.toggle("down", on);
+    addTrans(Math.max(now(), genT), on, "key");
+    sidetone(on, 0);
+  }
+
+  // iambic keyer, mode B, decided on the generator clock
+  var pad = { dot: false, dash: false, dotMem: false, dashMem: false, busyTill: 0, last: null, active: false };
+  function paddle(which, down) {
+    if (!running) return;
+    $(which === "dot" ? "pDit" : "pDah").classList.toggle("down", down);
+    pad[which] = down;
+    if (down && pad.active) pad[which + "Mem"] = true;
+  }
+  function keyerStep(t) {
+    if (t < pad.busyTill) return;
+    var next = null;
+    var dot = pad.dot || pad.dotMem, dash = pad.dash || pad.dashMem;
+    if (pad.last === ".") next = dash ? "-" : (pad.dot ? "." : null);
+    else if (pad.last === "-") next = dot ? "." : (pad.dash ? "-" : null);
+    else next = pad.dot ? "." : (pad.dash ? "-" : null);
+    pad.dotMem = pad.dashMem = false;
+    if (!next) { pad.active = false; pad.last = null; return; }
+    var u = dit(), len = next === "." ? u : 3 * u, start = Math.max(t, pad.busyTill);
+    addTrans(start, true, "keyer"); addTrans(start + len, false, "keyer");
+    pad.busyTill = start + len + u; pad.last = next; pad.active = true;
+  }
+
+  // typed text -> transitions
+  function gauss() { var u = 1 - Math.random(), v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+  function sendText(text) {
+    var jit = +$("pJit").value / 100, u = dit(), t = Math.max(now(), genT, lastScheduled()) + 0.15;
+    var j = function (x) { return x * Math.max(0.2, 1 + jit * gauss()); };
+    var words = text.toUpperCase().trim().split(/\s+/), first = true;
+    words.forEach(function (w) {
+      if (!first) t += j(4 * u); // 3 already added after the last letter
+      first = false;
+      var groups = [];
+      w.replace(/<([A-Z]+)>|(.)/g, function (_, ps, ch) {
+        var c = ps ? PROSIGN[ps] : ITU[ch];
+        if (c) groups.push(c);
+        return "";
+      });
+      groups.forEach(function (code) {
+        code.split("").forEach(function (s, i) {
+          var len = j((s === "." ? 1 : 3) * u);
+          addTrans(t, true, "text"); addTrans(t + len, false, "text");
+          t += len + (i < code.length - 1 ? j(u) : 0);
+        });
+        t += j(3 * u);
+      });
+    });
+  }
+  function lastScheduled() { return trans.length ? trans[trans.length - 1].t : 0; }
+
+  // ---------- generator ----------
+  function generate(until) {
+    var n = Math.floor(until * SR) - sampleIdx;
+    if (n <= 0) return null;
+    if (n > SR * 2) { sampleIdx += n - SR * 2; n = SR * 2; } // tab was asleep: skip ahead
+    var out = new Float32Array(n), rise = 1 / (0.005 * SR), w = 2 * Math.PI * TONE / SR;
+    for (var i = 0; i < n; i++) {
+      var t = (sampleIdx + i) / SR;
+      while (trans.length && trans[0].t <= t) {
+        keyOn = trans.shift().on;
+      }
+      if (mode === "paddle" && (i & 7) === 0) keyerStep(t);
+      env += keyOn ? Math.min(rise, 1 - env) : -Math.min(rise, env);
+      var shaped = 0.5 - 0.5 * Math.cos(Math.PI * env);
+      var x = AMP * shaped * Math.sin(phase);
+      phase += w; if (phase > 2 * Math.PI) phase -= 2 * Math.PI;
+      if (noiseSigma > 0) x += noiseSigma * gauss();
+      out[i] = x;
+      // scope: envelope of the received signal, 10 ms bins
+      // scope: tone amplitude in 10 ms bins (mix to DC and average, as the decoder does)
+      var ph = 2 * Math.PI * TONE * (sampleIdx + i) / SR;
+      binI += x * Math.cos(ph); binQ += x * Math.sin(ph); binKey |= keyOn ? 1 : 0;
+      if (++binN >= SCOPE_BIN * SR) {
+        scope[scopePos] = 2 * Math.sqrt(binI * binI + binQ * binQ) / binN; scopeKey[scopePos] = binKey; scopePos = (scopePos + 1) % scope.length;
+        binI = 0; binQ = 0; binN = 0; binKey = 0;
+      }
+    }
+    sampleIdx += n; genT = sampleIdx / SR;
+    return out;
+  }
+
+  function playRx(samples) {
+    if (!ctx || $("pMon").value !== "rx") { playT = 0; return; }
+    var b = ctx.createBuffer(1, samples.length, SR);
+    b.copyToChannel(samples, 0);
+    var s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination);
+    if (playT < ctx.currentTime + 0.05) playT = ctx.currentTime + 0.12;
+    s.start(playT); playT += samples.length / SR;
+  }
+
+  function tick() {
+    var samples = generate(now());
+    if (samples) {
+      pushSamples(H, samples);
+      playRx(samples);
+      handle(pollEvents(H));
+    }
+    drawScope();
+  }
+
+  // ---------- events -> display ----------
+  function handle(evs) {
+    if (!evs.length) return;
+    evs.forEach(function (e) {
+      evCount++;
+      var line = "t=" + genT.toFixed(2) + " " + e.kind;
+      if (e.kind === "partial") { shown[e.seg] = e.text; line += " #" + e.seg + " " + JSON.stringify(e.text) + " " + e.raw; }
+      else if (e.kind === "revise") { if (e.text) shown[e.seg] = e.text; else delete shown[e.seg]; line += " #" + e.seg + " -> " + JSON.stringify(e.text) + (e.raw ? " " + e.raw : ""); }
+      else if (e.kind === "final") { delete shown[e.seg]; if (finalText || e.text !== " ") finalText += e.text; line += " #" + e.seg + " " + JSON.stringify(e.text); }
+      else if (e.kind === "meta") { meta(e); line += " " + e.status + (e.wpm ? " " + e.wpm.toFixed(1) + " WPM" : "") + (e.carrier_hz ? " " + e.carrier_hz.toFixed(0) + " Hz" : ""); }
+      logLines.push(line);
+    });
+    if (logLines.length > 300) logLines = logLines.slice(-300);
+    var keys = Object.keys(shown).map(Number).sort(function (a, b) { return a - b; });
+    $("pFinal").textContent = finalText;
+    $("pPartial").textContent = keys.map(function (k) { return shown[k]; }).join("");
+    $("pEvN").textContent = evCount;
+    var log = $("pLog"); log.textContent = logLines.join("\n"); log.scrollTop = log.scrollHeight;
+    var tr = document.querySelector("#play .transcript"); tr.scrollTop = tr.scrollHeight;
+  }
+  function meta(e) {
+    var st = $("pStatus");
+    st.textContent = e.status.replace("_", " ");
+    st.className = "st " + (e.status === "ok" ? "done" : e.status === "low_confidence" ? "run" : "plan");
+    $("pCar").textContent = e.carrier_hz ? e.carrier_hz.toFixed(1) + " Hz" : "–";
+    $("pSpd").textContent = e.wpm ? e.wpm.toFixed(1) + " WPM" : "–";
+    $("pPk").textContent = e.snr_db != null ? e.snr_db.toFixed(1) + " dB" : "–";
+  }
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888"; }
+  function drawScope() {
+    var c = $("pScope"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    var g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    var n = scope.length, peak = AMP * 1.6 + 1e-6, sig = css("--accent"), key = css("--signal");
+    g.fillStyle = key;
+    for (var i = 0; i < n; i++) {
+      var k = (scopePos + i) % n;
+      if (scopeKey[k]) g.fillRect(i * w / n, h - 4, w / n + 0.5, 3);
+    }
+    g.strokeStyle = sig; g.lineWidth = 1.25; g.beginPath();
+    for (var j = 0; j < n; j++) {
+      var v = scope[(scopePos + j) % n] / peak, x = j * w / n, y = (h - 8) - v * (h - 14);
+      if (j) g.lineTo(x, y); else g.moveTo(x, y);
+    }
+    g.stroke();
+  }
+
+  // ---------- controls ----------
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll("#play .seg button").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.mode === m)); });
+    document.querySelectorAll("#play .pane").forEach(function (p) { p.hidden = p.dataset.pane !== m; });
+  }
+  function clearOut() {
+    finalText = ""; shown = {}; evCount = 0; logLines = [];
+    handle([]); $("pFinal").textContent = ""; $("pPartial").textContent = ""; $("pLog").textContent = ""; $("pEvN").textContent = "0";
+  }
+  function start() {
+    if (!W) return;
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      osc = ctx.createOscillator(); gain = ctx.createGain(); gain.gain.value = 0;
+      osc.frequency.value = TONE; osc.connect(gain); gain.connect(ctx.destination); osc.start();
+    } catch (err) { ctx = null; }
+    H = W.md_new(SR);
+    perf0 = performance.now(); sampleIdx = 0; genT = 0; trans = []; keyOn = false; env = 0;
+    ctxOff = ctx ? -ctx.currentTime : 0;
+    running = true; timer = setInterval(tick, CHUNK_S * 1000);
+    $("pPower").textContent = "Stop receiver"; $("pPower").classList.remove("primary");
+    ["pFlush", "pReset", "pSend"].forEach(function (id) { $(id).disabled = false; });
+    meta({ status: "no_signal" }); $("pStatus").textContent = "listening";
+  }
+  function stop() {
+    running = false; clearInterval(timer);
+    if (H) { handle(flushEvents(H)); W.md_drop(H); H = 0; }
+    if (ctx) { ctx.close(); ctx = null; gain = null; }
+    $("pPower").textContent = "Start receiver"; $("pPower").classList.add("primary");
+    ["pFlush", "pSend"].forEach(function (id) { $(id).disabled = true; });
+    $("pStatus").textContent = "off"; $("pStatus").className = "st plan";
+  }
+
+  function bind() {
+    document.querySelectorAll("#play .seg button").forEach(function (b) { b.addEventListener("click", function () { setMode(b.dataset.mode); }); });
+    $("pPower").addEventListener("click", function () { running ? stop() : start(); });
+    $("pFlush").addEventListener("click", function () { if (H) handle(flushEvents(H)); });
+    $("pReset").addEventListener("click", clearOut);
+    $("pSend").addEventListener("click", function () { sendText($("pText").value); });
+    $("pText").addEventListener("keydown", function (e) { if (e.key === "Enter" && running) sendText($("pText").value); });
+    $("pSnr").addEventListener("input", updNoise);
+    $("pWpm").addEventListener("input", function () { $("pWpmV").textContent = wpm() + " WPM"; });
+    $("pJit").addEventListener("input", function () { $("pJitV").textContent = $("pJit").value + " %"; });
+    $("pMon").addEventListener("change", function () { if (gain) gain.gain.setTargetAtTime(0, ctx.currentTime, 0.002); });
+    var pointer = function (el, down, up) {
+      el.addEventListener("pointerdown", function (e) { e.preventDefault(); el.setPointerCapture(e.pointerId); down(); });
+      el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up); el.addEventListener("lostpointercapture", up);
+    };
+    pointer($("pKey"), function () { straight(true); }, function () { straight(false); });
+    pointer($("pDit"), function () { paddle("dot", true); }, function () { paddle("dot", false); });
+    pointer($("pDah"), function () { paddle("dash", true); }, function () { paddle("dash", false); });
+    var held = {};
+    function keyHandler(down) {
+      return function (e) {
+        var t = e.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+        var a = document.activeElement;
+        if (!running || (a && a !== document.body && !$("play").contains(a))) return;
+        var k = e.code;
+        var map = mode === "key" ? { Space: "key" } : mode === "paddle" ? { KeyZ: "dot", BracketLeft: "dot", KeyX: "dash", BracketRight: "dash" } : {};
+        var act = map[k];
+        if (!act) return;
+        e.preventDefault();
+        if (down && held[k]) return;
+        held[k] = down;
+        if (act === "key") straight(down); else paddle(act, down);
+      };
+    }
+    document.addEventListener("keydown", keyHandler(true));
+    document.addEventListener("keyup", keyHandler(false));
+    $("pFile").addEventListener("change", function () { if (this.files[0]) decodeFile(this.files[0]); });
+    window.addEventListener("resize", drawScope);
+  }
+
+  // ---------- WAV file ----------
+  function decodeFile(f) {
+    var out = $("pFileOut"); out.hidden = false; out.textContent = "Decoding " + f.name + " …";
+    f.arrayBuffer().then(function (buf) {
+      var AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      return new AC(1, 1, 44100).decodeAudioData(buf);
+    }).then(function (ab) {
+      var n = ab.length, mono = new Float32Array(n);
+      for (var c = 0; c < ab.numberOfChannels; c++) { var d = ab.getChannelData(c); for (var i = 0; i < n; i++) mono[i] += d[i] / ab.numberOfChannels; }
+      var t0 = performance.now();
+      ensureBuf(n); new Float32Array(W.memory.buffer, BUF, n).set(mono);
+      var r = jsonAt(W.md_global_ptr(), W.md_decode(BUF, n, ab.sampleRate));
+      var tb = performance.now() - t0;
+      var h = W.md_new(ab.sampleRate), step = Math.round(ab.sampleRate * 0.02), fin = "";
+      t0 = performance.now();
+      for (var k = 0; k < n; k += step) {
+        pushSamples(h, mono.subarray(k, Math.min(n, k + step)));
+        pollEvents(h).forEach(function (e) { if (e.kind === "final") fin += e.text; });
+      }
+      flushEvents(h).forEach(function (e) { if (e.kind === "final") fin += e.text; });
+      var ts = performance.now() - t0; W.md_drop(h);
+      out.textContent = "";
+      var add = function (label, text, extra) {
+        var l = document.createElement("div"); l.textContent = label + " · " + extra; out.appendChild(l);
+        var t = document.createElement("div"); t.className = "t"; t.textContent = text || "(nothing decoded)"; out.appendChild(t);
+      };
+      var dur = n / ab.sampleRate;
+      add("Batch", r.text, r.status.replace("_", " ") + (r.wpm ? ", " + r.wpm.toFixed(1) + " WPM" : "") + (r.carrier_hz ? ", " + r.carrier_hz.toFixed(0) + " Hz" : "") + ", " + dur.toFixed(1) + " s audio in " + tb.toFixed(0) + " ms");
+      add("Streaming", fin.trim(), "20 ms chunks, " + ts.toFixed(0) + " ms");
+    }).catch(function (err) { out.textContent = "Could not decode this file: " + err.message; });
+  }
+
+  setMode("key"); updNoise(); bind(); drawScope();
+  loadWasm().then(function () { $("pPower").disabled = false; $("pPower").textContent = "Start receiver"; }).catch(function (err) {
+    $("pPower").textContent = "Decoder unavailable";
+    showErr("The decoder could not load in this view (" + err.message + "). Everything else on the page still works.");
+    $("pPower").disabled = true;
   });
 })();
 </script>

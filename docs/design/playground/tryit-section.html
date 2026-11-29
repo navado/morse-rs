@@ -1,0 +1,69 @@
+    <section id="try">
+      <h2><span class="sec-num">▸</span>Try it: live decoder</h2>
+      <p class="prose">This runs the real M3 streaming decoder, compiled from the Rust core to WebAssembly (380 KB). Your keying goes through a simulated receiver: a 700 Hz tone plus noise at the SNR you pick, sampled at 8 kHz, pushed to the decoder every 20 ms. Nothing leaves the page.</p>
+      <div class="play" id="play">
+        <div class="play-bar">
+          <div class="seg" role="tablist" aria-label="Input">
+            <button role="tab" data-mode="key" aria-selected="true">Straight key</button>
+            <button role="tab" data-mode="paddle" aria-selected="false">Iambic paddles</button>
+            <button role="tab" data-mode="text" aria-selected="false">Type to send</button>
+            <button role="tab" data-mode="file" aria-selected="false">WAV file</button>
+          </div>
+          <div class="play-actions">
+            <button id="pPower" class="primary">Start receiver</button>
+            <button id="pFlush" disabled>End of message</button>
+            <button id="pReset" disabled>Clear</button>
+          </div>
+        </div>
+
+        <div class="play-grid">
+          <div class="play-input">
+            <div class="pane" data-pane="key">
+              <button class="keypad" id="pKey" aria-label="Straight key: hold to key down">KEY<span>hold, or Space</span></button>
+              <p class="hint">Hold for a dah (3 units), tap for a dit. Leave 3 units between letters, 7 between words. Any steady speed from 5 to 60 WPM works; the decoder learns it.</p>
+            </div>
+            <div class="pane" data-pane="paddle" hidden>
+              <div class="paddles">
+                <button class="keypad small" id="pDit" aria-label="Dit paddle">·<span>Z or [</span></button>
+                <button class="keypad small" id="pDah" aria-label="Dah paddle">–<span>X or ]</span></button>
+              </div>
+              <p class="hint">Iambic keyer (mode B): hold a paddle for a stream of elements, squeeze both to alternate. Timing comes from the WPM slider.</p>
+            </div>
+            <div class="pane" data-pane="text" hidden>
+              <label class="field"><span>Message</span><input id="pText" type="text" value="CQ CQ DE W1ABC W1ABC K" spellcheck="false" autocomplete="off"></label>
+              <button id="pSend" class="primary" disabled>Send</button>
+              <p class="hint">Sent as Morse in real time at the WPM below, with the jitter you set (human fist ≈ 10–20 %). Prosigns as <code>&lt;SK&gt;</code>.</p>
+            </div>
+            <div class="pane" data-pane="file" hidden>
+              <label class="field"><span>Audio file</span><input id="pFile" type="file" accept=".wav,audio/*"></label>
+              <p class="hint">Decoded locally with the batch decoder, then with the streaming decoder for comparison. Any sample rate; stereo is mixed to mono.</p>
+              <div id="pFileOut" class="file-out" hidden></div>
+            </div>
+
+            <div class="sliders">
+              <label class="field"><span>Noise <b id="pSnrV">12 dB</b></span><input id="pSnr" type="range" min="-6" max="31" step="1" value="12"></label>
+              <label class="field"><span>Speed (paddles, text) <b id="pWpmV">20 WPM</b></span><input id="pWpm" type="range" min="5" max="45" step="1" value="20"></label>
+              <label class="field"><span>Jitter (text) <b id="pJitV">10 %</b></span><input id="pJit" type="range" min="0" max="30" step="1" value="10"></label>
+              <label class="field"><span>Listen</span>
+                <select id="pMon"><option value="tone">Sidetone (instant)</option><option value="rx">Receiver audio (tone + noise)</option><option value="off">Muted</option></select>
+              </label>
+            </div>
+          </div>
+
+          <div class="play-out">
+            <div class="readout">
+              <span>Status <b id="pStatus" class="st plan">off</b></span>
+              <span>Carrier <b id="pCar">–</b></span>
+              <span>Speed <b id="pSpd">–</b></span>
+              <span>Peak <b id="pPk">–</b></span>
+            </div>
+            <div class="transcript" aria-live="polite"><span id="pFinal"></span><span id="pPartial" class="partial"></span><span class="caret"></span></div>
+            <canvas id="pScope" height="70" aria-label="Received signal envelope, last 8 seconds"></canvas>
+            <div class="legend"><span><i class="sw sig"></i>received envelope</span><span><i class="sw keyd"></i>key down</span><span>last 8 s</span></div>
+            <details class="evlog"><summary>Event stream <span id="pEvN">0</span></summary><pre id="pLog"></pre></details>
+          </div>
+        </div>
+        <p class="play-err" id="pErr" hidden></p>
+      </div>
+      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter is shown about one unit before its letter gap closes. Text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
+    </section>
