@@ -12,7 +12,7 @@ pub use frontend::{baseband, envelope, envelope_bb, envelope_bb_k, find_carrier,
 pub use rustfft::num_complex::Complex;
 
 mod detector;
-pub use detector::{detect, merge_glitches, KeyEvent};
+pub use detector::{detect, detect_adaptive, merge_glitches, KeyEvent};
 
 mod timing;
 pub use timing::{classify, estimate, fit_score, TimingEstimate};

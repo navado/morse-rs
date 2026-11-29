@@ -371,7 +371,9 @@ impl StreamDecoder {
             Some(l) => {
                 self.sep_pending = true;
                 self.meta(Status::NoSignal, None, None, None);
-                (l.active_t * self.sr as f64) as u64
+                // 2 s margin: a new station may have started while the old
+                // channel still looked active; final text is never repeated
+                ((l.active_t - 2.0).max(0.0) * self.sr as f64) as u64
             }
             None => self.raw_start,
         };

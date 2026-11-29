@@ -135,3 +135,18 @@ fn analyse_shifts_times_by_baseband_start() {
         assert!((y.start_s - x.start_s - 100.0).abs() < 1e-6);
     }
 }
+
+#[test]
+fn deep_slow_fading_qsb() {
+    use morse_synth::{render_audio, ChannelParams, ToneParams};
+    let text = "CQ TEST DL1ABC DL1ABC CQ TEST DL1ABC DL1ABC TEST";
+    for (wpm, hz) in [(20.0f32, 0.3f32), (30.0, 0.5)] {
+        let s = common::spans(text, morse_core::TimingParams { wpm, ..Default::default() });
+        // depth 0.6: amplitude swings between 1.0 and 0.4 (8 dB, the p90 of real
+        // 40 m contest clips); 14 dB fades are left to the lattice decoder
+        let ch = ChannelParams { snr_db: Some(20.0), fading_depth: 0.6, fading_hz: hz, seed: 3, ..Default::default() };
+        let pcm = Pcm { sr: 8000, samples: render_audio(&s, &ToneParams::default(), &ch, 8000, 0.5).unwrap() };
+        let r = decode_pcm(&pcm, &DecoderConfig::default());
+        assert_eq!(r.text, text, "wpm={wpm} fade {hz} Hz");
+    }
+}

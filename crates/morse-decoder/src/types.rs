@@ -59,11 +59,13 @@ pub struct DecoderConfig {
     pub emit_low_confidence: bool,
     /// Cascaded smoothing stages in the envelope (1 = plain boxcar).
     pub smooth_stages: usize,
+    /// Window of the fading-adaptive threshold, in dits (0 = one global threshold).
+    pub adaptive_window_dits: f32,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0 }
     }
 }
 
