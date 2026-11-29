@@ -49,6 +49,17 @@ fn two_means_log(xs: &[f64], min_ratio: f64) -> Option<(f64, f64)> {
     ((b - a).exp() >= min_ratio).then(|| (a.exp(), b.exp()))
 }
 
+/// Mean per-event misfit (0 = perfect Morse timing) of `events` for unit `dit_s`.
+pub fn fit_score(events: &[KeyEvent], dit_s: f64) -> f64 {
+    let ev = interior(events);
+    if ev.is_empty() {
+        return f64::INFINITY;
+    }
+    let marks: Vec<f64> = ev.iter().filter(|e| e.on).map(|e| e.dur_s).collect();
+    let spaces: Vec<f64> = ev.iter().filter(|e| !e.on).map(|e| e.dur_s).collect();
+    fit_cost(&marks, &spaces, dit_s) / ev.len() as f64
+}
+
 /// Estimate the unit (dit) length and the decision thresholds.
 pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     let ev = interior(events);
@@ -72,6 +83,7 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     // refine: average of durations that sit at 1 unit
     let ones: Vec<f64> = marks.iter().chain(spaces.iter()).copied().filter(|&d| d < 2.0 * u0).collect();
     let u = if ones.is_empty() { u0 } else { ones.iter().sum::<f64>() / ones.len() as f64 };
+    let u = u.clamp(1.2 / MAX_WPM as f64, 1.2 / MIN_WPM as f64);
 
     let mark_split = match two_means_log(&marks, 1.8) {
         Some((d, dd)) if d < 2.0 * u && dd > 2.0 * u => (d * dd).sqrt(),

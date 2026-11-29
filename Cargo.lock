@@ -441,6 +441,7 @@ dependencies = [
  "anyhow",
  "clap",
  "criterion",
+ "morse-decoder",
  "morse-synth",
  "serde",
  "serde_json",

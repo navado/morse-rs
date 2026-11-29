@@ -34,7 +34,7 @@ fn noise_only_is_not_present() {
 fn too_short_or_silent() {
     assert!(find_carrier(&Pcm { sr: 8000, samples: vec![0.0; 100] }).is_none());
     let c = find_carrier(&Pcm { sr: 8000, samples: vec![0.0; 80000] });
-    assert!(c.map_or(true, |c| !c.present()));
+    assert!(c.is_none_or(|c| !c.present()));
 }
 
 #[test]

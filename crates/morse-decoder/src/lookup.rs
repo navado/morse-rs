@@ -10,7 +10,7 @@ pub fn elements_to_text(elements: &[Element]) -> (String, Vec<String>) {
     let mut text = String::new();
     let mut raw = Vec::new();
     let mut cur = String::new();
-    let mut flush = |cur: &mut String, text: &mut String, raw: &mut Vec<String>| {
+    let flush = |cur: &mut String, text: &mut String, raw: &mut Vec<String>| {
         if !cur.is_empty() {
             text.push_str(&decode_code(cur).unwrap_or_else(|| UNKNOWN.to_string()));
             raw.push(std::mem::take(cur));

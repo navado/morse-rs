@@ -55,3 +55,13 @@ fn file_roundtrip() {
     morse_synth::write_wav(&p, &pcm.samples, 8000).unwrap();
     assert_eq!(decode_file(&p, &DecoderConfig::default()).unwrap().text, "TEST");
 }
+
+#[test]
+fn noise_floor_signal_is_low_confidence() {
+    let (pcm, _) = render("CQ CQ DE W1ABC W1ABC K", 20.0, 700.0, Some(-6.0), 8000);
+    let r = decode_pcm(&pcm, &DecoderConfig::default());
+    assert_ne!(r.status, Status::Ok);
+    assert!(r.text.is_empty());
+    let r = decode_pcm(&pcm, &DecoderConfig { emit_low_confidence: true, ..Default::default() });
+    assert!(r.status != Status::LowConfidence || !r.text.is_empty());
+}

@@ -14,7 +14,7 @@ mod detector;
 pub use detector::{detect, merge_glitches, KeyEvent};
 
 mod timing;
-pub use timing::{classify, estimate, TimingEstimate};
+pub use timing::{classify, estimate, fit_score, TimingEstimate};
 
 mod lookup;
 mod pipeline;

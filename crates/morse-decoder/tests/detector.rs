@@ -3,7 +3,7 @@ use morse_decoder::{detect, merge_glitches, Envelope, KeyEvent};
 fn square(runs: &[(bool, usize)]) -> Envelope {
     let mut v = Vec::new();
     for &(on, n) in runs {
-        v.extend(std::iter::repeat(if on { 1.0 } else { 0.02 }).take(n));
+        v.extend(std::iter::repeat_n(if on { 1.0 } else { 0.02 }, n));
     }
     Envelope { rate_hz: 1000.0, values: v }
 }

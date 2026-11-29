@@ -49,10 +49,7 @@ pub fn detect(env: &Envelope) -> Vec<KeyEvent> {
 /// their neighbours. Keeps events contiguous.
 pub fn merge_glitches(events: &[KeyEvent], min_s: f64) -> Vec<KeyEvent> {
     let mut ev = events.to_vec();
-    loop {
-        let Some((i, _)) = ev.iter().enumerate().filter(|(_, e)| e.dur_s < min_s).min_by(|a, b| a.1.dur_s.total_cmp(&b.1.dur_s)) else {
-            break;
-        };
+    while let Some((i, _)) = ev.iter().enumerate().filter(|(_, e)| e.dur_s < min_s).min_by(|a, b| a.1.dur_s.total_cmp(&b.1.dur_s)) {
         if ev.len() == 1 {
             break;
         }

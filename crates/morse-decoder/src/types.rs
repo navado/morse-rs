@@ -31,12 +31,14 @@ pub struct DecodeResult {
     pub wpm: Option<f32>,
     /// Carrier peak over spectral floor, dB (long-term average, per FFT bin).
     pub snr_db: Option<f32>,
+    /// Mean timing misfit of the final pass (0 = perfect Morse timing).
+    pub timing_misfit: Option<f32>,
     pub status: Status,
 }
 
 impl DecodeResult {
     pub fn no_signal(snr_db: Option<f32>) -> Self {
-        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, status: Status::NoSignal }
+        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal }
     }
 }
 
@@ -45,13 +47,21 @@ impl DecodeResult {
 pub struct DecoderConfig {
     /// Minimum carrier peak over the spectral floor to attempt decoding.
     pub min_peak_db: f32,
-    /// Smoothing for the first (speed-finding) envelope pass.
-    pub first_pass_smooth_s: f32,
+    /// Smoothing widths tried in the first (speed-finding) pass.
+    pub first_pass_smooth_s: [f32; 4],
+    /// Envelope smoothing in later passes, as a fraction of the dit.
+    pub smooth_dits: f32,
+    /// Maximum refinement passes after the first.
+    pub refine_passes: usize,
+    /// Above this timing misfit the result is `LowConfidence`.
+    pub max_misfit: f32,
+    /// Keep the text of low-confidence results (default: return empty text).
+    pub emit_low_confidence: bool,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 6.0, first_pass_smooth_s: 0.005 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false }
     }
 }
 

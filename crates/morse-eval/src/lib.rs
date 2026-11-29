@@ -4,5 +4,5 @@
 mod harness;
 mod metrics;
 
-pub use harness::{report, run, CaseResult, Decoder, GroupRow, OracleDecoder, Report, Stats};
+pub use harness::{report, run, run_filtered, CaseResult, Decoder, GroupRow, M2Decoder, OracleDecoder, Report, Stats};
 pub use metrics::{cer, normalize, wer};

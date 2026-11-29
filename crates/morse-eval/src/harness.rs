@@ -55,9 +55,17 @@ fn truth_files(dir: &Path) -> Result<Vec<PathBuf>> {
 
 /// Decode every case in `dataset_dir`. Decoder failures are recorded with CER 1.
 pub fn run(dataset_dir: &Path, dec: &dyn Decoder) -> Result<Vec<CaseResult>> {
+    run_filtered(dataset_dir, dec, &[])
+}
+
+/// Like `run`, but only cases whose tags include every entry of `filter`.
+pub fn run_filtered(dataset_dir: &Path, dec: &dyn Decoder, filter: &[String]) -> Result<Vec<CaseResult>> {
     let mut out = Vec::new();
     for tf in truth_files(dataset_dir)? {
         let t: Truth = serde_json::from_str(&std::fs::read_to_string(&tf)?).with_context(|| format!("parse {}", tf.display()))?;
+        if !filter.iter().all(|f| t.tags.contains(f)) {
+            continue;
+        }
         let media = dataset_dir.join(t.media.first().context("truth lists no media")?);
         let t0 = Instant::now();
         let res = dec.decode_file(&media);
@@ -158,5 +166,17 @@ impl Report {
             s.push_str(&format!("| {} | {} | {} | {} | {} | {} | {:.4} |\n", g.key, g.value, st.count, pct(st.mean_cer), pct(st.p90_cer), pct(st.mean_wer), st.mean_rtf));
         }
         s
+    }
+}
+
+/// The M2 batch decoder (`morse-decoder`).
+pub struct M2Decoder(pub morse_decoder::DecoderConfig);
+
+impl Decoder for M2Decoder {
+    fn name(&self) -> &str {
+        "m2"
+    }
+    fn decode_file(&self, media: &Path) -> Result<String> {
+        Ok(morse_decoder::decode_file(media, &self.0)?.text)
     }
 }
