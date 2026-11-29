@@ -8,3 +8,6 @@ mod types;
 pub use encode::{encode, EncodeOpts};
 pub use table::{itu_code, prosign_code};
 pub use types::{CoreError, Element};
+
+mod timing;
+pub use timing::{dit_s, timeline, KeySpan, TimingParams, MAX_WPM, MIN_WPM};
