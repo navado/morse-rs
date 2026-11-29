@@ -1,0 +1,16 @@
+[package]
+name = "morse-eval"
+description = "Evaluation harness: CER/WER per condition for any Morse decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+morse-synth.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

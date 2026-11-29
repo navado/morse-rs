@@ -219,6 +219,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "morse-eval"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "morse-synth",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "morse-synth"
 version = "0.1.0"
 dependencies = [
