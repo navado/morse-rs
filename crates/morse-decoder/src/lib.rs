@@ -21,3 +21,6 @@ mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
 pub use pipeline::{analyse, decode_file, decode_pcm, Analysis};
+
+mod stream;
+pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};

@@ -114,7 +114,7 @@ impl CarrierSearch {
             Some(d) => (self.frames as f64).min((1.0 + d) / (1.0 - d)),
             None => self.frames as f64,
         };
-        let threshold_db = min_peak_db.max((10.0 * (1.0 + 5.0 / eff.sqrt()).log10()) as f32);
+        let threshold_db = min_peak_db.max(noise_peak_db(eff, band.len()));
         if floor <= 0.0 || peak <= 0.0 {
             return Some(Carrier { freq_hz: (k as f64 * bin_hz) as f32, peak_db: 0.0, threshold_db });
         }
@@ -124,6 +124,15 @@ impl CarrierSearch {
         let delta = if denom.abs() > 1e-12 { (0.5 * (a - c) / denom).clamp(-0.5, 0.5) } else { 0.0 };
         Some(Carrier { freq_hz: ((k as f64 + delta) * bin_hz) as f32, peak_db: (10.0 * (peak / floor).log10()) as f32, threshold_db })
     }
+}
+
+/// Level (over the median) that the largest of `bins` noise-only bins, each
+/// averaged over `frames` periodograms, exceeds with probability about 1e-4.
+/// Uses the gamma tail bound P(X - 1 > sqrt(2x/k) + x/k) <= e^-x, k = frames.
+fn noise_peak_db(frames: f64, bins: usize) -> f32 {
+    let x = (bins.max(1) as f64).ln() + 1e4f64.ln();
+    let k = frames.max(1.0);
+    (10.0 * (1.0 + (2.0 * x / k).sqrt() + x / k).log10()) as f32
 }
 
 /// Strongest steady-frequency component of the long-term average spectrum.

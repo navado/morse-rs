@@ -26,15 +26,22 @@ fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64) -> Vec<KeyEvent> {
 /// Detect and time the keying. Without `warm`, the first pass tries several
 /// smoothing widths and keeps the best timing fit; with `warm`, smoothing
 /// starts from that estimate. Then refinement passes until the dit is stable.
-pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>) -> Option<Analysis> {
+/// With `open_end` (a live stream), a mark still in progress at the end is
+/// left out of the timing fit: its length is not known yet.
+pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>, open_end: bool) -> Option<Analysis> {
+    let settled = |ev: &[KeyEvent]| -> Vec<KeyEvent> {
+        let n = if open_end && ev.last().is_some_and(|e| e.on) { ev.len() - 1 } else { ev.len() };
+        ev[..n].to_vec()
+    };
     let (mut est, mut ev) = match warm {
         Some(w) => (w, None),
         None => {
             let mut first: Option<(f64, TimingEstimate, Vec<KeyEvent>)> = None;
             for &smooth in &cfg.first_pass_smooth_s {
                 let ev = pass(bb, smooth, 0.5 * smooth as f64);
-                if let Some(est) = estimate(&ev) {
-                    let score = fit_score(&ev, est.dit_s);
+                let fit = settled(&ev);
+                if let Some(est) = estimate(&fit) {
+                    let score = fit_score(&fit, est.dit_s);
                     if first.as_ref().is_none_or(|f| score < f.0) {
                         first = Some((score, est, ev));
                     }
@@ -49,7 +56,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>)
     for _ in 0..passes {
         let smooth = (est.dit_s * cfg.smooth_dits as f64).clamp(0.003, 0.06) as f32;
         let e = pass(bb, smooth, 0.3 * est.dit_s);
-        let next = estimate(&e).unwrap_or(est);
+        let next = estimate(&settled(&e)).unwrap_or(est);
         let stable = (next.dit_s / est.dit_s - 1.0).abs() < 0.02;
         est = next;
         ev = Some(e);
@@ -58,7 +65,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>)
         }
     }
     let mut events = ev?;
-    let misfit = fit_score(&events, est.dit_s) as f32;
+    let misfit = fit_score(&settled(&events), est.dit_s) as f32;
     for e in &mut events {
         e.start_s += bb.start_s;
     }
@@ -72,7 +79,7 @@ pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     if !carrier.present() {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     }
-    let Some(a) = analyse(&baseband(pcm, carrier.freq_hz), cfg, None) else {
+    let Some(a) = analyse(&baseband(pcm, carrier.freq_hz), cfg, None, false) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
     let (mut text, raw) = elements_to_text(&classify(&a.events, &a.est));

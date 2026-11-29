@@ -1,0 +1,187 @@
+mod common;
+use std::collections::BTreeMap;
+
+use common::render;
+use morse_core::KeySpan;
+use morse_decoder::{decode_pcm, DecoderConfig, Pcm, StreamConfig, StreamDecoder, StreamEvent};
+use morse_synth::{render_audio, ChannelParams, ToneParams};
+
+/// Host side of the event contract.
+#[derive(Default)]
+struct Host {
+    final_text: String,
+    shown: BTreeMap<u64, String>,
+}
+
+impl Host {
+    fn apply(&mut self, evs: &[StreamEvent]) {
+        for e in evs {
+            match e {
+                StreamEvent::Partial { seg, text, .. } => {
+                    assert!(self.shown.insert(*seg, text.clone()).is_none(), "partial reused seg {seg}");
+                }
+                StreamEvent::Revise { seg, text, .. } => {
+                    let slot = self.shown.get_mut(seg).unwrap_or_else(|| panic!("revise of unknown seg {seg}"));
+                    if text.is_empty() {
+                        self.shown.remove(seg);
+                    } else {
+                        *slot = text.clone();
+                    }
+                }
+                StreamEvent::Final { seg, text, .. } => {
+                    self.shown.remove(seg);
+                    self.final_text.push_str(text);
+                }
+                StreamEvent::Meta { .. } => {}
+            }
+        }
+    }
+    fn text(&self) -> String {
+        self.final_text.clone() + &self.shown.values().cloned().collect::<String>()
+    }
+}
+
+fn stream_all(pcm: &Pcm, chunk: usize, cfg: StreamConfig) -> (Vec<StreamEvent>, StreamDecoder) {
+    let mut d = StreamDecoder::new(pcm.sr, cfg);
+    let mut evs = vec![];
+    for c in pcm.samples.chunks(chunk.max(1)) {
+        d.push(c);
+        evs.extend(d.poll());
+    }
+    evs.extend(d.flush());
+    (evs, d)
+}
+
+const MSG: &str = "CQ CQ DE W1ABC W1ABC PSE K";
+
+#[test]
+fn host_replay_matches_and_final_equals_batch() {
+    for wpm in [12.0, 20.0, 45.0] {
+        for snr in [None, Some(12.0)] {
+            let (pcm, _) = render(MSG, wpm, 700.0, snr, 8000);
+            let batch = decode_pcm(&pcm, &DecoderConfig::default()).text;
+            assert_eq!(batch, MSG);
+            let mut d = StreamDecoder::new(8000, StreamConfig::default());
+            let mut host = Host::default();
+            for c in pcm.samples.chunks(160) {
+                d.push(c);
+                host.apply(&d.poll());
+                assert_eq!(host.text(), d.text(), "wpm={wpm} snr={snr:?}");
+            }
+            host.apply(&d.flush());
+            assert!(host.shown.is_empty());
+            assert_eq!(host.final_text, batch, "wpm={wpm} snr={snr:?}");
+            assert_eq!(d.final_text(), batch);
+            assert_eq!(d.stats().shown, 0);
+        }
+    }
+}
+
+#[test]
+fn events_do_not_depend_on_chunking() {
+    let (pcm, _) = render(MSG, 25.0, 800.0, Some(12.0), 8000);
+    let (base, _) = stream_all(&pcm, 160, StreamConfig::default());
+    assert!(base.iter().any(|e| matches!(e, StreamEvent::Final { .. })));
+    for chunk in [7, 4096, pcm.samples.len()] {
+        let (evs, _) = stream_all(&pcm, chunk, StreamConfig::default());
+        assert_eq!(evs, base, "chunk={chunk}");
+    }
+}
+
+#[test]
+fn push_everything_then_flush_equals_batch() {
+    for sr in [8000u32, 44100] {
+        let (pcm, _) = render(MSG, 18.0, 650.0, Some(12.0), sr);
+        let mut d = StreamDecoder::new(sr, StreamConfig::default());
+        d.push(&pcm.samples);
+        let mut host = Host::default();
+        host.apply(&d.flush());
+        assert_eq!(host.final_text, decode_pcm(&pcm, &DecoderConfig::default()).text, "sr={sr}");
+    }
+}
+
+fn noise(seconds: f64, seed: u64, sr: u32) -> Vec<f32> {
+    let s = vec![KeySpan { on: false, start_s: 0.0, dur_s: seconds }];
+    let ch = ChannelParams { snr_db: Some(12.0), seed, ..Default::default() };
+    render_audio(&s, &ToneParams::default(), &ch, sr, 0.0).unwrap()
+}
+
+#[test]
+fn noise_only_emits_no_text_and_stays_bounded() {
+    let sr = 8000;
+    let mut d = StreamDecoder::new(sr, StreamConfig::default());
+    let mut max = d.stats();
+    for k in 0..20 {
+        // 10 minutes in 30 s blocks
+        for c in noise(30.0, k, sr).chunks(800) {
+            d.push(c);
+            for e in d.poll() {
+                assert!(!matches!(e, StreamEvent::Partial { .. } | StreamEvent::Final { .. }), "text from noise: {e:?}");
+            }
+            let s = d.stats();
+            max.raw_len = max.raw_len.max(s.raw_len);
+            max.baseband_len = max.baseband_len.max(s.baseband_len);
+        }
+    }
+    assert!(max.raw_len <= 10 * sr as usize + 800, "{max:?}");
+    assert!(max.baseband_len <= 31_000, "{max:?}");
+    assert!(d.flush().iter().all(|e| matches!(e, StreamEvent::Meta { .. })));
+}
+
+#[test]
+fn two_operators_after_silence() {
+    let sr = 8000;
+    let (a, _) = render("CQ DE W1ABC K", 20.0, 700.0, Some(20.0), sr);
+    let (b, _) = render("W1ABC DE K9XYZ R", 32.0, 1100.0, Some(20.0), sr);
+    let mut samples = a.samples.clone();
+    samples.extend(noise(8.0, 3, sr).iter().map(|x| x * 0.0));
+    samples.extend(&b.samples);
+    let pcm = Pcm { sr, samples };
+    let (evs, d) = stream_all(&pcm, 160, StreamConfig::default());
+    let mut host = Host::default();
+    host.apply(&evs);
+    assert_eq!(host.final_text, "CQ DE W1ABC K W1ABC DE K9XYZ R");
+    assert_eq!(d.final_text(), host.final_text);
+    let wpms: Vec<f32> = evs.iter().filter_map(|e| if let StreamEvent::Meta { wpm: Some(w), .. } = e { Some(*w) } else { None }).collect();
+    assert!(wpms.iter().any(|w| (w - 20.0).abs() < 1.5) && wpms.iter().any(|w| (w - 32.0).abs() < 2.0), "{wpms:?}");
+}
+
+#[test]
+fn misuse_does_not_panic() {
+    let mut d = StreamDecoder::new(8000, StreamConfig::default());
+    assert!(d.poll().is_empty());
+    d.push(&[]);
+    assert!(d.flush().is_empty());
+    assert!(d.flush().is_empty());
+    let (pcm, _) = render("TEST", 20.0, 700.0, None, 8000);
+    d.push(&pcm.samples);
+    let mut host = Host::default();
+    host.apply(&d.flush());
+    assert_eq!(host.final_text, "TEST");
+    assert!(d.flush().is_empty());
+    let mut z = StreamDecoder::new(0, StreamConfig::default());
+    z.push(&[0.0; 10]);
+    let _ = z.flush();
+}
+
+#[test]
+fn long_stream_is_bounded_and_correct() {
+    let sr = 8000;
+    let text = "VVV DE W1ABC TEST ".repeat(20);
+    let (pcm, _) = render(text.trim(), 25.0, 700.0, Some(12.0), sr);
+    let cfg = StreamConfig { history_s: 10.0, ..Default::default() };
+    let mut d = StreamDecoder::new(sr, cfg);
+    let mut host = Host::default();
+    let (mut max_bb, mut max_shown) = (0, 0);
+    for c in pcm.samples.chunks(400) {
+        d.push(c);
+        host.apply(&d.poll());
+        max_bb = max_bb.max(d.stats().baseband_len);
+        max_shown = max_shown.max(d.stats().shown);
+    }
+    host.apply(&d.flush());
+    assert!(pcm.duration_s() > 120.0);
+    assert!(max_bb <= 11_000, "baseband {max_bb}");
+    assert!(max_shown <= 40, "shown {max_shown}");
+    assert_eq!(host.final_text, text.trim());
+}

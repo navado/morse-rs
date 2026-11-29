@@ -73,7 +73,7 @@ fn tokens_match_batch_text_and_truth_times() {
     let (pcm, spans) = common::render(text, 20.0, 700.0, Some(12.0), 8000);
     let batch = decode_pcm(&pcm, &DecoderConfig::default());
     let c = find_carrier(&pcm).unwrap();
-    let a = analyse(&baseband(&pcm, c.freq_hz), &DecoderConfig::default(), None).unwrap();
+    let a = analyse(&baseband(&pcm, c.freq_hz), &DecoderConfig::default(), None, false).unwrap();
     let toks = tokens(&a.events, &a.est, true);
     let joined: String = toks.iter().map(|t| t.text.as_str()).collect();
     assert_eq!(joined, batch.text);
@@ -127,9 +127,9 @@ fn analyse_shifts_times_by_baseband_start() {
     let (pcm, _) = common::render("PARIS PARIS", 20.0, 700.0, None, 8000);
     let c = find_carrier(&pcm).unwrap();
     let mut bb = baseband(&pcm, c.freq_hz);
-    let a = analyse(&bb, &DecoderConfig::default(), None).unwrap();
+    let a = analyse(&bb, &DecoderConfig::default(), None, false).unwrap();
     bb.start_s = 100.0;
-    let b = analyse(&bb, &DecoderConfig::default(), None).unwrap();
+    let b = analyse(&bb, &DecoderConfig::default(), None, false).unwrap();
     assert_eq!(a.events.len(), b.events.len());
     for (x, y) in a.events.iter().zip(&b.events) {
         assert!((y.start_s - x.start_s - 100.0).abs() < 1e-6);
