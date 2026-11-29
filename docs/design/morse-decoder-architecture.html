@@ -182,7 +182,7 @@ html { scroll-behavior: smooth; }
       <div class="meta-row">
         <span>Input <b>file | stream buffer</b></span>
         <span>Output <b>text + segments + metadata</b></span>
-        <span>Status <b>M2 done · M3 next</b></span>
+        <span>Status <b>M3 running</b></span>
       </div>
     </header>
 
@@ -210,10 +210,10 @@ html { scroll-behavior: smooth; }
 
     <section id="progress">
       <h2><span class="sec-num">P</span>Plan and progress</h2>
-      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m2-clean-audio-decoder.md</code> · 16 commits, 63 tests passing, clippy clean · data: synthetic only for now</p>
+      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m3-streaming-pcm.md</code> · 18 commits, 63 tests passing, clippy clean · data: synthetic only for now</p>
       <div class="sum">
-        <div><span class="n">0</span><span class="l">Running</span></div>
-        <div><span class="n">10</span><span class="l">Planned</span></div>
+        <div><span class="n">1</span><span class="l">Running</span></div>
+        <div><span class="n">9</span><span class="l">Planned</span></div>
         <div><span class="n">2</span><span class="l">Done</span></div>
         <div><span class="n">0</span><span class="l">Blocked</span></div>
       </div>
@@ -224,7 +224,7 @@ html { scroll-behavior: smooth; }
           <tbody>
             <tr><td class="k">M1 Generator + harness</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>126-case dataset, oracle scores 0 % CER</td></tr>
             <tr><td class="k">M2 Clean audio decoder</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>Acceptance met: 0.00 % CER clean to 12 dB, 5–60 WPM</td></tr>
-            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st plan">next</span></td><td class="num">–</td><td>Write plan: push/poll/flush, partial/final/revise, 200 ms latency test</td></tr>
+            <tr><td class="k">M3 Streaming PCM path</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:0%"></i></span>0 / 4</td><td>Task 1: incremental carrier search and 1 kHz baseband</td></tr>
             <tr><td class="k">M4 Robust audio</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M5 Keyboard tap front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M6 Video front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
