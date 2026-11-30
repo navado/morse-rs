@@ -7,3 +7,4 @@
 .DS_Store
 /.playwright-mcp/
 /tools/band-live/morse.wasm
+/tools/light/morse.wasm

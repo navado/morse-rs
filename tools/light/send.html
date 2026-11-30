@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Morse light sender</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#0e1418; --fg:#e2e9ed; --muted:#94a3ae; --line:#29353e; --accent:#5ab8d3; --signal:#ef9f4c; --bad:#f07a63; --ok:#6ec890; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+h1 { font-size: 20px; margin: 0; }
+p { margin: 0; color: var(--muted); font-size: 14px; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 10px; margin: 0; }
+legend { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; padding: 0 4px; }
+label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+label.row { display: flex; align-items: center; gap: 8px; color: var(--fg); font-size: 15px; }
+label.row input { width: 20px; height: 20px; }
+input[type=text], input[type=number], select, textarea { font: 14px ui-monospace, Menlo, monospace; color: var(--fg); background: #151d23; border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: 100%; }
+input[type=file] { font-size: 14px; color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button { font: 600 16px system-ui, sans-serif; color: var(--fg); background: #151d23; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; min-height: 48px; }
+button.primary { background: var(--accent); color: #062029; border-color: var(--accent); }
+button:disabled { opacity: .4; }
+.bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.bar button { flex: 1; }
+.stat { font: 13px ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+.text { font: 15px ui-monospace, Menlo, monospace; color: var(--fg); background: #151d23; border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-word; min-height: 2.5em; }
+.log { font: 12px ui-monospace, Menlo, monospace; background: #151d23; border-radius: 6px; padding: 8px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+progress { width: 100%; height: 14px; accent-color: var(--accent); }
+.note { border-left: 3px solid var(--signal); padding: 6px 10px; background: #151d23; border-radius: 0 6px 6px 0; }
+.tabs { display: flex; gap: 8px; }
+.tabs button { flex: 1; }
+.tabs button.sel { border-color: var(--accent); color: var(--accent); }
+[hidden] { display: none !important; }
+#lamp { position: fixed; inset: 0; background: #000; display: none; z-index: 10; }
+#lamp.show { display: block; }
+#lamp.on { background: #fff; }
+#lamp .hud { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: #444; font: 13px ui-monospace, monospace; }
+#lamp .hud button { margin-top: 8px; min-height: 40px; padding: 6px 14px; font-size: 14px; background: #111; color: #666; border-color: #333; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<div id="lamp"><div class="hud"><div id="hud"></div><button id="lampStop">Stop</button></div></div>
+<main>
+  <h1>Morse light sender</h1>
+  <p>Flashes Morse with the phone's torch or screen: from a recording (the decoder finds the keying in the WAV) or from typed text. Point it at the computer's camera and open <code>camera.html</code> there.</p>
+
+  <fieldset>
+    <legend>Source</legend>
+    <div class="tabs"><button id="tabWav" class="sel">WAV file</button><button id="tabText">Text</button></div>
+    <div id="srcWav">
+      <label>Recording with a Morse tone<input type="file" id="file" accept="audio/*,.wav"></label>
+    </div>
+    <div id="srcText" hidden>
+      <label>Message<input type="text" id="msg" value="CQ CQ DE TEST K" autocapitalize="characters"></label>
+      <label>Speed (WPM)<input type="number" id="wpm" value="12" min="3" max="40"></label>
+    </div>
+    <div class="stat" id="srcStat">No message loaded.</div>
+    <div class="text" id="decoded"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Lamp</legend>
+    <label>Light source<select id="mode"><option value="torch">Torch (rear camera flash)</option><option value="screen">Screen (full-screen white)</option></select></label>
+    <div class="stat" id="lampStat">Torch not opened yet.</div>
+    <label class="row"><input type="checkbox" id="sound">Also play the sound</label>
+    <label class="row"><input type="checkbox" id="repeat">Repeat</label>
+    <p class="note">The torch adds about 30–100 ms of switching delay that varies between flashes. Keep the speed at 15 WPM or below for a 30 fps webcam. Screen mode switches with the display refresh and is more precise.</p>
+  </fieldset>
+
+  <div class="bar"><button id="play" class="primary" disabled>Play</button><button id="stop" disabled>Stop</button></div>
+  <progress id="prog" value="0" max="1"></progress>
+  <div class="stat" id="now"></div>
+  <div class="log" id="log"></div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var ITU = { A:".-",B:"-...",C:"-.-.",D:"-..",E:".",F:"..-.",G:"--.",H:"....",I:"..",J:".---",K:"-.-",L:".-..",M:"--",N:"-.",O:"---",P:".--.",Q:"--.-",R:".-.",S:"...",T:"-",U:"..-",V:"...-",W:".--",X:"-..-",Y:"-.--",Z:"--..",
+    "0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+    ".":".-.-.-",",":"--..--","?":"..--..","/":"-..-.","=":"-...-","+":".-.-.","-":"-....-" };
+  var LEAD_S = 2;
+  var W = null, dec = new TextDecoder();
+  var src = "wav", msg = null; // msg: { spans:[{on,start_s,dur_s,ch?}], dur_s, buffer?: AudioBuffer }
+  var stream = null, track = null, torchOk = false, torchBusy = Promise.resolve(), lat = [];
+  var playing = false, stopReq = false, wakeLock = null, actx = null, audioNodes = [];
+
+  function log(s) { var l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; }
+  window.addEventListener("error", function (e) { log("error: " + e.message); });
+
+  // ---------- WASM ----------
+  fetch("morse.wasm").then(function (r) { if (!r.ok) throw new Error("morse.wasm " + r.status); return r.arrayBuffer(); })
+    .then(function (b) { return WebAssembly.instantiate(b, {}); })
+    .then(function (m) { W = m.instance.exports; log("decoder loaded"); })
+    .catch(function (e) { log("decoder failed to load: " + e.message); });
+
+  function keying(mono, sr) {
+    var p = W.md_alloc(mono.length);
+    new Float32Array(W.memory.buffer, p, mono.length).set(mono);
+    var n = W.md_keying(p, mono.length, sr);
+    W.md_free(p, mono.length);
+    return JSON.parse(dec.decode(new Uint8Array(W.memory.buffer, W.md_global_ptr(), n)));
+  }
+
+  // ---------- sources ----------
+  function setSrc(s) {
+    src = s; $("tabWav").classList.toggle("sel", s === "wav"); $("tabText").classList.toggle("sel", s === "text");
+    $("srcWav").hidden = s !== "wav"; $("srcText").hidden = s !== "text";
+    if (s === "text") fromText(); else { msg = null; $("srcStat").textContent = "No recording loaded."; $("decoded").textContent = ""; }
+    updButtons();
+  }
+  $("tabWav").onclick = function () { setSrc("wav"); };
+  $("tabText").onclick = function () { setSrc("text"); };
+  $("msg").oninput = $("wpm").oninput = function () { if (src === "text") fromText(); };
+
+  function spansFor(text, wpm) {
+    var u = 1.2 / wpm, out = [], t = 0;
+    text.toUpperCase().trim().split(/\s+/).forEach(function (w, wi) {
+      if (wi) t += 4 * u; // 3 already added after the last letter: 7 in all
+      w.split("").forEach(function (ch) {
+        var c = ITU[ch]; if (!c) return;
+        c.split("").forEach(function (s, i) {
+          var len = (s === "." ? 1 : 3) * u;
+          out.push({ on: true, start_s: t, dur_s: len, ch: ch }); t += len;
+          if (i < c.length - 1) t += u;
+        });
+        t += 3 * u;
+      });
+    });
+    return out;
+  }
+  function fromText() {
+    var wpm = Math.max(3, Math.min(40, +$("wpm").value || 12)), text = $("msg").value;
+    var spans = spansFor(text, wpm);
+    var dur = spans.length ? spans[spans.length - 1].start_s + spans[spans.length - 1].dur_s : 0;
+    msg = spans.length ? { spans: spans, dur_s: dur, wpm: wpm } : null;
+    $("srcStat").textContent = msg ? spans.length + " marks · " + dur.toFixed(1) + " s at " + wpm + " WPM" : "Nothing to send (letters, digits and . , ? / = + - only).";
+    $("decoded").textContent = msg ? text.toUpperCase().trim() : "";
+    updButtons();
+  }
+
+  $("file").onchange = function () {
+    var f = this.files && this.files[0]; if (!f) return;
+    if (!W) { $("srcStat").textContent = "Decoder still loading, pick the file again in a moment."; return; }
+    $("srcStat").textContent = "Reading " + f.name + "…";
+    f.arrayBuffer().then(function (ab) {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      return ctx.decodeAudioData(ab).then(function (buf) { ctx.close(); return buf; });
+    }).then(function (buf) {
+      // mono at 8 kHz for the decoder
+      var len = Math.ceil(buf.duration * 8000);
+      var off = new OfflineAudioContext(1, len, 8000), s = off.createBufferSource();
+      s.buffer = buf; s.connect(off.destination); s.start();
+      return off.startRendering().then(function (r) { return { buf: buf, mono: r.getChannelData(0) }; });
+    }).then(function (x) {
+      var t0 = performance.now(), k = keying(x.mono, 8000), ms = performance.now() - t0;
+      var marks = k.spans.filter(function (s) { return s.on; });
+      // keep the recording's own timeline: lead-in silence in the WAV stays dark
+      msg = marks.length ? { spans: marks, dur_s: x.buf.duration, buffer: x.buf, wpm: k.wpm } : null;
+      $("decoded").textContent = k.text || "(no Morse found)";
+      $("srcStat").textContent = f.name + " · " + x.buf.duration.toFixed(1) + " s · " +
+        (k.carrier_hz != null ? "tone " + k.carrier_hz.toFixed(0) + " Hz · " + k.wpm.toFixed(1) + " WPM · " + marks.length + " marks" : "no carrier found") +
+        " · analysed in " + ms.toFixed(0) + " ms";
+      log("keying: " + JSON.stringify({ text: k.text, wpm: k.wpm, carrier_hz: k.carrier_hz, marks: marks.length }));
+      updButtons();
+    }).catch(function (e) { msg = null; $("srcStat").innerHTML = '<span class="bad">Could not read the file: ' + e.message + "</span>"; updButtons(); });
+  };
+
+  // ---------- lamp ----------
+  function mode() { return $("mode").value; }
+  $("mode").onchange = function () { if (mode() === "torch") openTorch(); else $("lampStat").textContent = "Screen mode: the whole screen flashes white. Turn the brightness up."; };
+
+  function openTorch() {
+    if (stream) return Promise.resolve(torchOk);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { torchFail("No camera API here (needs https or localhost)."); return Promise.resolve(false); }
+    $("lampStat").textContent = "Opening the rear camera for the torch…";
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false }).then(function (s) {
+      stream = s; track = s.getVideoTracks()[0];
+      var caps = track.getCapabilities ? track.getCapabilities() : {};
+      torchOk = !!caps.torch;
+      if (!torchOk) torchFail("This camera reports no torch control.");
+      else $("lampStat").innerHTML = '<span class="ok">Torch ready</span> (' + (track.label || "rear camera") + ").";
+      return torchOk;
+    }).catch(function (e) { torchFail("Camera failed: " + e.name + " " + e.message); return false; });
+  }
+  function torchFail(why) {
+    torchOk = false; $("mode").value = "screen";
+    $("lampStat").innerHTML = '<span class="bad">' + why + "</span> Using the screen instead.";
+  }
+  function setTorch(on) {
+    var t = performance.now();
+    torchBusy = torchBusy.then(function () { return track.applyConstraints({ advanced: [{ torch: on }] }); })
+      .then(function () { lat.push(performance.now() - t); }, function (e) { log("torch: " + e.message); });
+  }
+  function setLamp(on) {
+    if (mode() === "screen") $("lamp").classList.toggle("on", on);
+    else if (torchOk) setTorch(on);
+  }
+
+  // ---------- sound ----------
+  function startSound(t0Audio) {
+    audioNodes = [];
+    if (!$("sound").checked) return;
+    if (msg.buffer) {
+      var b = actx.createBufferSource(); b.buffer = msg.buffer; b.connect(actx.destination); b.start(t0Audio); audioNodes.push(b);
+    } else {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.frequency.value = 700; g.gain.value = 0; o.connect(g); g.connect(actx.destination);
+      msg.spans.forEach(function (s) {
+        g.gain.setTargetAtTime(0.3, t0Audio + s.start_s, 0.002);
+        g.gain.setTargetAtTime(0, t0Audio + s.start_s + s.dur_s, 0.002);
+      });
+      o.start(t0Audio); o.stop(t0Audio + msg.dur_s + 0.1); audioNodes.push(o);
+    }
+  }
+  function stopSound() { audioNodes.forEach(function (n) { try { n.stop(); } catch (e) {} }); audioNodes = []; }
+
+  // ---------- play ----------
+  function updButtons() { $("play").disabled = !msg || playing; $("stop").disabled = !playing; }
+  function edgesOf(spans) {
+    var e = [];
+    spans.forEach(function (s) { e.push({ t: s.start_s, on: true, ch: s.ch }, { t: s.start_s + s.dur_s, on: false, ch: s.ch }); });
+    return e;
+  }
+  function playOnce() {
+    return new Promise(function (resolve) {
+      var edges = edgesOf(msg.spans), i = 0, lampOn = false;
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      actx.resume();
+      var t0 = performance.now() + LEAD_S * 1000;
+      startSound(actx.currentTime + LEAD_S);
+      var step = function () {
+        var t = (performance.now() - t0) / 1000;
+        while (i < edges.length && edges[i].t <= t) {
+          lampOn = edges[i].on; setLamp(lampOn);
+          if (edges[i].on) $("now").textContent = edges[i].ch ? "sending " + edges[i].ch : "";
+          i++;
+        }
+        $("prog").value = Math.max(0, Math.min(1, t / Math.max(msg.dur_s, 1e-3)));
+        $("hud").textContent = t < 0 ? "starting in " + (-t).toFixed(1) + " s" : t.toFixed(1) + " / " + msg.dur_s.toFixed(1) + " s";
+        if (!stopReq && (i < edges.length || t < msg.dur_s)) requestAnimationFrame(step);
+        else { if (lampOn) setLamp(false); stopSound(); resolve(); }
+      };
+      requestAnimationFrame(step);
+    });
+  }
+  function play() {
+    if (!msg || playing) return;
+    playing = true; stopReq = false; lat = []; updButtons();
+    var ready = mode() === "torch" ? openTorch() : Promise.resolve(true);
+    ready.then(function () {
+      if (mode() === "screen") {
+        $("lamp").classList.add("show");
+        if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function () {});
+      }
+      if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (w) { wakeLock = w; }, function () {});
+      var loop = function () {
+        return playOnce().then(function () {
+          if (lat.length) {
+            var s = lat.slice().sort(function (a, b) { return a - b; });
+            log("torch switching delay: median " + s[s.length >> 1].toFixed(0) + " ms, max " + s[s.length - 1].toFixed(0) + " ms over " + s.length + " commands");
+            lat = [];
+          }
+          if ($("repeat").checked && !stopReq) return loop();
+        });
+      };
+      return loop();
+    }).then(finish, function (e) { log("play: " + e.message); finish(); });
+  }
+  function finish() {
+    playing = false; setLamp(false);
+    $("lamp").classList.remove("show", "on");
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
+    if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
+    $("now").textContent = stopReq ? "stopped" : "done";
+    updButtons();
+  }
+  function stop() { stopReq = true; stopSound(); }
+  $("play").onclick = play;
+  $("stop").onclick = stop;
+  $("lampStop").onclick = stop;
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") stop(); });
+
+  // expose for automated checks
+  window.__send = { keying: function (m, sr) { return keying(m, sr); }, msg: function () { return msg; }, ready: function () { return !!W; }, spansFor: spansFor };
+  updButtons();
+})();
+</script>
+</body>
+</html>

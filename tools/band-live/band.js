@@ -21,7 +21,7 @@
         else if (e.kind === "meta") { c.wpm = e.wpm; c.status = e.status; }
       }
     }
-    function feed(c, x) { put(x); W.md_push(c.h, buf, x.length); apply(c, json(W.md_out_ptr(c.h), W.md_poll(c.h))); }
+    function feed(c, x) { put(x); W.md_push(c.h, buf, x.length); const n = W.md_poll(c.h); apply(c, json(W.md_out_ptr(c.h), n)); }
     function drop(c) { W.md_drop(c.h); }
     function resetAll() {
       chans.forEach(drop); chans = []; ring = []; ringN = 0;
@@ -30,7 +30,8 @@
       nextScan = t + CFG.scanEveryS;
     }
     function rescan() {
-      const peaks = json(W.md_scan_out_ptr(scan), W.md_scan_peaks(scan, CFG.minDb, CFG.spacing)).slice(0, 16);
+      const n = W.md_scan_peaks(scan, CFG.minDb, CFG.spacing); // fill the buffer before reading its pointer
+      const peaks = json(W.md_scan_out_ptr(scan), n).slice(0, 16);
       for (const p of peaks) {
         let c = chans.find((c) => Math.abs(c.f - p.freq_hz) < CFG.match);
         if (c) { c.db = p.peak_db; c.seen = t; continue; }

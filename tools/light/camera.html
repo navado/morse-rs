@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Morse light decoder (webcam)</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1317; --panel:#171d24; --line:#2a333d; --fg:#dde3e9; --dim:#8b97a3; --acc:#5fb3ff; --warn:#f2c46d; --bad:#ff7a7a; --ok:#3ddc84; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:18px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.lead { color:var(--dim); margin:0 0 14px; max-width:78ch; }
+  .grid { display:grid; grid-template-columns: minmax(320px, 640px) 1fr; gap:14px; align-items:start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button, select { font:inherit; color:var(--fg); background:#222b35; border:1px solid #384552; border-radius:6px; padding:5px 11px; cursor:pointer; }
+  button:hover { background:#2b3644; } button.primary { background:#1d5f99; border-color:#2f7cc0; }
+  button:disabled { opacity:.5; cursor:default; }
+  label { display:inline-flex; gap:5px; align-items:center; color:var(--dim); }
+  .pv { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:8px; overflow:hidden; cursor:crosshair; }
+  .pv video, .pv canvas { position:absolute; inset:0; width:100%; height:100%; }
+  .pv video { object-fit:fill; }
+  .stat { font:12px ui-monospace,Menlo,monospace; color:var(--dim); margin-top:8px; white-space:pre-wrap; }
+  #trace { width:100%; height:120px; display:block; background:#0b0f13; border-radius:6px; margin-top:10px; }
+  .text { font:20px/1.4 ui-monospace,Menlo,monospace; min-height:7em; max-height:16em; overflow-y:auto; word-break:break-word; background:#0b0f13; border-radius:6px; padding:10px; }
+  .text .part { color:var(--warn); }
+  .meta { display:flex; gap:16px; flex-wrap:wrap; margin:8px 0; font-size:13px; color:var(--dim); }
+  .meta b { color:var(--fg); font-weight:600; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:var(--ok); }
+  ol { color:var(--dim); padding-left:20px; margin:8px 0 0; } ol li { margin:3px 0; }
+  code { font:12px ui-monospace,Menlo,monospace; background:#0b0f13; padding:1px 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Morse light decoder</h1>
+  <p class="lead">Point this computer's webcam at a flashing light, such as a phone running <code>send.html</code>. The page measures the light's brightness in every frame and turns it into a 700 Hz tone whose loudness follows the light. The tone goes into the project's own stream decoder (WebAssembly), the same one used for audio. Everything runs in this browser.</p>
+  <div class="grid">
+    <div class="card">
+      <div class="bar">
+        <select id="dev" title="Camera"><option value="">Default camera</option></select>
+        <button id="open" class="primary">Open camera</button>
+        <button id="find" disabled title="Pick the area whose brightness changes most over the last 3 s">Find light</button>
+        <label>ROI <select id="roiSize"><option value="16">small</option><option value="32" selected>medium</option><option value="64">large</option></select></label>
+        <label><input type="checkbox" id="inv"> invert</label>
+      </div>
+      <div class="pv" id="pv"><video id="vid" playsinline muted></video><canvas id="ov" width="640" height="480"></canvas></div>
+      <canvas id="trace" width="1200" height="240"></canvas>
+      <div class="stat" id="stat">Camera closed.</div>
+    </div>
+    <div class="card">
+      <div class="bar">
+        <button id="clear">Clear</button>
+        <label><input type="checkbox" id="mon"> monitor tone</label>
+        <span id="wasmStat" class="stat" style="margin:0">loading decoder…</span>
+      </div>
+      <div class="meta"><span>status <b id="mStatus">–</b></span><span>speed <b id="mWpm">–</b></span><span>frame rate <b id="mFps">–</b></span><span>ceiling <b id="mCeil">–</b></span></div>
+      <div id="speedWarn" class="warn" hidden></div>
+      <div class="text" id="out"><span id="fin"></span><span id="part" class="part"></span></div>
+      <ol>
+        <li>Open the camera and point it at the phone (directly, or at its reflection in a mirror). A dim room and a light that fills a few dozen pixels work best.</li>
+        <li>Start sending on the phone. After about 3 s the page picks the flashing area by itself; press <b>Find light</b> again, or click on the light in the preview, if it picked the wrong spot.</li>
+        <li>Text appears as letters complete: yellow is still provisional, white is final. Tick <b>invert</b> if the light is dark when the key is down.</li>
+        <li>A dit needs at least two frames: at 30 fps keep the sender at or below about 18 WPM, at 60 fps about 36 WPM.</li>
+      </ol>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var SR = 8000, TONE = 700, NORM_S = 8, PLOT_S = 10, FIND_S = 3, GW = 80, GH = 60, MIN_SPAN = 2.0;
+
+  // ---------- decoder (WASM, C ABI) ----------
+  var W = null, H = 0, BUF = 0, BUFN = 0, td = new TextDecoder();
+  function jsonAt(ptr, len) { return len ? JSON.parse(td.decode(new Uint8Array(W.memory.buffer, ptr, len))) : []; }
+  function ensureBuf(n) { if (n <= BUFN) return; if (BUF) W.md_free(BUF, BUFN); BUFN = Math.max(n, 4096); BUF = W.md_alloc(BUFN); }
+  var ready = fetch("morse.wasm").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+    .then(function (b) { return WebAssembly.instantiate(b, {}); })
+    .then(function (m) { W = m.instance.exports; resetDecoder(); $("wasmStat").textContent = "decoder ready"; })
+    .catch(function (e) { $("wasmStat").innerHTML = '<span class="bad">decoder failed to load: ' + e.message + "</span>"; });
+
+  // host side of the event contract
+  var finalText = "", shown = new Map(), lastWpm = null, lastStatus = null;
+  function apply(evs) {
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i];
+      if (e.kind === "partial" || e.kind === "revise") { if (e.text) shown.set(e.seg, e.text); else shown.delete(e.seg); }
+      else if (e.kind === "final") { shown.delete(e.seg); finalText += e.text; }
+      else if (e.kind === "meta") { if (e.wpm != null) lastWpm = e.wpm; lastStatus = e.status; }
+    }
+  }
+  function partText() { var s = ""; shown.forEach(function (v) { s += v; }); return s; }
+  function resetDecoder() {
+    if (!W) return;
+    if (H) W.md_drop(H);
+    H = W.md_new(SR);
+    finalText = ""; shown = new Map(); lastWpm = null; lastStatus = null;
+    synth = { t0: null, lastT: null, lastA: 0, nextSample: 0, phase: 0 };
+    trace = [];
+  }
+  function pushPcm(x) {
+    if (!W || !H || !x.length) return;
+    if (window.__capture) window.__capture.push(x);
+    ensureBuf(x.length);
+    new Float32Array(W.memory.buffer, BUF, x.length).set(x);
+    W.md_push(H, BUF, x.length);
+    var n = W.md_poll(H); apply(jsonAt(W.md_out_ptr(H), n));
+    if ($("mon").checked) monitor(x);
+  }
+
+  // ---------- brightness -> normalised amplitude -> 700 Hz tone ----------
+  var trace = [];            // {t, b, a}
+  var synth = { t0: null, lastT: null, lastA: 0, nextSample: 0, phase: 0 };
+  function pct(sorted, p) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)))]; }
+  // One frame: capture time t (s, any origin) and raw ROI brightness b (0..255).
+  function onBrightness(t, b) {
+    if ($("inv").checked) b = 255 - b;
+    trace.push({ t: t, b: b, a: 0 });
+    while (trace.length && trace[0].t < t - Math.max(NORM_S, PLOT_S) - 1) trace.shift();
+    // dark level: 5th percentile; light level: the brightest frame of the
+    // window (early in a message most frames are dark, so a high percentile
+    // would still be the dark level). Flashing counts only if that range
+    // stands well above the frame-to-frame noise.
+    var win = [], diffs = [];
+    for (var i = trace.length - 1; i >= 0 && trace[i].t >= t - NORM_S; i--) {
+      win.push(trace[i].b);
+      if (i > 0) diffs.push(Math.abs(trace[i].b - trace[i - 1].b));
+    }
+    win.sort(function (x, y) { return x - y; });
+    diffs.sort(function (x, y) { return x - y; });
+    var lo = pct(win, 0.05), hi = win[win.length - 1], noise = diffs.length ? pct(diffs, 0.5) : 0, a = 0;
+    if (hi - lo >= Math.max(MIN_SPAN, 10 * noise)) a = Math.min(1, Math.max(0, (b - lo) / (hi - lo)));
+    trace[trace.length - 1].a = a;
+    trace[trace.length - 1].lo = lo; trace[trace.length - 1].hi = hi;
+    synthTo(t, a);
+  }
+  // Linear interpolation of the amplitude between frame times, so a partly
+  // exposed frame moves the edge by a fraction of a frame.
+  function synthTo(t, a) {
+    var s = synth;
+    if (s.t0 === null) { s.t0 = t; s.lastT = t; s.lastA = a; return; }
+    var dt = t - s.lastT;
+    if (dt <= 0) return;
+    if (dt > 0.5) { s.lastT = t - 0.5; dt = 0.5; s.lastA = 0; } // tab was hidden: bridge with silence
+    var end = Math.floor((t - s.t0) * SR), n = end - s.nextSample;
+    if (n <= 0) { s.lastT = t; s.lastA = a; return; }
+    var x = new Float32Array(n), w = 2 * Math.PI * TONE / SR;
+    for (var i = 0; i < n; i++) {
+      var ts = s.t0 + (s.nextSample + i) / SR, f = Math.min(1, Math.max(0, (ts - s.lastT) / dt));
+      var amp = s.lastA + (a - s.lastA) * f;
+      x[i] = 0.5 * amp * Math.sin(s.phase) + 1e-3 * (Math.random() * 2 - 1);
+      s.phase += w; if (s.phase > 2 * Math.PI) s.phase -= 2 * Math.PI;
+    }
+    s.nextSample = end; s.lastT = t; s.lastA = a;
+    pushPcm(x);
+  }
+
+  // ---------- monitor ----------
+  var actx = null, playAt = 0;
+  function monitor(x) {
+    if (!actx) { actx = new AudioContext(); playAt = 0; }
+    var buf = actx.createBuffer(1, x.length, SR); buf.copyToChannel(x, 0);
+    var src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+    playAt = Math.max(playAt, actx.currentTime + 0.05); src.start(playAt); playAt += x.length / SR;
+  }
+
+  // ---------- camera ----------
+  var vid = $("vid"), ov = $("ov"), octx = ov.getContext("2d"), stream = null;
+  var grid = document.createElement("canvas"); grid.width = GW; grid.height = GH;
+  var gctx = grid.getContext("2d", { willReadFrequently: true });
+  var roiC = document.createElement("canvas"), rctx = roiC.getContext("2d", { willReadFrequently: true });
+  var roi = null, autoDone = false, gridHist = [], frameTimes = [], firstFrameT = null, haveRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+
+  function listCams() {
+    return navigator.mediaDevices.enumerateDevices().then(function (ds) {
+      var sel = $("dev"), cur = sel.value;
+      sel.innerHTML = '<option value="">Default camera</option>';
+      ds.filter(function (d) { return d.kind === "videoinput"; }).forEach(function (d, i) {
+        var o = document.createElement("option"); o.value = d.deviceId; o.textContent = d.label || "Camera " + (i + 1); sel.appendChild(o);
+      });
+      sel.value = cur;
+    });
+  }
+  function openCam() {
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    var v = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } };
+    if ($("dev").value) v.deviceId = { exact: $("dev").value };
+    return navigator.mediaDevices.getUserMedia({ video: v, audio: false }).then(function (s) {
+      stream = s; vid.srcObject = s; return vid.play();
+    }).then(function () {
+      ov.width = vid.videoWidth || 640; ov.height = vid.videoHeight || 480;
+      var st = stream.getVideoTracks()[0].getSettings();
+      $("stat").textContent = "camera " + (st.width || "?") + "×" + (st.height || "?") + " requested 60 fps, driver says " + (st.frameRate ? st.frameRate.toFixed(0) : "?") + " fps";
+      $("find").disabled = false; roi = null; autoDone = false; gridHist = []; frameTimes = []; firstFrameT = null;
+      resetDecoder();
+      listCams();
+      loop();
+    }).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.name + " " + e.message + "</span>"; });
+  }
+  function loop() {
+    var cb = function (now, md) {
+      var t = (md && (md.captureTime || md.expectedDisplayTime)) || now;
+      onFrame(t / 1000);
+      if (stream && stream.active) schedule();
+    };
+    var schedule = function () { if (haveRvfc) vid.requestVideoFrameCallback(cb); else requestAnimationFrame(function (n) { cb(n, null); }); };
+    schedule();
+  }
+  function onFrame(t) {
+    if (!vid.videoWidth) return;
+    frameTimes.push(t); while (frameTimes.length > 61) frameTimes.shift();
+    if (firstFrameT === null) firstFrameT = t;
+    // 80x60 grayscale for light finding
+    gctx.drawImage(vid, 0, 0, GW, GH);
+    var d = gctx.getImageData(0, 0, GW, GH).data, g = new Float32Array(GW * GH);
+    for (var i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+    gridHist.push({ t: t, g: g }); while (gridHist.length && gridHist[0].t < t - FIND_S) gridHist.shift();
+    if (!autoDone && t - firstFrameT >= FIND_S) { autoDone = true; if (!roi) findLight(); }
+    if (roi) onBrightness(t, roiBrightness());
+    draw();
+    render();
+  }
+  function roiBrightness() {
+    var s = +$("roiSize").value, x = Math.max(0, Math.min(vid.videoWidth - s, Math.round(roi.x - s / 2))), y = Math.max(0, Math.min(vid.videoHeight - s, Math.round(roi.y - s / 2)));
+    if (roiC.width !== s) { roiC.width = s; roiC.height = s; }
+    rctx.drawImage(vid, x, y, s, s, 0, 0, s, s);
+    var d = rctx.getImageData(0, 0, s, s).data, sum = 0;
+    for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    return sum / (s * s);
+  }
+  // Area whose brightness varies most over the last FIND_S seconds (3x3 cells).
+  function findLight() {
+    var n = gridHist.length; if (n < 5) return;
+    var m = new Float32Array(GW * GH), q = new Float32Array(GW * GH);
+    gridHist.forEach(function (f) { for (var i = 0; i < f.g.length; i++) { m[i] += f.g[i]; q[i] += f.g[i] * f.g[i]; } });
+    var v = new Float32Array(GW * GH); for (var i = 0; i < v.length; i++) { var mu = m[i] / n; v[i] = q[i] / n - mu * mu; }
+    var best = -1, bx = 0, by = 0;
+    for (var y = 1; y < GH - 1; y++) for (var x = 1; x < GW - 1; x++) {
+      var s = 0; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) s += v[(y + dy) * GW + x + dx];
+      if (s > best) { best = s; bx = x; by = y; }
+    }
+    roi = { x: (bx + 0.5) * vid.videoWidth / GW, y: (by + 0.5) * vid.videoHeight / GH, auto: true, score: Math.sqrt(best / 9) };
+    resetDecoder();
+  }
+  $("pv").addEventListener("click", function (e) {
+    if (!vid.videoWidth) return;
+    var r = $("pv").getBoundingClientRect();
+    roi = { x: (e.clientX - r.left) / r.width * vid.videoWidth, y: (e.clientY - r.top) / r.height * vid.videoHeight, auto: false };
+    resetDecoder();
+  });
+  function draw() {
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (!roi) return;
+    var s = +$("roiSize").value;
+    octx.strokeStyle = roi.auto ? "#3ddc84" : "#5fb3ff"; octx.lineWidth = 3;
+    octx.strokeRect(roi.x - s / 2, roi.y - s / 2, s, s);
+  }
+
+  // ---------- display ----------
+  var tc = $("trace"), tctx = tc.getContext("2d");
+  function plot() {
+    var w = tc.width, h = tc.height; tctx.clearRect(0, 0, w, h);
+    if (!trace.length) return;
+    var tEnd = trace[trace.length - 1].t, y = function (a) { return h - 10 - a * (h - 20); };
+    tctx.strokeStyle = "#384552"; tctx.setLineDash([6, 6]); tctx.beginPath(); tctx.moveTo(0, y(0.5)); tctx.lineTo(w, y(0.5)); tctx.stroke(); tctx.setLineDash([]);
+    tctx.strokeStyle = "#5fb3ff"; tctx.lineWidth = 2; tctx.beginPath();
+    var started = false;
+    trace.forEach(function (p) {
+      if (p.t < tEnd - PLOT_S) return;
+      var x = (p.t - (tEnd - PLOT_S)) / PLOT_S * w;
+      if (!started) { tctx.moveTo(x, y(p.a)); started = true; } else tctx.lineTo(x, y(p.a));
+    });
+    tctx.stroke();
+  }
+  function fps() {
+    if (frameTimes.length < 3) return null;
+    var d = []; for (var i = 1; i < frameTimes.length; i++) d.push(frameTimes[i] - frameTimes[i - 1]);
+    d.sort(function (a, b) { return a - b; }); var med = d[d.length >> 1];
+    return med > 0 ? 1 / med : null;
+  }
+  var lastRender = 0;
+  function render(force) {
+    var nowMs = performance.now(); if (!force && nowMs - lastRender < 100) return; lastRender = nowMs;
+    $("fin").textContent = finalText; $("part").textContent = partText();
+    var o = $("out"); o.scrollTop = o.scrollHeight;
+    $("mStatus").textContent = lastStatus || "–";
+    $("mWpm").textContent = lastWpm ? lastWpm.toFixed(0) + " WPM" : "–";
+    var f = fps(); $("mFps").textContent = f ? f.toFixed(1) + " fps" : "–";
+    var ceil = f ? 1.2 * f / 2 : null; // a dit (1.2/wpm s) must span at least two frames
+    $("mCeil").textContent = ceil ? "≤ " + ceil.toFixed(0) + " WPM" : "–";
+    var sw = $("speedWarn");
+    if (ceil && lastWpm && lastWpm > ceil) { sw.hidden = false; sw.textContent = "Decoded speed " + lastWpm.toFixed(0) + " WPM is above what " + f.toFixed(0) + " fps can resolve (a dit needs two frames): slow the sender down or use a 60 fps camera."; }
+    else sw.hidden = true;
+    var last = trace[trace.length - 1];
+    if (roi && last) $("stat").textContent = "ROI at " + roi.x.toFixed(0) + "," + roi.y.toFixed(0) + (roi.auto ? " (auto)" : " (clicked)") + " · brightness " + last.b.toFixed(1) + " · range " + (last.lo != null ? last.lo.toFixed(0) + "–" + last.hi.toFixed(0) : "–") + (last.a === 0 && last.hi - last.lo < MIN_SPAN ? " · no flashing seen" : "");
+    plot();
+  }
+
+  // ---------- controls ----------
+  $("open").onclick = function () { ready.then(openCam); };
+  $("find").onclick = function () { findLight(); };
+  $("clear").onclick = function () { resetDecoder(); render(true); };
+  $("inv").onchange = function () { resetDecoder(); };
+  $("roiSize").onchange = function () { resetDecoder(); };
+  if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) listCams();
+
+  // ---------- test hook: same normalise -> synthesise -> decode path ----------
+  // batch decode of PCM captured by __feedFrames (debug: stream vs batch)
+  window.__batch = function (chunks) {
+    var n = 0; chunks.forEach(function (c) { n += c.length; });
+    var p = W.md_alloc(n), o = 0, v = new Float32Array(W.memory.buffer, p, n);
+    chunks.forEach(function (c) { v.set(c, o); o += c.length; });
+    var len = W.md_decode(p, n, SR), r = JSON.parse(td.decode(new Uint8Array(W.memory.buffer, W.md_global_ptr(), len)));
+    W.md_free(p, n); return r;
+  };
+  window.__feedFrames = function (brightness, rate) {
+    return ready.then(function () {
+      resetDecoder();
+      for (var i = 0; i < brightness.length; i++) onBrightness(i / rate, brightness[i]);
+      var nf = W.md_flush(H); apply(jsonAt(W.md_out_ptr(H), nf));
+      frameTimes = []; for (var k = Math.max(0, brightness.length - 61); k < brightness.length; k++) frameTimes.push(k / rate);
+      render(true);
+      return { final: finalText, partial: partText(), wpm: lastWpm, status: lastStatus };
+    });
+  };
+})();
+</script>
+</body>
+</html>

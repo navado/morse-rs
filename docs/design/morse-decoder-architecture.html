@@ -332,10 +332,10 @@ html { scroll-behavior: smooth; }
 
     <section id="progress">
       <h2><span class="sec-num">P</span>Plan and progress</h2>
-      <p class="updated">Last updated 29 Nov 2026 · last plan <code>docs/superpowers/plans/2026-11-29-m3-streaming-pcm.md</code> · 24 commits, 79 tests passing, clippy clean · data: synthetic only for now</p>
+      <p class="updated">Last updated 30 Nov 2026 · current plan <code>docs/superpowers/plans/2026-11-29-m4-robust-audio.md</code> · 34 commits, 90 tests passing, clippy clean · data: synthetic, 34 live WebSDR clips, RBN archive for 29 Nov</p>
       <div class="sum">
-        <div><span class="n">1</span><span class="l">Running</span></div>
-        <div><span class="n">8</span><span class="l">Planned</span></div>
+        <div><span class="n">2</span><span class="l">Running</span></div>
+        <div><span class="n">7</span><span class="l">Planned</span></div>
         <div><span class="n">3</span><span class="l">Done</span></div>
         <div><span class="n">0</span><span class="l">Blocked</span></div>
       </div>
@@ -347,9 +347,9 @@ html { scroll-behavior: smooth; }
             <tr><td class="k">M1 Generator + harness</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>126-case dataset, oracle scores 0 % CER</td></tr>
             <tr><td class="k">M2 Clean audio decoder</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>Acceptance met: 0.00 % CER clean to 12 dB, 5–60 WPM</td></tr>
             <tr><td class="k">M3 Streaming PCM path</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>4 / 4</td><td>Letters within +10 ms of the letter gap; same accuracy as batch. Live demo above</td></tr>
-            <tr><td class="k">M4 Robust audio</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:45%"></i></span>2 / 6</td><td>Real CQ WW CW recordings and RBN baseline; channels, sharper filter, word gaps, fading done; live band view for WebSDR. Next: lattice, prior</td></tr>
+            <tr><td class="k">M4 Robust audio</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:45%"></i></span>2 / 6</td><td>Real CQ WW CW recordings and RBN baseline; channels, sharper filter, word gaps, fading done; live band view for WebSDR. Now: lattice decoder and character prior (Tasks 4–5), in progress</td></tr>
             <tr><td class="k">M5 Keyboard tap front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
-            <tr><td class="k">M6 Video front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td>Test rig ready: Android phone flashes its screen or torch into a mirror and records clips with exact timing (<code>tools/rig</code>). Collecting real clips now</td></tr>
+            <tr><td class="k">M6 Video front end</td><td><span class="st run">prototype</span></td><td class="num">–</td><td>In progress: light-link demo (<code>tools/light</code>). The phone replays a WAV's keying, or typed text, on its torch or screen; the computer's webcam finds the light and decodes it live with the audio decoder. Test rig for clips with exact timing ready (<code>tools/rig</code>); no real clips yet</td></tr>
             <tr><td class="k">M7 Alphabets + language packs</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M8 Host bindings</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M9 Live capture</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
@@ -396,8 +396,8 @@ html { scroll-behavior: smooth; }
             <tr><td class="k">1 Real-data tooling + calibration</td><td><span class="st done">done</span></td><td>WebSDR capture tap, survey/calibration tool, RBN loader and <code>morse-real</code> report. Baseline: 59 % of our calls confirmed by RBN, 6.6 unconfirmed per minute</td></tr>
             <tr><td class="k">2 Channeliser</td><td><span class="st run">running</span></td><td><code>find_channels</code> / <code>decode_channels</code>, modes all / strongest / top N; 3-stage filter; pinned per-channel streaming and band scanner (WASM). Open: drift tracking, isolation below 100 Hz</td></tr>
             <tr><td class="k">3 Fading-adaptive detector</td><td><span class="st run">running</span></td><td>8 dB QSB decodes exactly. Open: soft probabilities, impulse rejection, 14 dB fades</td></tr>
-            <tr><td class="k">4 Lattice decoder</td><td><span class="st plan">planned</span></td><td>Keep alternative readings; target jitter 15 % under 1 %, 0 dB at 30 WPM under 15 %</td></tr>
-            <tr><td class="k">5 Prior (bigrams + ham/contest)</td><td><span class="st plan">planned</span></td><td>Call-sign grammar, 5NN and zones with cut numbers, Q codes</td></tr>
+            <tr><td class="k">4 Lattice decoder</td><td><span class="st run">running</span></td><td>In progress: a duration model learned per clip (jitter grows with element length, so the best dit/dah split is near 1.5 units, not 2) and a beam search over alternative readings. Target: jitter 15 % under 1 %, 0 dB at 30 WPM under 15 %</td></tr>
+            <tr><td class="k">5 Prior (bigrams + ham/contest)</td><td><span class="st run">running</span></td><td>In progress: character trigram trained on public-domain English plus generated ham traffic (call-sign grammar, 5NN and zones with cut numbers, Q codes). The test texts are never used for training</td></tr>
             <tr><td class="k">6 Streaming + speed + acceptance</td><td><span class="st plan">planned</span></td><td>2× faster analysis done (speed search on precomputed logs, selection instead of sorts; results identical). Next: tail-only re-analysis (target ≥ 200× real time); M4 matrix acceptance; real recall above baseline</td></tr>
           </tbody>
         </table>

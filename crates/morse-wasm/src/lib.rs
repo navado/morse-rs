@@ -180,3 +180,23 @@ pub unsafe extern "C" fn md_scan_peaks(h: *mut Scanner, min_peak_db: f32, spacin
 pub unsafe extern "C" fn md_scan_out_ptr(h: *const Scanner) -> *const u8 {
     h.as_ref().map_or(std::ptr::null(), |h| h.out.as_ptr())
 }
+
+/// Key timing of the strongest carrier in `n` samples at `sr`, as the decoder
+/// detects it: JSON `{"carrier_hz","wpm","text","spans":[{"on","start_s","dur_s"}]}`
+/// (spans contiguous from 0 s; `null` fields when no keying is found). Used to
+/// replay a recording on a lamp. Global output (`md_global_ptr`).
+/// # Safety
+/// `ptr` points to `n` readable f32.
+#[no_mangle]
+pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize {
+    use morse_decoder::{analyse, baseband, classify, elements_to_text, find_carrier_with};
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    let pcm = Pcm { sr: sr.max(1), samples };
+    let cfg = DecoderConfig::default();
+    let none = r#"{"carrier_hz":null,"wpm":null,"text":"","spans":[]}"#.to_string();
+    let Some(c) = find_carrier_with(&pcm, cfg.min_peak_db).filter(|c| c.present()) else { return set_out(none) };
+    let Some(a) = analyse(&baseband(&pcm, c.freq_hz), &cfg, None, false) else { return set_out(none) };
+    let (text, _) = elements_to_text(&classify(&a.events, &a.est));
+    let spans: Vec<String> = a.events.iter().map(|e| format!(r#"{{"on":{},"start_s":{:.5},"dur_s":{:.5}}}"#, e.on, e.start_s, e.dur_s)).collect();
+    set_out(format!(r#"{{"carrier_hz":{:.1},"wpm":{:.1},"text":{},"spans":[{}]}}"#, c.freq_hz, a.est.wpm, serde_json::to_string(&text).unwrap_or_default(), spans.join(",")))
+}
