@@ -31,6 +31,18 @@
   .warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:var(--ok); }
   ol { color:var(--dim); padding-left:20px; margin:8px 0 0; } ol li { margin:3px 0; }
   code { font:12px ui-monospace,Menlo,monospace; background:#0b0f13; padding:1px 4px; border-radius:4px; }
+  .lk { margin-top:14px; }
+  .lk h2 { font-size:16px; margin:0 0 8px; }
+  .lkTop { display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
+  #qr { background:#fff; padding:6px; border-radius:6px; line-height:0; }
+  #qr img { width:150px; height:150px; image-rendering:pixelated; }
+  .lk input[type=text] { width:22em; } .lk input[type=number] { width:4.5em; }
+  .lk input { font:inherit; color:var(--fg); background:#0b0f13; border:1px solid #384552; border-radius:6px; padding:4px 8px; }
+  #lkUrl { color:var(--acc); word-break:break-all; font:12px ui-monospace,Menlo,monospace; }
+  table.runs { width:100%; border-collapse:collapse; margin-top:10px; font:12px ui-monospace,Menlo,monospace; }
+  table.runs th, table.runs td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.runs th { color:var(--dim); font-weight:500; }
+  table.runs td.n { text-align:right; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -71,7 +83,33 @@
       </ol>
     </div>
   </div>
+  <div class="card lk" id="lk">
+    <h2>Keyer link</h2>
+    <div class="lkTop">
+      <div id="qr"></div>
+      <div style="flex:1;min-width:280px">
+        <div>Open on the phone (with Tailscale connected), then tap <b>Arm</b> there:</div>
+        <div><a id="lkUrl" target="_blank"></a></div>
+        <div class="stat" id="lkStat">Connecting…</div>
+        <div class="bar" style="margin-top:10px">
+          <label>Text <input type="text" id="lkText" value="CQ CQ DE TEST TEST K"></label>
+          <label>WPM <input type="number" id="lkWpm" value="12" min="3" max="40"></label>
+          <select id="lkMode"><option value="torch">torch</option><option value="screen">screen</option></select>
+        </div>
+        <div class="bar">
+          <button id="lkSend" class="primary" disabled>Send test</button>
+          <button id="lkCal" disabled title="The phone blinks a known 3 s pattern; the spot that matches it best is the light">Calibrate (find light)</button>
+          <button id="lkOn" disabled>Light on</button><button id="lkOff" disabled>Light off</button><button id="lkStop" disabled>Stop</button>
+        </div>
+      </div>
+    </div>
+    <div class="stat" id="lkRun"></div>
+    <table class="runs" id="lkRuns"><thead><tr><th>run</th><th>sent</th><th>decoded</th><th>CER</th><th>edges seen</th><th>on delay med / p90</th><th>off delay med / p90</th><th>mark stretch</th><th>torch cmd</th><th>WPM</th></tr></thead><tbody></tbody></table>
+    <div class="stat">Delays are from the moment the phone reports the switch done (torch command finished, or the screen frame drawn) to the edge seen in the camera frames, on a clock shared through the server. Mark stretch is how much longer marks look than sent (positive: on delay shorter than off delay). Torch cmd: time from command to done on the phone.</div>
+  </div>
 </main>
+<script src="qrcode.js"></script>
+<script src="link.js"></script>
 <script>
 (function () {
   "use strict";
@@ -149,6 +187,7 @@
 
   // ---------- brightness -> normalised amplitude -> 700 Hz tone ----------
   var trace = [];            // {t, b, a}
+  var meas = [], measLast = -Infinity; // {t, a} of every frame for run measurements; survives decoder resets
   var synth = { t0: null, lastT: null, lastA: 0, nextSample: 0, phase: 0 };
   function pct(sorted, p) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)))]; }
   // One frame: capture time t (s, any origin) and raw ROI brightness b (0..255).
@@ -172,6 +211,7 @@
     if (hi - lo >= Math.max(MIN_SPAN, 10 * noise)) a = Math.min(1, Math.max(0, (b - lo) / (hi - lo)));
     trace[trace.length - 1].a = a;
     trace[trace.length - 1].lo = lo; trace[trace.length - 1].hi = hi;
+    if (t > measLast) { meas.push({ t: t, a: a }); measLast = t; while (meas.length && meas[0].t < t - 180) meas.shift(); }
     synthTo(t, a);
   }
   // Linear interpolation of the amplitude between frame times, so a partly
@@ -251,16 +291,16 @@
   // control is set on its own so one refusal does not block the others.
   function lockCamera() {
     var tr = stream && stream.getVideoTracks()[0];
-    if (!tr) return;
+    if (!tr) return Promise.resolve();
     var caps = tr.getCapabilities ? tr.getCapabilities() : {};
     var want = ["exposureMode", "focusMode", "whiteBalanceMode"].filter(function (k) { return caps[k] && caps[k].length; });
     if (!want.length) {
       $("ctl").textContent = "This browser and camera give no exposure or focus control, so automatic exposure stays on; the exposure fix compensates for it. For a steadier picture, use Chrome with a USB webcam, or turn off auto exposure in the camera's own settings app.";
-      return;
+      return Promise.resolve();
     }
     $("ctl").textContent = "Letting the camera adjust before locking…";
     var cont = {}; want.forEach(function (k) { if (caps[k].indexOf("continuous") >= 0) cont[k] = "continuous"; });
-    tr.applyConstraints({ advanced: [cont] }).catch(function () {}).then(function () {
+    return tr.applyConstraints({ advanced: [cont] }).catch(function () {}).then(function () {
       return new Promise(function (r) { setTimeout(r, 1500); });
     }).then(function () {
       var st = tr.getSettings(), done = [], refused = [];
@@ -281,7 +321,14 @@
       });
     });
   }
-  $("relock").onclick = lockCamera;
+  // With the keyer linked, the light is held off while the camera settles, so
+  // exposure is set for the room and the light stands out when it comes on.
+  $("relock").onclick = function () {
+    if (!keyerReady()) return lockCamera();
+    $("ctl").textContent = "Light off on the phone, then letting the camera adjust…";
+    cmd({ op: "hold", on: false });
+    setTimeout(lockCamera, 400);
+  };
 
   function loop() {
     var cb = function (now, md) {
@@ -411,6 +458,8 @@
     }
     setRoi(bx, by, score, lo, hi); moveVotes = 0;
     var t1 = gridHist[n - 1].t, t0 = gridHist[0].t, sh = t1 - t0 + 0.01;
+    // the replay is the better view of these seconds: measure from it
+    meas = meas.filter(function (p) { return p.t < t0; }); measLast = meas.length ? meas[meas.length - 1].t : -Infinity;
     // the light's on and off levels come from the whole ring: put a copy one
     // ring length earlier into the level window, so the first element counts
     for (i = 0; i < n; i++) trace.push({ t: gridHist[i].t - sh, b: $("inv").checked ? 255 - vals[i] : vals[i], a: 0 });
@@ -512,12 +561,199 @@
 
   // ---------- controls ----------
   $("open").onclick = function () { ready.then(openCam).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.message + "</span>"; }); };
-  $("find").onclick = function () { findLight(); };
+  $("find").onclick = function () { if (keyerReady()) calibrate(); else findLight(); };
   $("clear").onclick = function () { resetDecoder(); render(true); };
   $("inv").onchange = function () { resetDecoder(); };
   $("roiSize").onchange = function () { resetDecoder(); };
   $("comp").onchange = function () { resetDecoder(); };
   if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) listCams();
+
+  // ---------- keyer link (send.html?s=<session>) ----------
+  // The keyer reports every run: {plan} (text, spans, t0), {edges} (each switch:
+  // when due, commanded and done, on the server clock), {end}. Frame times
+  // are mapped to the same clock, so the light's edges in the camera can be
+  // matched to the keyer's switches one by one.
+  var qs = new URLSearchParams(location.search), sid = qs.get("s");
+  if (!sid) { sid = MorseLink.newId(); qs.set("s", sid); history.replaceState(null, "", location.pathname + "?" + qs.toString()); }
+  var link = MorseLink("rx", sid), keyer = null, runs = {}, busyRun = null, phoneUrlOk = true;
+  function keyerOn() { return !!link.peers().keyer; }
+  function keyerReady() { return keyerOn() && !!(keyer && keyer.armed); }
+  function cmd(o) { o.type = "cmd"; o.id = o.id || o.op + "-" + Date.now().toString(36); o.mode = o.mode || $("lkMode").value; link.send(o); return o.id; }
+  function srvOff() { return link.toServer(0); } // server ms = perf ms + this
+  fetch("api/info").then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (info) {
+    var base = location.protocol === "https:" ? location.origin : (info.phone_base || location.origin);
+    phoneUrlOk = /^https:|\/\/(127\.0\.0\.1|localhost)[:/]/.test(base + "/");
+    var url = base + "/send.html?s=" + sid;
+    $("lkUrl").textContent = url; $("lkUrl").href = url;
+    try { var q = qrcode(0, "M"); q.addData(url); q.make(); $("qr").innerHTML = q.createImgTag(4, 2, "QR code: " + url); } catch (e) { $("qr").hidden = true; }
+  });
+  function lkStatus() {
+    var sy = link.sync(), on = keyerOn(), k = keyer;
+    $("lkStat").innerHTML = (link.state() === "open" ? "" : '<span class="bad">link ' + link.state() + "</span> · ") +
+      (on ? '<span class="ok">phone connected</span>' + (k ? " · " + k.mode + (k.mode === "torch" ? (k.torchOk ? " ready" : " not available") : "") + (k.armed ? " · armed" : ' · <span class="warn">tap Arm on the phone</span>') + (k.playing ? " · sending" : "") : "")
+         : "waiting for the phone") +
+      " · session " + sid + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(1) + " ms" : "") + (phoneUrlOk ? "" : ' · <span class="warn">no https address for the phone: run tailscale serve</span>');
+    ["lkSend", "lkCal", "lkOn", "lkOff"].forEach(function (id) { $(id).disabled = !on || !!busyRun; });
+    $("lkStop").disabled = !on;
+  }
+  setInterval(lkStatus, 1000);
+  link.on(function (m) {
+    if (m.type === "state" && m.from === "keyer") { keyer = m; if (m.mode) $("lkMode").value = m.mode; }
+    else if (m.type === "peers") { if (!(m.roles || {}).keyer) keyer = null; else if (!keyer) link.send({ type: "hello" }); }
+    else if (m.type === "ack" && m.from === "keyer" && !m.ok) { $("lkRun").textContent = "Phone: " + m.why; busyRun = null; }
+    else if (m.type === "plan" && m.from === "keyer") startRun(m);
+    else if (m.type === "edges" && runs[m.id]) { var r = runs[m.id]; Array.prototype.push.apply(r.edges, m.list); if (!r.cal) maybeAutoFind(r); }
+    else if (m.type === "end" && runs[m.id]) endRun(runs[m.id], m);
+    lkStatus();
+  });
+  $("lkSend").onclick = function () { busyRun = cmd({ op: "send", text: $("lkText").value, wpm: +$("lkWpm").value || 12, lead_s: 1 }); lkStatus(); };
+  $("lkOn").onclick = function () { cmd({ op: "hold", on: true }); };
+  $("lkOff").onclick = function () { cmd({ op: "hold", on: false }); };
+  $("lkStop").onclick = function () { cmd({ op: "stop" }); busyRun = null; lkStatus(); };
+  $("lkCal").onclick = function () { calibrate(); };
+  // 20 chips of 200 ms from a fixed pseudo-random sequence: sharp, unlike
+  // anything else in the room, and long enough to rise above the noise.
+  var CAL = [1, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0], CHIP = 0.2;
+  function calibrate() {
+    if (!stream) { $("lkRun").textContent = "Open the camera first."; return; }
+    var spans = [], i = 0;
+    while (i < CAL.length) { if (!CAL[i]) { i++; continue; } var j = i; while (j < CAL.length && CAL[j]) j++; spans.push([i * CHIP, (j - i) * CHIP]); i = j; }
+    busyRun = cmd({ op: "send", id: "cal-" + Date.now().toString(36), spans: spans, text: "", lead_s: 0.5 });
+    $("lkRun").textContent = "Calibrating: the phone blinks a 4 s pattern…"; lkStatus();
+  }
+  function startRun(m) {
+    runs[m.id] = { id: m.id, plan: m, edges: [], cal: /^cal-/.test(m.id), found: false };
+    // close what the decoder still holds from before, so it is not counted in
+    // this run (the plan comes a lead-in ahead of the first flash)
+    if (W && H) {
+      var nf = W.md_flush(H); apply(jsonAt(W.md_out_ptr(H), nf));
+      if (finalText && !/\s$/.test(finalText)) { finalText += " "; finalTimes.push(curT); }
+    }
+    if (!busyRun) busyRun = m.id;
+    if (!runs[m.id].cal) $("lkRun").textContent = "Run " + m.id + ": sending " + (m.text ? '"' + m.text + '"' : "a recording") + (m.wpm ? " at " + (+m.wpm).toFixed(0) + " WPM" : "") + " by " + m.mode + "…";
+  }
+  function endRun(r, m) {
+    r.end = m;
+    setTimeout(function () {
+      if (r.cal) {
+        var f = correlateFind(r, true);
+        $("lkRun").textContent = f ? "Light found at " + roi.x.toFixed(0) + "," + roi.y.toFixed(0) + ": pattern match " + f.c.toFixed(2) + ", camera sees switches " + f.lag + " ms after the phone reports them." + (f.c < 0.6 ? " Weak match: is the light in view?" : "")
+                                   : "Calibration: no spot matched the pattern. Is the light in view of the camera?";
+      }
+      // the decoder finishes a letter about a word gap after its last element
+      setTimeout(function () { analyze(r); busyRun = null; lkStatus(); }, r.cal ? 100 : 3000);
+    }, 600);
+  }
+  // Known on-intervals of a run, server ms (done times; plan if not reported).
+  function onIntervals(r) {
+    var ed = r.edges.slice().sort(function (a, b) { return (a.done || a.plan) - (b.done || b.plan); }), iv = [], at = null;
+    ed.forEach(function (e) { var t = e.done || e.plan; if (e.on) at = t; else if (at != null) { iv.push([at, t]); at = null; } });
+    return iv;
+  }
+  // Which spot follows the run's known on/off timeline best: Pearson
+  // correlation of every spot's ring with the timeline, for camera delays of
+  // 0..400 ms. Locks onto it (replaying the ring) if it is clearly better
+  // than the current spot.
+  function correlateFind(r, force) {
+    var iv = onIntervals(r); if (iv.length < 2) return null;
+    var off = srvOff(), tA = iv[0][0] - 300, tB = iv[iv.length - 1][1] + 300;
+    var fr = gridHist.filter(function (f) { var ts = f.t * 1000 + off; return ts >= tA && ts <= tB; }), n = fr.length;
+    if (n < 20) return null;
+    var lags = []; for (var L = 0; L <= 400; L += 20) lags.push(L);
+    var refs = lags.map(function (L) {
+      var a = new Float32Array(n), m = 0, q = 0;
+      for (var i = 0; i < n; i++) { var ts = fr[i].t * 1000 + off - L; a[i] = iv.some(function (v) { return ts >= v[0] && ts < v[1]; }) ? 1 : 0; m += a[i]; }
+      m /= n; for (i = 0; i < n; i++) { a[i] -= m; q += a[i] * a[i]; }
+      return { a: a, norm: Math.sqrt(q) };
+    });
+    var best = { c: -1 }, x = new Float32Array(n), here = -1, rc = roi && roi.auto ? roi.cy * GW + roi.cx : -1;
+    for (var y = 1; y < GH - 1; y++) for (var xx = 1; xx < GW - 1; xx++) {
+      var j = y * GW + xx, m = 0, q = 0, i;
+      for (i = 0; i < n; i++) { x[i] = fr[i].s[j]; m += x[i]; }
+      m /= n; for (i = 0; i < n; i++) { x[i] -= m; q += x[i] * x[i]; }
+      if (q < n * 0.25) continue; // spread under ~0.5 grey levels: nothing there
+      var nx = Math.sqrt(q);
+      for (var k = 0; k < lags.length; k++) {
+        if (!refs[k].norm) continue;
+        var d = 0, ra = refs[k].a; for (i = 0; i < n; i++) d += x[i] * ra[i];
+        var c = d / (nx * refs[k].norm);
+        if (j === rc && c > here) here = c;
+        if (c > best.c) best = { c: c, j: j, lag: lags[k], k: k };
+      }
+    }
+    if (best.c < 0.3) return null;
+    if (!force && here > best.c - 0.15) return best; // already on it
+    var bx = best.j % GW, by = (best.j / GW) | 0, ra2 = refs[best.k].a, sl = 0, nl = 0, sh = 0, nh = 0;
+    for (var i2 = 0; i2 < n; i2++) { var v = fr[i2].s[best.j]; if (ra2[i2] > 0) { sh += v; nh++; } else { sl += v; nl++; } }
+    lockOn(bx, by, best.c, true, nl ? sl / nl : 0, nh ? sh / nh : 1);
+    r.found = true; r.lag = best.lag;
+    return best;
+  }
+  function maybeAutoFind(r) {
+    if (r.found || (roi && !roi.auto)) return;
+    var iv = onIntervals(r);
+    if (iv.length >= 4 && iv[iv.length - 1][1] - iv[0][0] >= 2500) { var f = correlateFind(r, !roi); if (f) r.found = true; }
+  }
+  function med(a) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return s[s.length >> 1]; }
+  function p90(a) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(s.length * 0.9))]; }
+  function ms(v) { return v == null ? "–" : v.toFixed(0); }
+  function norm(t) { return (t || "").toUpperCase().replace(/\s+/g, " ").trim(); }
+  function edit(a, b) {
+    var prev = [], cur = [], i, j; for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) { cur = [i]; for (j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+    return prev[b.length];
+  }
+  // Edges in the camera: the light's normalised level crossing 1/2, with
+  // hysteresis (0.35 / 0.65) and the time interpolated between frames.
+  function seenEdges(tA, tB) {
+    var off = srvOff(), out = [], st = null, prev = null;
+    meas.forEach(function (p) {
+      var ts = p.t * 1000 + off;
+      if (ts < tA || ts > tB) { prev = null; return; }
+      if (st === null) st = p.a > 0.5;
+      else if (!st && p.a > 0.65 || st && p.a < 0.35) {
+        st = !st;
+        var t = ts;
+        if (prev && (prev.a - 0.5) * (p.a - 0.5) < 0) t = prev.ts + (ts - prev.ts) * (0.5 - prev.a) / (p.a - prev.a);
+        out.push({ on: st, t: t, used: false });
+      }
+      prev = { ts: ts, a: p.a };
+    });
+    return out;
+  }
+  function analyze(r) {
+    var ed = r.edges.filter(function (e) { return e.done != null; }).sort(function (a, b) { return a.done - b.done; });
+    if (!ed.length) { $("lkRun").textContent = "Run " + r.id + ": the phone reported no switches."; return; }
+    var tA = ed[0].done - 500, tB = ed[ed.length - 1].done + 1500, det = seenEdges(tA, tB);
+    var on = [], offL = [], cmdL = [], stretch = [], seen = 0, lastOn = null;
+    ed.forEach(function (e) {
+      cmdL.push(e.done - e.cmd);
+      var bestD = null;
+      det.forEach(function (d) { if (!d.used && d.on === e.on && d.t > e.done - 150 && d.t < e.done + 500 && (!bestD || Math.abs(d.t - e.done - 80) < Math.abs(bestD.t - e.done - 80))) bestD = d; });
+      if (!bestD) { if (e.on) lastOn = null; return; }
+      bestD.used = true; seen++;
+      (e.on ? on : offL).push(bestD.t - e.done);
+      if (e.on) lastOn = { e: e, d: bestD }; else if (lastOn) { stretch.push((bestD.t - lastOn.d.t) - (e.done - lastOn.e.done)); lastOn = null; }
+    });
+    var extra = det.filter(function (d) { return !d.used; }).length;
+    // text decoded while this run was on (signal time of each letter)
+    var off = srvOff(), p0 = (ed[0].done - off) / 1000 - 0.3, p1 = (ed[ed.length - 1].done - off) / 1000 + 4, got = "";
+    for (var i = 0; i < finalText.length; i++) if (finalTimes[i] >= p0 && finalTimes[i] <= p1) got += finalText[i];
+    if (curT <= p1) got += partText();
+    var sent = norm(r.plan.text), dec = norm(got), cer = sent ? edit(dec, sent) / sent.length : null;
+    var row = document.createElement("tr");
+    var cells = [r.cal ? "calibration" : r.id.replace(/^send-|^local-/, ""), r.cal ? "pattern" : sent || "(recording)", r.cal ? "" : dec || "–",
+      cer == null ? "–" : (100 * cer).toFixed(1) + "%", seen + "/" + ed.length + (extra ? " +" + extra : ""),
+      ms(med(on)) + " / " + ms(p90(on)), ms(med(offL)) + " / " + ms(p90(offL)), (med(stretch) >= 0 ? "+" : "") + ms(med(stretch)) + " ms",
+      r.plan.mode === "torch" ? ms(med(cmdL)) + " ms" : "–", (r.plan.wpm ? (+r.plan.wpm).toFixed(0) : "–") + " → " + (lastWpm ? lastWpm.toFixed(0) : "–")];
+    cells.forEach(function (c, k) { var td = document.createElement("td"); td.textContent = c; if (k >= 3) td.className = "n"; row.appendChild(td); });
+    $("lkRuns").tBodies[0].prepend(row);
+    var sum = (r.cal ? "Calibration" : "Run") + ": edges seen " + seen + "/" + ed.length + (cer != null ? ", CER " + (100 * cer).toFixed(1) + "%" : "") + ", on delay " + ms(med(on)) + " ms, off delay " + ms(med(offL)) + " ms" + (dec && !r.cal ? ', decoded "' + dec + '"' : "");
+    if (!r.cal) $("lkRun").textContent = sum;
+    link.send({ type: "result", id: r.id, summary: sum });
+    window.__lastRun = { id: r.id, seen: seen, total: ed.length, extra: extra, on: on, off: offL, stretch: stretch, cmd: cmdL, sent: sent, decoded: dec, cer: cer, lag: r.lag };
+  }
+  lkStatus();
 
   // ---------- test hook: same normalise -> synthesise -> decode path ----------
   // batch decode of PCM captured by __feedFrames (debug: stream vs batch)
