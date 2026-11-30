@@ -9,11 +9,13 @@
 //! 5 units, the class boundaries follow the measured spread: with 15 %
 //! jitter the dit/dah and element/character boundaries sit near 1.5 units.
 
+use std::collections::BTreeMap;
+
 use morse_core::decode_code;
 
 use crate::detector::KeyEvent;
 use crate::lookup::{Token, UNKNOWN};
-use crate::prior::{sym_of, Prior};
+use crate::prior::{sym_of, Prior, SYMBOLS};
 use crate::timing::TimingEstimate;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -149,17 +151,19 @@ pub struct LatticeConfig {
     pub beam: usize,
     /// Score penalty (nats) for a code group that is not in the table.
     pub invalid_penalty: f64,
+    /// Share of uniform mixed into the prior: `P = (1 - u) P_lm + u / 38`.
+    /// Keeps call signs and random groups, which the prior finds unlikely,
+    /// from being "corrected" towards English.
+    pub prior_uniform: f64,
 }
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0 }
+        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0 }
     }
 }
 
 const PRUNE_NATS: f64 = 9.0;
-/// A word gap is at least this fraction of the estimate's word threshold.
-const WORD_FLOOR: f64 = 0.85;
 const MAX_GROUP: usize = 9;
 const NONE: usize = usize::MAX;
 
@@ -193,7 +197,12 @@ impl Search<'_> {
 
     fn lm(&self, ctx: (usize, usize), c: usize) -> f64 {
         match self.prior {
-            Some(p) if self.cfg.lm_weight > 0.0 => self.cfg.lm_weight as f64 * p.logp(ctx.0, ctx.1, c) as f64,
+            Some(p) if self.cfg.lm_weight > 0.0 => {
+                let lp = p.logp(ctx.0, ctx.1, c) as f64;
+                let u = self.cfg.prior_uniform;
+                let lp = if u > 0.0 { ((1.0 - u) * lp.exp() + u / SYMBOLS as f64).ln() } else { lp };
+                self.cfg.lm_weight as f64 * lp
+            }
             _ => 0.0,
         }
     }
@@ -225,8 +234,12 @@ impl Search<'_> {
     }
 }
 
+/// Best state per (context, open group), then the `beam` best. Deterministic:
+/// an ordered map, and the stable sort keeps the key order among equal
+/// scores (a hash map here gave different text on each run of the same
+/// input whenever scores tied).
 fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
-    let mut best: std::collections::HashMap<((usize, usize), String), State> = std::collections::HashMap::new();
+    let mut best: BTreeMap<((usize, usize), String), State> = BTreeMap::new();
     for s in states {
         let k = (s.ctx, s.group.clone());
         match best.get(&k) {
@@ -245,6 +258,12 @@ fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
 /// Best reading of `events` as tokens (same contract as `lookup::tokens`:
 /// word breaks only between characters; the last character only once the
 /// space after it reads as at least a character gap, or when `closed`).
+///
+/// Word gaps are left to the duration model alone. A floor tied to the
+/// estimate's word threshold (0.85 of it) used to guard against collapsed
+/// gap classes in noise; on held-out synthetic data it made no difference at
+/// 3 dB and above, and on real contest traffic, where word gaps are often
+/// 5-6 units, it merged call signs with their neighbours.
 pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&Prior>, cfg: LatticeConfig, closed: bool) -> Vec<Token> {
     let first = events.iter().position(|e| e.on).unwrap_or(events.len());
     let last = events.iter().rposition(|e| e.on).map_or(first, |i| i + 1);
@@ -276,13 +295,7 @@ pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&
                 }
             }
         } else {
-            let mut ll = model.space_ll(e.dur_s);
-            // In noise the fitted gap classes can collapse towards each other;
-            // the estimate's natural-break word threshold is robust, so a word
-            // gap must reach most of it.
-            if e.dur_s < WORD_FLOOR * est.word_split_s {
-                ll[2] = f64::NEG_INFINITY;
-            }
+            let ll = model.space_ll(e.dur_s);
             let top = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
             for s in &states {
                 for (k, &l) in ll.iter().enumerate() {
@@ -303,10 +316,13 @@ pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&
         }
         if next.is_empty() {
             // every reading overflowed the longest code: start a new group
-            next = states.into_iter().map(|mut s| {
-                search.flush(&mut s);
-                s
-            }).collect();
+            next = states
+                .into_iter()
+                .map(|mut s| {
+                    search.flush(&mut s);
+                    s
+                })
+                .collect();
         }
         states = keep_best(next, cfg.beam);
     }
@@ -318,7 +334,8 @@ pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&
             search.flush(s);
         }
     }
-    let best = states.into_iter().max_by(|a, b| a.score.total_cmp(&b.score)).expect("non-empty beam");
+    // the first of equal best scores, in keep_best's deterministic order
+    let best = states.into_iter().reduce(|a, b| if b.score > a.score { b } else { a }).expect("non-empty beam");
     let mut out = Vec::new();
     let mut i = best.last;
     while i != NONE {

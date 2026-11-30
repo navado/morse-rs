@@ -4,6 +4,13 @@
 //!
 //! Each clip is a WAV plus a JSON with `dial_khz`, `mode` (USB/LSB/CW),
 //! `filter_khz` and `start_utc` (see tools/websdr/tap.js).
+//!
+//! Headline: calls confirmed in passband, i.e. our call-shaped tokens that
+//! an RBN skimmer spotted inside the clip's passband within ±5 min. The
+//! looser "confirmed that day" (spotted anywhere that day) is reported with
+//! its chance rate: how often a decoded call with one character changed is
+//! still spotted that day. Tokens that would be call-shaped but contain an
+//! unreadable character (`*`) are counted separately.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -12,7 +19,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 use morse_decoder::{decode_channels, read_wav, ChannelMode, DecoderConfig};
-use morse_eval::{call_tokens, load_rbn, spots_in, ClipWindow};
+use morse_eval::{call_tokens, chance_match_rate, load_rbn, spots_in, unreadable_call_tokens, ClipWindow};
 use serde::Deserialize;
 
 #[derive(Parser)]
@@ -57,6 +64,8 @@ fn main() -> Result<()> {
     let mut md = String::from("| clip | channels | RBN calls in passband | found | found in merged text | our calls not in RBN | channel texts |\n|---|---|---|---|---|---|---|\n");
     let mut tot_loose = 0usize;
     let (mut tot_exp, mut tot_found, mut tot_false, mut tot_ours, mut minutes) = (0usize, 0usize, 0usize, 0usize, 0.0f64);
+    let mut tot_unreadable = 0usize;
+    let mut all_ours: Vec<String> = vec![];
     let mut speed_err = vec![];
     let mut metas: Vec<PathBuf> = std::fs::read_dir(&a.clips)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     metas.sort();
@@ -89,7 +98,10 @@ fn main() -> Result<()> {
                 }
             }
         }
+        let unreadable: HashSet<String> = chans.iter().flat_map(|(_, r)| unreadable_call_tokens(&r.text)).collect();
+        tot_unreadable += unreadable.len();
         let ours_set: HashSet<&str> = ours.iter().map(String::as_str).collect();
+        all_ours.extend(ours_set.iter().map(|c| c.to_string()));
         let found: Vec<&str> = expected.iter().map(|s| s.dx.as_str()).filter(|c| ours_set.contains(c)).collect();
         // loose: the call appears anywhere in a channel's text with spaces removed (word gaps merged)
         let compact: Vec<String> = chans.iter().map(|(_, r)| r.text.replace(' ', "")).collect();
@@ -113,22 +125,39 @@ fn main() -> Result<()> {
         )?;
     }
     speed_err.sort_by(|a, b| a.total_cmp(b));
+    let confirmed_day = tot_ours - tot_false;
+    all_ours.sort();
+    let chance = chance_match_rate(&all_ours, &day_calls, 20, 5);
+    let config = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".into() };
     let summary = format!(
-        "Call-sign recall {}/{} = {:.1} % as separate words, {}/{} = {:.1} % anywhere in the text; our call-shaped tokens {} of which not spotted by RBN that day {} ({:.1} per minute); speed |ours - RBN| median {} WPM over {} channels; {:.1} min of audio.\n\n",
-        tot_found,
-        tot_exp,
+        "Decoder: {config}; {minutes:.1} min of audio, {n_exp} RBN calls spotted in the clips' passbands (±{slack} min).\n\n\
+| metric | value |\n|---|---|\n\
+| **confirmed in passband ±{slack} min** | **{tot_found}** ({:.1} % of {n_exp}) |\n\
+| found anywhere in the text (spaces removed) | {tot_loose} |\n\
+| call-shaped tokens | {tot_ours} |\n\
+| confirmed that day (any frequency) | {confirmed_day} ({:.1} %) |\n\
+| unconfirmed | {tot_false} ({:.2} per min) |\n\
+| chance rate of 'confirmed that day' (one character changed) | {:.1} % |\n\
+| tokens with unreadable chars (`*`, call-shaped otherwise) | {tot_unreadable} |\n\
+| speed abs(ours − RBN), median | {} WPM over {} channels |\n\n",
         100.0 * tot_found as f64 / tot_exp.max(1) as f64,
-        tot_loose,
-        tot_exp,
-        100.0 * tot_loose as f64 / tot_exp.max(1) as f64,
-        tot_ours,
-        tot_false,
+        100.0 * confirmed_day as f64 / tot_ours.max(1) as f64,
         tot_false as f64 / minutes.max(1e-9),
+        100.0 * chance,
         speed_err.get(speed_err.len() / 2).map_or("-".into(), |x| format!("{x:.1}")),
         speed_err.len(),
-        minutes
+        n_exp = tot_exp,
+        slack = a.slack_min,
     );
     std::fs::write(&a.out, format!("# Real recordings vs RBN\n\n{summary}{md}"))?;
+    std::fs::write(
+        a.out.with_extension("json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "config": config, "minutes": minutes, "rbn_in_passband": tot_exp, "confirmed_in_passband": tot_found,
+            "found_anywhere": tot_loose, "call_tokens": tot_ours, "confirmed_day": confirmed_day, "unconfirmed": tot_false,
+            "chance_rate": chance, "unreadable_tokens": tot_unreadable,
+        }))?,
+    )?;
     print!("{summary}");
     Ok(())
 }

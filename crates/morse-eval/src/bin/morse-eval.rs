@@ -20,14 +20,18 @@ struct Args {
     /// Only score cases carrying all of these tags, e.g. `--filter kind=audio`.
     #[arg(long)]
     filter: Vec<String>,
+    /// m2 / m3-stream: read elements with fixed thresholds instead of the lattice.
+    #[arg(long)]
+    no_lattice: bool,
 }
 
 fn main() -> Result<()> {
     let a = Args::parse();
+    let cfg = morse_decoder::DecoderConfig { lattice: !a.no_lattice, ..Default::default() };
     let dec: Box<dyn Decoder> = match a.decoder.as_str() {
         "oracle" => Box::new(OracleDecoder),
-        "m2" => Box::new(M2Decoder(Default::default())),
-        "m3-stream" => Box::new(StreamingDecoder(Default::default())),
+        "m2" => Box::new(M2Decoder(cfg)),
+        "m3-stream" => Box::new(StreamingDecoder(morse_decoder::StreamConfig { decoder: cfg, ..Default::default() })),
         other => bail!("unknown decoder {other:?}; available: oracle, m2, m3-stream"),
     };
     let results = run_filtered(&a.data, dec.as_ref(), &a.filter)?;

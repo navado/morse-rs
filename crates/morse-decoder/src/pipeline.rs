@@ -88,7 +88,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
 /// lattice (duration model, beam, prior) or the fixed thresholds.
 pub fn read_tokens(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Vec<Token> {
     if cfg.lattice {
-        let lc = LatticeConfig { lm_weight: cfg.lm_weight, beam: cfg.beam, ..LatticeConfig::default() };
+        let lc = LatticeConfig { lm_weight: cfg.lm_weight, beam: cfg.beam, prior_uniform: cfg.prior_uniform as f64, ..LatticeConfig::default() };
         decode_lattice(&a.events, &a.est, Prior::builtin(), lc, closed)
     } else {
         tokens(&a.events, &a.est, closed)

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+morse-core.workspace = true
 morse-synth.workspace = true
 morse-decoder.workspace = true
 serde.workspace = true

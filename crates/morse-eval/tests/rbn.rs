@@ -27,3 +27,22 @@ fn matches_passband_and_time() {
 fn call_shaped_tokens() {
     assert_eq!(call_tokens("CQ TEST YT7X YT7X 5NN 14 TU DL1ABC/P EE 9A5W"), ["YT7X", "DL1ABC/P", "9A5W"]);
 }
+
+#[test]
+fn unreadable_tokens_are_counted_not_dropped() {
+    use morse_eval::unreadable_call_tokens;
+    assert_eq!(unreadable_call_tokens("CQ *1IK LZ1IK YT*X E* ** 5NN T* ABCDEF*"), ["*1IK", "YT*X"]);
+    assert!(call_tokens("*1IK").is_empty());
+}
+
+#[test]
+fn chance_rate_counts_single_substitutions_spotted_that_day() {
+    use morse_eval::chance_match_rate;
+    // every substitution of the last letter of AB1C gives AB1x; the day has
+    // all 25 of them, the other positions nothing: 1/4 of positions match
+    let day_owned: Vec<String> = (b'A'..=b'Z').map(|c| format!("AB1{}", c as char)).collect();
+    let day: std::collections::HashSet<&str> = day_owned.iter().map(String::as_str).collect();
+    let r = chance_match_rate(&["AB1C".to_string()], &day, 4000, 1);
+    assert!((r - 0.25).abs() < 0.03, "{r}");
+    assert_eq!(chance_match_rate(&[], &day, 10, 1), 0.0);
+}

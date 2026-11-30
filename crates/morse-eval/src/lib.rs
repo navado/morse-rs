@@ -2,11 +2,13 @@
 //! CER/WER and speed per condition.
 
 mod hamtext;
+mod heldout;
 mod harness;
 mod metrics;
 mod rbn;
 
 pub use harness::{report, run, run_filtered, CaseResult, Decoder, GroupRow, M2Decoder, OracleDecoder, Report, Stats, StreamingDecoder};
 pub use hamtext::{call, ham_corpus};
+pub use heldout::{chars_per_min, heldout_cases, noise_pcm, HeldoutCase, HELDOUT_EN, HELDOUT_HAM, HELDOUT_SEED, NOISE_KINDS};
 pub use metrics::{cer, normalize, wer};
-pub use rbn::{call_tokens, load_rbn, spots_in, ClipWindow, Spot};
+pub use rbn::{call_tokens, chance_match_rate, load_rbn, spots_in, unreadable_call_tokens, ClipWindow, Spot};

@@ -430,6 +430,7 @@ dependencies = [
  "anyhow",
  "clap",
  "criterion",
+ "morse-core",
  "morse-decoder",
  "morse-synth",
  "rand",

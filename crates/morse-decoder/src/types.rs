@@ -69,11 +69,15 @@ pub struct DecoderConfig {
     pub lm_weight: f32,
     /// Beam width of the search.
     pub beam: usize,
+    /// Share of uniform mixed into the prior (0.1: keeps most of the gain
+    /// on text and removes the penalty on call signs and random groups,
+    /// held-out synthetic set).
+    pub prior_uniform: f32,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1 }
     }
 }
 

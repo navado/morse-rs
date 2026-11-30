@@ -86,17 +86,54 @@ pub fn spots_in<'a>(spots: &'a [Spot], w: &ClipWindow) -> Vec<&'a Spot> {
 /// Unique, in order of first appearance.
 pub fn call_tokens(text: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
+    text.split_whitespace().filter(|t| call_shaped(t)).filter(|t| seen.insert(*t)).map(str::to_string).collect()
+}
+
+fn call_shaped(t: &str) -> bool {
+    let base = t.split('/').max_by_key(|p| p.len()).unwrap_or(t);
+    let b = base.as_bytes();
+    (3..=7).contains(&b.len())
+        && b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && b.windows(2).enumerate().any(|(i, w)| i + 1 < b.len() && w[0].is_ascii_digit() && w[1].is_ascii_uppercase())
+        && b.iter().any(|c| c.is_ascii_uppercase())
+        && !matches!(t, "5NN" | "599")
+}
+
+/// Tokens that would be call-shaped if their unreadable characters (`*`)
+/// were letters or digits. `call_tokens` cannot count them; a decoder that
+/// marks more groups unreadable would otherwise look as if it produced fewer
+/// unconfirmed calls. Unique, in order of first appearance.
+pub fn unreadable_call_tokens(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
     text.split_whitespace()
-        .filter(|t| {
-            let base = t.split('/').max_by_key(|p| p.len()).unwrap_or(t);
-            let b = base.as_bytes();
-            (3..=7).contains(&b.len())
-                && b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                && b.windows(2).enumerate().any(|(i, w)| i + 1 < b.len() && w[0].is_ascii_digit() && w[1].is_ascii_uppercase())
-                && b.iter().any(|c| c.is_ascii_uppercase())
-                && !matches!(*t, "5NN" | "599")
-        })
+        .filter(|t| t.contains('*') && ["A", "0"].iter().any(|r| call_shaped(&t.replace('*', r))))
         .filter(|t| seen.insert(*t))
         .map(str::to_string)
         .collect()
+}
+
+/// How loose "confirmed by an RBN spot that day" is: the share of single
+/// character substitutions (letter for letter, digit for digit) of `calls`
+/// that are themselves spotted that day. `trials` substitutions per call,
+/// deterministic for a given `seed`.
+pub fn chance_match_rate(calls: &[String], day: &std::collections::HashSet<&str>, trials: usize, seed: u64) -> f64 {
+    use rand::{Rng, SeedableRng};
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let (mut hit, mut tot) = (0usize, 0usize);
+    for c in calls {
+        let pos: Vec<usize> = c.bytes().enumerate().filter(|(_, b)| b.is_ascii_alphanumeric()).map(|(i, _)| i).collect();
+        if pos.is_empty() {
+            continue;
+        }
+        for _ in 0..trials {
+            let mut b = c.clone().into_bytes();
+            let i = pos[rng.gen_range(0..pos.len())];
+            let old = b[i];
+            // a different character of the same kind
+            b[i] = if old.is_ascii_digit() { b'0' + (old - b'0' + rng.gen_range(1..10)) % 10 } else { b'A' + (old - b'A' + rng.gen_range(1..26)) % 26 };
+            tot += 1;
+            hit += day.contains(std::str::from_utf8(&b).expect("ascii")) as usize;
+        }
+    }
+    hit as f64 / tot.max(1) as f64
 }

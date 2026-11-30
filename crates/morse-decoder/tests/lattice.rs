@@ -123,3 +123,61 @@ fn cut_numbers_are_left_as_sent() {
         assert_eq!(decode_pcm(&pcm, &DecoderConfig::default()).text, t);
     }
 }
+
+#[test]
+fn word_gaps_shorter_than_the_estimates_word_threshold_still_split_words() {
+    // Contest operators often send word gaps of 5-6 units. When the
+    // estimate's word threshold sits higher (here 7 units, as when longer
+    // pauses set it), the duration model must still read them as word gaps:
+    // a floor tied to the threshold merged call signs into one token.
+    let t = "CQ TEST DL1ABC DL1ABC TEST 5NN 14 TU";
+    let u = 1.2 / 30.0;
+    let mut ev = events(&spans(t, TimingParams { wpm: 30.0, ..Default::default() }));
+    for e in ev.iter_mut().filter(|e| !e.on && e.dur_s > 5.0 * u) {
+        e.dur_s = 5.5 * u;
+    }
+    let mut t0 = 0.0;
+    for e in &mut ev {
+        e.start_s = t0;
+        t0 += e.dur_s;
+    }
+    let est = morse_decoder::TimingEstimate { word_split_s: 7.0 * u, ..estimate(&ev).unwrap() };
+    for prior in [None, Prior::builtin()] {
+        let cfg = LatticeConfig { lm_weight: 1.0, ..Default::default() };
+        assert_eq!(text(&decode_lattice(&ev, &est, prior, cfg, true)), t);
+    }
+}
+
+/// White noise with a deterministic generator.
+fn white_noise(secs: f64, seed: u64) -> Pcm {
+    let mut s = seed;
+    let mut next = move || {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((s >> 33) as f64 / (1u64 << 31) as f64) as f32
+    };
+    let n = (secs * 8000.0) as usize;
+    let samples = (0..n)
+        .map(|_| {
+            let (u1, u2) = (next().max(1e-7), next());
+            0.1 * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos()
+        })
+        .collect();
+    Pcm { sr: 8000, samples }
+}
+
+#[test]
+fn decoding_the_same_noisy_input_twice_gives_the_same_text() {
+    // Many equal scores arise without a prior; the beam must break ties the
+    // same way every time (it once iterated a randomly seeded hash map).
+    let pcm = white_noise(60.0, 3);
+    let cfg = DecoderConfig { emit_low_confidence: true, ..Default::default() };
+    let a = morse_decoder::analyse(&morse_decoder::baseband(&pcm, 700.0), &cfg, None, false).expect("events in noise");
+    for lm_weight in [0.0, 1.0] {
+        let c = DecoderConfig { lm_weight, ..cfg };
+        let first = text(&morse_decoder::read_tokens(&a, &c, true));
+        assert!(!first.trim().is_empty());
+        for _ in 0..40 {
+            assert_eq!(text(&morse_decoder::read_tokens(&a, &c, true)), first);
+        }
+    }
+}

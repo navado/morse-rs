@@ -113,3 +113,42 @@
 - Real-data check: call-sign recall above the M3 baseline, false calls per minute below it.
 - Latency test still ≤ 200 ms.
 - [ ] Commit and update the design doc.
+
+---
+
+## Review of the lattice decoder (30 Nov 2026): results and changes
+
+An independent review measured the M4 lattice on data it had not been tuned on. Its findings and what changed:
+
+1. **Word-gap floor removed** (`lattice.rs`). Word gaps had to reach 0.85 of the estimate's word threshold. On real contest traffic, where word gaps are often 5–6 units, this merged call signs with neighbouring words. Without the floor: held-out synthetic CER at ≥ 3 dB 5.75 % vs 6.20 %, 0 dB WER 61.7 % vs 63.7 % (both a little better). We also tried a conditional floor at 0.4–0.55, applied only when the timing misfit is high; it changed nothing measurable. **The real data was in view when this was decided.** The justification is the held-out neutrality plus the structural argument (the floor ties word breaks to a threshold the duration model already replaces), but the real-data regression is what prompted the change. Regression test: `word_gaps_shorter_than_the_estimates_word_threshold_still_split_words`.
+2. **Deterministic beam.** `keep_best` iterated a `HashMap` and then sorted with ties, so 40 decodes of the same noise gave 29 different texts. It now uses a `BTreeMap` and a stable sort, so ties are broken by the (context, group) key. Test: `decoding_the_same_noisy_input_twice_gives_the_same_text`; it fails with the old map.
+3. **Real-data metric** (`rbn.rs`, `morse-real`). The headline is now *confirmed in passband ±5 min*. *Confirmed that day* is reported with its chance rate: a decoded call with one character changed is still spotted that day in about 16 % of trials, so that metric is loose. Tokens that would be call-shaped except for a `*` are counted separately as *tokens with unreadable chars*. Thresholds produce more of them (48 vs 29), and they used to vanish from the unconfirmed count. `morse-real` writes a `.json` summary next to the report.
+4. **Prior mixed with uniform** (`DecoderConfig::prior_uniform = 0.1`, applied at run time, no retrain). Weight 1 without the mix raised random-group CER (held-out, ≥ 3 dB) from 6.2 % (no prior) to 9.6 %. With a 10 % uniform mix it is 6.05 %. English stays at 3.90 % (3.66 % unmixed, 6.30 % without prior) and ham at 4.03 % (3.96 %, 6.37 %). Mixes tried: 0.05, 0.1, 0.2, 0.35. 0.1 had the best CER at ≥ 3 dB, and 0.2 was slightly better at 0 dB. Real data: in passband 168 vs 167, neutral.
+5. **Gating non-Morse input was tried and left out**; neither design met the acceptance (≈ 0 chars/min on the five non-Morse inputs, ≤ 0.1 pp CER change on held-out Morse at ≥ 3 dB):
+   - A per-group noise arc inside the lattice (log-normal not-Morse durations against the normalised duration mixture, a cost per group, words with more than 1/3 noise groups dropped). Cost 0: random telegraph 4 and 45-baud OOK 47 chars/min, but CER at ≥ 3 dB went to 56 %. Cost 6: 207 and 325 chars/min with CER at 13.7 %. Cost 15: no effect on either. Per group there are too few events for the duration evidence to separate 45-baud OOK from jittery Morse.
+   - A channel gate (duration LLR ≥ 0 and threshold `*` rate ≤ 0.10): random telegraph 0, 45-baud OOK 71 chars/min, but CER at ≥ 3 dB went from 4.66 % to 9.90 % and M1 from 28.1 % to 33.9 %. LLR ≥ 0 alone: random telegraph 0, 45-baud OOK unchanged, CER +0.35 pp, M1 +2.9 pp.
+   - Status: non-Morse keyed signals still decode as text (random telegraph about 260, 45-baud OOK about 347 chars/min). Pure noise, steady and fading carriers give 0 in batch; a fading carrier gives about 9 chars/min in streaming. **Open item.**
+6. **Held-out evaluation** (`morse-eval` crate: `heldout.rs`, binary `morse-heldout`). It uses its own texts (English, ham traffic, random 5-character groups; not from the M1 corpus and not used to train the prior) and its own seed. Cells: SNR clean/12/6/3/0 dB × jitter 0/0.15/0.25 × 12/20/30/45 WPM × 3 repeats = 540 cases. The binary also runs the non-Morse set (5 kinds × 5 clips × 60 s, chars/min in batch, all-channels and streaming modes) and takes about 20 s. **Tune on this set; M1 and real recordings are the check.** `morse-eval` gained `--no-lattice`.
+
+### Before / after
+
+| | thresholds | lattice before | lattice now |
+|---|---|---|---|
+| M1 mean CER (108 cases) | 31.67 % | 28.68 % | 28.11 % |
+| Held-out CER, ≥ 3 dB | 8.77 % | 6.20 % | 4.66 % |
+| Held-out CER, jitter 0.25, ≥ 3 dB | 22.47 % | 15.75 % | 11.68 % |
+| Held-out CER / WER, 0 dB | 33.27 / 65.4 % | 36.74 / 63.7 % | 34.00 / 60.4 % |
+| Held-out random groups, ≥ 3 dB | 9.17 % | 9.24 % | 6.05 % |
+| Real: confirmed in passband | 147 | 146 | 168 |
+| Real: confirmed that day / call tokens | 304 / 518 | 298 / 535 | 338 / 553 |
+| Real: unconfirmed (per min) | 214 (6.6) | 237 (7.4) | 215 (6.7) |
+| Real: chance rate of "that day" | 15.6 % | 15.2 % | 15.7 % |
+| Real: tokens with unreadable chars | 48 | 24 | 29 |
+| Non-Morse chars/min (noise, steady, fading, random telegraph, 45-baud OOK; batch) | 0, 0, 0, 210, 255 | 0, 0, 0, 262, 347 | 0, 0, 0, 260, 347 |
+
+Reports: `out/m1-m4rev*.md`, `out/heldout-m4rev-{lat,thr}.md`, `out/real-m4rev-{thr,lat,lat-lm0}.md`. With lm_weight 0 the real numbers are 169 in passband and 213 unconfirmed.
+
+### Open questions for the owner (targets unchanged)
+
+- **Jitter target.** The reviewer argues that "under 1 % CER at jitter ≤ 25 %" cannot be met as the target is defined. Jitter is independent Gaussian noise proportional to element length, so at 25 % the dit and dah (and element and character gap) distributions overlap. That alone gives about 10 % character error, even for a perfect classifier without context. Held-out CER at jitter 0.25 and ≥ 6 dB is 5–11 % for English and ham, and 12–17 % for random groups. Should the target be restated, for example as jitter ≤ 15 %, or as a jitter model closer to real fists?
+- **0 dB.** On the reviewer's held-out set the lattice was 3–11 pp worse than thresholds at 0 dB. On the new held-out set it is 0.7 pp worse in CER (34.0 vs 33.3 %) and 5 pp better in WER. Per-class spread (sigma) gave mixed results in the review and was not adopted. Left open.
