@@ -198,3 +198,36 @@ fn slow_long_words_keep_their_spaces() {
     assert_eq!(host.final_text, text);
     assert_eq!(d.final_text(), text);
 }
+
+#[test]
+fn pinned_decoders_stream_each_station_of_a_band() {
+    // the live band view: one pinned stream decoder per carrier the scanner found
+    let (a, _) = render("CQ TEST DL1ABC DL1ABC", 26.0, 700.0, Some(20.0), 8000);
+    let (b, _) = render("5NN 14 TU", 32.0, 1000.0, None, 8000);
+    let n = a.samples.len().max(b.samples.len());
+    let mix: Vec<f32> = (0..n).map(|i| a.samples.get(i).copied().unwrap_or(0.0) + 0.5 * b.samples.get(i).copied().unwrap_or(0.0)).collect();
+    // the strong station alone would win an unpinned decoder; pin to each
+    for (f, want) in [(700.0, "CQ TEST DL1ABC DL1ABC"), (1000.0, "5NN 14 TU")] {
+        let mut d = StreamDecoder::pinned(8000, StreamConfig::default(), f);
+        let mut host = Host::default();
+        for c in mix.chunks(160) {
+            d.push(c);
+            host.apply(&d.poll());
+        }
+        host.apply(&d.flush());
+        assert_eq!(host.text().trim(), want, "pinned at {f} Hz");
+        assert_eq!(d.final_text().trim(), want);
+    }
+}
+
+#[test]
+fn pinned_decoder_on_an_empty_frequency_stays_silent() {
+    let (a, _) = render("CQ TEST DL1ABC", 26.0, 700.0, Some(20.0), 8000);
+    let mut d = StreamDecoder::pinned(8000, StreamConfig::default(), 1500.0);
+    for c in a.samples.chunks(160) {
+        d.push(c);
+        d.poll();
+    }
+    d.flush();
+    assert_eq!(d.final_text().trim(), "");
+}

@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use morse_decoder::{decode_pcm, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_pcm, CarrierSearch, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
 
 pub struct Handle {
     dec: StreamDecoder,
@@ -46,6 +46,22 @@ pub unsafe extern "C" fn md_free(ptr: *mut f32, n: usize) {
 #[no_mangle]
 pub extern "C" fn md_new(sr: u32) -> *mut Handle {
     Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, StreamConfig::default()), out: String::new() }))
+}
+
+/// A stream decoder fixed to one carrier (band view, one per station).
+/// `hop_s` is the analysis interval and `history_s` the re-decoded window;
+/// 0 keeps the defaults (0.05 s, 30 s). Analysis cost grows with both
+/// `history_s / hop_s`, so a band view with many channels shortens them.
+#[no_mangle]
+pub extern "C" fn md_new_pinned(sr: u32, freq_hz: f32, hop_s: f32, history_s: f32) -> *mut Handle {
+    let mut cfg = StreamConfig::default();
+    if hop_s > 0.0 {
+        cfg.analysis_hop_s = hop_s as f64;
+    }
+    if history_s > 0.0 {
+        cfg.history_s = history_s as f64;
+    }
+    Box::into_raw(Box::new(Handle { dec: StreamDecoder::pinned(sr, cfg, freq_hz), out: String::new() }))
 }
 
 /// # Safety
@@ -108,4 +124,59 @@ pub unsafe extern "C" fn md_decode(ptr: *const f32, n: usize, sr: u32) -> usize 
 #[no_mangle]
 pub extern "C" fn md_global_ptr() -> *const u8 {
     OUT.with(|o| o.borrow().as_ptr())
+}
+
+/// Band scanner: a carrier search with forgetting, polled for every station.
+pub struct Scanner {
+    search: CarrierSearch,
+    out: String,
+}
+
+/// `forget_s`: time constant of the averaged spectrum (a few seconds).
+#[no_mangle]
+pub extern "C" fn md_scan_new(sr: u32, forget_s: f32) -> *mut Scanner {
+    Box::into_raw(Box::new(Scanner { search: CarrierSearch::new(sr.max(1), Some(forget_s.max(0.1) as f64)), out: String::new() }))
+}
+
+/// # Safety
+/// `h` from `md_scan_new`, not used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn md_scan_drop(h: *mut Scanner) {
+    if !h.is_null() {
+        drop(Box::from_raw(h));
+    }
+}
+
+/// # Safety
+/// `h` from `md_scan_new`; `ptr` points to `n` readable f32.
+#[no_mangle]
+pub unsafe extern "C" fn md_scan_push(h: *mut Scanner, ptr: *const f32, n: usize) {
+    if let (Some(h), false) = (h.as_mut(), ptr.is_null()) {
+        h.search.push(std::slice::from_raw_parts(ptr, n));
+    }
+}
+
+/// Current carriers at least `min_peak_db` over the floor and `spacing_hz`
+/// apart, strongest first: JSON `[{"freq_hz","peak_db","threshold_db"}]`.
+/// Returns its byte length; read with `md_scan_out_ptr`.
+/// # Safety
+/// `h` from `md_scan_new`.
+#[no_mangle]
+pub unsafe extern "C" fn md_scan_peaks(h: *mut Scanner, min_peak_db: f32, spacing_hz: f32) -> usize {
+    let Some(h) = h.as_mut() else { return 0 };
+    let ps: Vec<String> = h
+        .search
+        .peaks(min_peak_db, spacing_hz)
+        .iter()
+        .map(|c| format!("{{\"freq_hz\":{:.1},\"peak_db\":{:.1},\"threshold_db\":{:.1}}}", c.freq_hz, c.peak_db, c.threshold_db))
+        .collect();
+    h.out = format!("[{}]", ps.join(","));
+    h.out.len()
+}
+
+/// # Safety
+/// `h` from `md_scan_new`.
+#[no_mangle]
+pub unsafe extern "C" fn md_scan_out_ptr(h: *const Scanner) -> *const u8 {
+    h.as_ref().map_or(std::ptr::null(), |h| h.out.as_ptr())
 }

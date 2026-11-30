@@ -9,8 +9,16 @@ pub struct KeyEvent {
     pub dur_s: f64,
 }
 
-fn percentile(sorted: &[f32], p: f64) -> f32 {
-    sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+/// Noise floor (p20) and mark level (p98) of a non-empty envelope: the
+/// same order statistics a full sort gives, found by selection in O(n).
+fn floor_peak(values: &[f32]) -> (f32, f32) {
+    let mut v = values.to_vec();
+    let k = |p: f64| ((v.len() - 1) as f64 * p).round() as usize;
+    let (k20, k98) = (k(0.20), k(0.98));
+    let (lo, &mut p98, _) = v.select_nth_unstable_by(k98, |a, b| a.total_cmp(b));
+    let p98v = p98;
+    let p20 = if k20 < lo.len() { *lo.select_nth_unstable_by(k20, |a, b| a.total_cmp(b)).1 } else { p98v };
+    (p20, p98v)
 }
 
 /// Threshold with hysteresis between the noise floor (p20) and the mark
@@ -21,10 +29,7 @@ pub fn detect(env: &Envelope) -> Vec<KeyEvent> {
     }
     let dt = 1.0 / env.rate_hz as f64;
     let total = env.values.len() as f64 * dt;
-    let mut sorted = env.values.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let floor = percentile(&sorted, 0.20);
-    let peak = percentile(&sorted, 0.98);
+    let (floor, peak) = floor_peak(&env.values);
     let span = peak - floor;
     if span <= 1e-6 * peak.abs().max(1e-9) || span <= 0.0 {
         return vec![KeyEvent { on: false, start_s: 0.0, dur_s: total }];
@@ -62,10 +67,8 @@ pub fn detect_adaptive(env: &Envelope, window_s: f64) -> Vec<KeyEvent> {
         return ev;
     }
     let dt = 1.0 / env.rate_hz as f64;
-    let mut sorted = env.values.clone();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let floor = percentile(&sorted, 0.20);
-    let gspan = percentile(&sorted, 0.98) - floor;
+    let (floor, peak) = floor_peak(&env.values);
+    let gspan = peak - floor;
     if gspan <= 0.0 {
         return ev;
     }
@@ -91,8 +94,9 @@ pub fn detect_adaptive(env: &Envelope, window_s: f64) -> Vec<KeyEvent> {
             .map(|&(c, _)| {
                 tmp.clear();
                 tmp.extend(marks.iter().filter(|(d, _)| d.abs_diff(c) <= half).map(|m| m.1));
-                tmp.sort_by(|a, b| a.total_cmp(b));
-                (c, (tmp[tmp.len() / 2] - floor).clamp(0.35 * gspan, gspan))
+                let m = tmp.len() / 2;
+                let med = *tmp.select_nth_unstable_by(m, |a, b| a.total_cmp(b)).1;
+                (c, (med - floor).clamp(0.35 * gspan, gspan))
             })
             .collect();
         let span_at = |i: usize| -> f32 {

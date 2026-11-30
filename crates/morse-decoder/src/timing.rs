@@ -24,9 +24,20 @@ fn interior(events: &[KeyEvent]) -> &[KeyEvent] {
 }
 
 fn fit_cost(marks: &[f64], spaces: &[f64], u: f64) -> f64 {
+    let lm: Vec<f64> = marks.iter().map(|d| d.ln()).collect();
+    let ls: Vec<f64> = spaces.iter().map(|d| d.ln()).collect();
+    fit_cost_log(&lm, &ls, u.ln())
+}
+
+/// `fit_cost` on log durations and log unit: the speed grid search
+/// evaluates it hundreds of times per analysis, so the logs are taken once.
+fn fit_cost_log(lmarks: &[f64], lspaces: &[f64], lu: f64) -> f64 {
+    const L3: f64 = 1.098_612_288_668_109_8; // ln 3
+    const L7: f64 = 1.945_910_149_055_313_3; // ln 7
     let cap = 1.8f64.ln().powi(2);
-    let cost = |d: f64, ks: &[f64]| ks.iter().map(|k| (d / (u * k)).ln().powi(2)).fold(f64::INFINITY, f64::min).min(cap);
-    marks.iter().map(|&d| cost(d, &[1.0, 3.0])).sum::<f64>() + spaces.iter().map(|&d| cost(d, &[1.0, 3.0, 7.0])).sum::<f64>()
+    let m = |x: f64| (x * x).min(((x - L3) * (x - L3)).min(cap));
+    let s = |x: f64| m(x).min((x - L7) * (x - L7));
+    lmarks.iter().map(|&l| m(l - lu)).sum::<f64>() + lspaces.iter().map(|&l| s(l - lu)).sum::<f64>()
 }
 
 /// Two-means on log durations; returns (low centre, high centre) when the
@@ -101,10 +112,12 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     // grid search the unit over the supported speed range (with margin)
     let (u_min, u_max) = (1.2 / (MAX_WPM as f64 * 1.3), 1.2 / (MIN_WPM as f64 * 0.7));
     let steps = 600;
+    let lm: Vec<f64> = marks.iter().map(|d| d.ln()).collect();
+    let ls: Vec<f64> = spaces.iter().map(|d| d.ln()).collect();
     let grid: Vec<(f64, f64)> = (0..=steps)
         .map(|i| {
             let u = u_min * (u_max / u_min).powf(i as f64 / steps as f64);
-            (u, fit_cost(&marks, &spaces, u))
+            (u, fit_cost_log(&lm, &ls, u.ln()))
         })
         .collect();
     let min_cost = grid.iter().map(|g| g.1).fold(f64::INFINITY, f64::min);

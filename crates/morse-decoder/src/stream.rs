@@ -101,6 +101,8 @@ pub struct StreamDecoder {
     n: u64,
     // acquisition
     search: CarrierSearch,
+    /// Fixed carrier (band view): no search, lock as soon as audio arrives.
+    pin: Option<f32>,
     raw: Vec<f32>,
     raw_start: u64,
     since_reset: u64,
@@ -124,6 +126,7 @@ impl StreamDecoder {
             hop: ((cfg.analysis_hop_s * sr as f64).round() as u64).max(1),
             n: 0,
             search: CarrierSearch::new(sr, Some(cfg.carrier_forget_s)),
+            pin: None,
             raw: Vec::new(),
             raw_start: 0,
             since_reset: 0,
@@ -136,6 +139,13 @@ impl StreamDecoder {
             pending: Vec::new(),
             sep_pending: false,
         }
+    }
+
+    /// A decoder fixed to one carrier, for a band view where a scanner
+    /// (`CarrierSearch::peaks`) finds the stations and each gets its own
+    /// decoder. Silence and noise produce no text, as with `new`.
+    pub fn pinned(sr: u32, cfg: StreamConfig, freq_hz: f32) -> Self {
+        Self { pin: Some(freq_hz), ..Self::new(sr, cfg) }
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -196,7 +206,8 @@ impl StreamDecoder {
         self.since_reset += s.len() as u64;
         match &mut self.locked {
             Some(l) => l.mixer.push(s, &mut l.bb.values),
-            None => self.search.push(s),
+            None if self.pin.is_none() => self.search.push(s),
+            None => {}
         }
         // raw ring: warm-up audio for a retroactive decode, also kept while
         // locked so a reset can re-acquire without losing the recent seconds
@@ -230,7 +241,11 @@ impl StreamDecoder {
         if !at_end && (self.since_reset as f64) < self.cfg.min_acquire_s * self.sr as f64 {
             return;
         }
-        let Some(c) = self.search.current(self.cfg.decoder.min_peak_db).filter(|c| c.present()) else {
+        let found = match self.pin {
+            Some(f) => Some(Carrier { freq_hz: f, peak_db: f32::NAN, threshold_db: f32::NAN }),
+            None => self.search.current(self.cfg.decoder.min_peak_db).filter(|c| c.present()),
+        };
+        let Some(c) = found else {
             return;
         };
         let mut mixer = Mixer::new(self.sr, c.freq_hz);
@@ -381,7 +396,9 @@ impl StreamDecoder {
         self.raw.drain(..drop);
         self.raw_start += drop as u64;
         self.search.reset();
-        self.search.push(&self.raw);
+        if self.pin.is_none() {
+            self.search.push(&self.raw);
+        }
         self.since_reset = self.raw.len() as u64;
         if end_of_input {
             self.final_t = self.now();

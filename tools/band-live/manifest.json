@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Morse band view for WebSDR",
+  "version": "0.1.0",
+  "description": "Decodes every CW station in a WebSDR's audio passband live, with the project's WebAssembly decoder. Runs only on pages titled WebSDR; nothing leaves the browser.",
+  "content_scripts": [
+    { "matches": ["http://*/*", "https://*/*"], "js": ["hook.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["http://*/*", "https://*/*"], "js": ["bridge.js"], "run_at": "document_start" },
+    { "matches": ["http://*/*", "https://*/*"], "js": ["band.js"], "run_at": "document_idle", "world": "MAIN" }
+  ],
+  "web_accessible_resources": [{ "resources": ["morse.wasm"], "matches": ["http://*/*", "https://*/*"] }]
+}

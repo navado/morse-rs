@@ -6,3 +6,4 @@
 !datasets/**
 .DS_Store
 /.playwright-mcp/
+/tools/band-live/morse.wasm
