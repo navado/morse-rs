@@ -491,6 +491,9 @@
   function track() {
     var vm = envMap(); if (!vm || vm.bx < 0) { moveVotes = 0; return false; }
     if (!roi) return lockOn(vm.bx, vm.by, vm.best, false, vm.lo, vm.hi);
+    // found by calibration with the phone linked: only calibration moves it
+    // (the frame-by-frame follower still handles drift)
+    if (roi.cal && keyerOn()) return false;
     // the followed light's strength: best score within 2 cells (it moves)
     var c = { x: roi.cx, y: roi.cy }, here = 0;
     for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
@@ -499,10 +502,13 @@
     var far = Math.abs(vm.bx - c.x) > 3 || Math.abs(vm.by - c.y) > 3;
     if (!far) { // small drift: follow, keep decoding; ignore neighbouring cells trading places
       // near: the frame-by-frame follower handles it; refresh the levels
-      moveVotes = 0; roi.lo = vm.lo; roi.hi = vm.hi; roi.score = vm.best;
+      moveVotes = 0;
+      if (vm.best >= 0.5 * (roi.hi - roi.lo)) { roi.lo = vm.lo; roi.hi = vm.hi; roi.score = vm.best; } // not from weak flicker next to an idle light
       return false;
     }
-    if (vm.best > 2 * here) moveVotes++; else moveVotes = 0;
+    // a quiet light is not a lost light (it may just be idle): the new spot
+    // must also key at least half as strongly as the locked light did
+    if (vm.best > 2 * here && vm.best >= 0.5 * (roi.hi - roi.lo)) moveVotes++; else moveVotes = 0;
     return moveVotes >= 3 ? lockOn(vm.bx, vm.by, vm.best, true, vm.lo, vm.hi) : false;
   }
   $("pv").addEventListener("click", function (e) {
@@ -687,7 +693,7 @@
     var bx = best.j % GW, by = (best.j / GW) | 0, ra2 = refs[best.k].a, sl = 0, nl = 0, sh = 0, nh = 0;
     for (var i2 = 0; i2 < n; i2++) { var v = fr[i2].s[best.j]; if (ra2[i2] > 0) { sh += v; nh++; } else { sl += v; nl++; } }
     lockOn(bx, by, best.c, true, nl ? sl / nl : 0, nh ? sh / nh : 1);
-    r.found = true; r.lag = best.lag;
+    roi.cal = true; r.found = true; r.lag = best.lag;
     return best;
   }
   function maybeAutoFind(r) {
