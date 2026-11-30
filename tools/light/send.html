@@ -366,7 +366,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     if (!link) return;
     var p = link.peers(), sy = link.sync();
     $("remoteStat").innerHTML = (link.state() === "open" ? (p.rx ? '<span class="ok">Receiver connected</span>' : "Waiting for the receiver…") : '<span class="bad">Link ' + link.state() + "</span>") +
-      " · session " + link.sid + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(0) + " ms" : "") + (armed ? " · armed (" + mode() + ")" : "");
+      " · session " + esc(link.sid) + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(0) + " ms" : "") + (armed ? " · armed (" + esc(mode()) + ")" : "");
   }
   function arm() {
     var ready = mode() === "torch" ? openTorch() : Promise.resolve(true);
@@ -382,7 +382,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     if (m.type === "hello" && m.from === "rx") { sendState(); return; }
     if (m.type !== "cmd" || m.from !== "rx") return;
     var ack = function (ok, why) { link.send({ type: "ack", id: m.id, op: m.op, ok: ok, why: why || null }); };
-    if (m.mode && m.mode !== mode()) $("mode").value = m.mode;
+    if ((m.mode === "torch" || m.mode === "screen") && m.mode !== mode()) $("mode").value = m.mode;
     if (m.op === "stop") { stop(); $("lamp").classList.remove("show", "on"); if (torchOk) setLamp(false); return ack(true); }
     var go = (mode() === "torch" ? openTorch() : Promise.resolve(true)).then(function () {
       if (mode() === "torch" && !torchOk) return ack(false, "no torch on this phone; switched to the screen");
@@ -408,7 +408,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     go.then(sendState);
   }
   var sid = new URLSearchParams(location.search).get("s");
-  if (sid && window.MorseLink) {
+  if (sid && /^[A-Za-z0-9_-]{1,32}$/.test(sid) && window.MorseLink) {
     link = MorseLink("keyer", sid);
     link.on(onRemote);
     $("remote").hidden = false;

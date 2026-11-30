@@ -574,7 +574,8 @@
   // are mapped to the same clock, so the light's edges in the camera can be
   // matched to the keyer's switches one by one.
   var qs = new URLSearchParams(location.search), sid = qs.get("s");
-  if (!sid) { sid = MorseLink.newId(); qs.set("s", sid); history.replaceState(null, "", location.pathname + "?" + qs.toString()); }
+  function h(x) { return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
+  if (!sid || !/^[A-Za-z0-9_-]{1,32}$/.test(sid)) { sid = MorseLink.newId(); qs.set("s", sid); history.replaceState(null, "", location.pathname + "?" + qs.toString()); }
   var link = MorseLink("rx", sid), keyer = null, runs = {}, busyRun = null, phoneUrlOk = true;
   function keyerOn() { return !!link.peers().keyer; }
   function keyerReady() { return keyerOn() && !!(keyer && keyer.armed); }
@@ -589,16 +590,16 @@
   });
   function lkStatus() {
     var sy = link.sync(), on = keyerOn(), k = keyer;
-    $("lkStat").innerHTML = (link.state() === "open" ? "" : '<span class="bad">link ' + link.state() + "</span> · ") +
-      (on ? '<span class="ok">phone connected</span>' + (k ? " · " + k.mode + (k.mode === "torch" ? (k.torchOk ? " ready" : " not available") : "") + (k.armed ? " · armed" : ' · <span class="warn">tap Arm on the phone</span>') + (k.playing ? " · sending" : "") : "")
+    $("lkStat").innerHTML = (link.state() === "open" ? "" : '<span class="bad">link ' + h(link.state()) + "</span> · ") +
+      (on ? '<span class="ok">phone connected</span>' + (k ? " · " + h(k.mode) + (k.mode === "torch" ? (k.torchOk ? " ready" : " not available") : "") + (k.armed ? " · armed" : ' · <span class="warn">tap Arm on the phone</span>') + (k.playing ? " · sending" : "") : "")
          : "waiting for the phone") +
-      " · session " + sid + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(1) + " ms" : "") + (phoneUrlOk ? "" : ' · <span class="warn">no https address for the phone: run tailscale serve</span>');
+      " · session " + h(sid) + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(1) + " ms" : "") + (phoneUrlOk ? "" : ' · <span class="warn">no https address for the phone: run tailscale serve</span>');
     ["lkSend", "lkCal", "lkOn", "lkOff"].forEach(function (id) { $(id).disabled = !on || !!busyRun; });
     $("lkStop").disabled = !on;
   }
   setInterval(lkStatus, 1000);
   link.on(function (m) {
-    if (m.type === "state" && m.from === "keyer") { keyer = m; if (m.mode) $("lkMode").value = m.mode; }
+    if (m.type === "state" && m.from === "keyer") { keyer = m; if (m.mode === "torch" || m.mode === "screen") $("lkMode").value = m.mode; }
     else if (m.type === "peers") { if (!(m.roles || {}).keyer) keyer = null; else if (!keyer) link.send({ type: "hello" }); }
     else if (m.type === "ack" && m.from === "keyer" && !m.ok) { $("lkRun").textContent = "Phone: " + m.why; busyRun = null; }
     else if (m.type === "plan" && m.from === "keyer") startRun(m);
