@@ -13,8 +13,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::{Baseband, Carrier, CarrierSearch, Mixer};
-use crate::lookup::{tokens, Token};
-use crate::pipeline::analyse;
+use crate::lookup::Token;
+use crate::pipeline::{analyse, read_tokens};
 use crate::timing::TimingEstimate;
 use crate::types::{DecoderConfig, Status};
 
@@ -280,7 +280,7 @@ impl StreamDecoder {
             // a mark cut by the start of the history window is not a character
             let cut = a.events.first().filter(|e| e.on).map(|e| e.start_s);
             let final_t = self.final_t;
-            let fresh: Vec<Token> = tokens(&a.events, &a.est, closed)
+            let fresh: Vec<Token> = read_tokens(&a, &cfg.decoder, closed)
                 .into_iter()
                 .filter(|t| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9))
                 .collect();

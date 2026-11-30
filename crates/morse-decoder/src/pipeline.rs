@@ -5,7 +5,9 @@ use std::path::Path;
 use crate::detector::{detect_adaptive, merge_glitches, KeyEvent};
 use crate::frontend::{baseband, envelope_bb_k, find_carrier_with, Baseband, Carrier};
 use crate::ingest::read_wav;
-use crate::lookup::elements_to_text;
+use crate::lattice::{decode_lattice, LatticeConfig};
+use crate::lookup::{elements_to_text, tokens, Token};
+use crate::prior::Prior;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
 use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
 
@@ -82,6 +84,17 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
     Some(Analysis { events, est, misfit })
 }
 
+/// Characters and word breaks of an analysis, read as `cfg` says: the
+/// lattice (duration model, beam, prior) or the fixed thresholds.
+pub fn read_tokens(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Vec<Token> {
+    if cfg.lattice {
+        let lc = LatticeConfig { lm_weight: cfg.lm_weight, beam: cfg.beam, ..LatticeConfig::default() };
+        decode_lattice(&a.events, &a.est, Prior::builtin(), lc, closed)
+    } else {
+        tokens(&a.events, &a.est, closed)
+    }
+}
+
 pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     let Some(carrier) = find_carrier_with(pcm, cfg.min_peak_db) else {
         return DecodeResult::no_signal(None);
@@ -97,7 +110,12 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     let Some(a) = analyse(bb, cfg, None, false) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
-    let (mut text, raw) = elements_to_text(&classify(&a.events, &a.est));
+    let (mut text, raw) = if cfg.lattice {
+        let t = read_tokens(&a, cfg, true);
+        (t.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), t.into_iter().map(|t| t.raw).collect())
+    } else {
+        elements_to_text(&classify(&a.events, &a.est))
+    };
     let status = if text.is_empty() || a.misfit > cfg.max_misfit { Status::LowConfidence } else { Status::Ok };
     if status == Status::LowConfidence && !cfg.emit_low_confidence {
         text.clear();

@@ -61,11 +61,19 @@ pub struct DecoderConfig {
     pub smooth_stages: usize,
     /// Window of the fading-adaptive threshold, in dits (0 = one global threshold).
     pub adaptive_window_dits: f32,
+    /// Read elements with the per-clip duration model and beam search
+    /// (`lattice`); `false` uses the fixed 2-unit / word-split thresholds.
+    pub lattice: bool,
+    /// Weight of the character prior in the beam search; 0 disables it.
+    /// 1.0 was best on the M1 set (penalty for unknown groups 6 nats).
+    pub lm_weight: f32,
+    /// Beam width of the search.
+    pub beam: usize,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32 }
     }
 }
 

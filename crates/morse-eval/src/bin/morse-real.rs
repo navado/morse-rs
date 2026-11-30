@@ -27,6 +27,12 @@ struct Args {
     /// Minutes of slack around each clip when matching spots.
     #[arg(long, default_value_t = 5)]
     slack_min: i64,
+    /// Character prior weight (default: the decoder's).
+    #[arg(long)]
+    lm_weight: Option<f32>,
+    /// Read elements with fixed thresholds instead of the lattice.
+    #[arg(long)]
+    no_lattice: bool,
 }
 
 #[derive(Deserialize)]
@@ -43,7 +49,11 @@ fn main() -> Result<()> {
     let a = Args::parse();
     let spots = load_rbn(&a.rbn)?;
     let day_calls: HashSet<&str> = spots.iter().map(|s| s.dx.as_str()).collect();
-    let cfg = DecoderConfig::default();
+    let mut cfg = DecoderConfig::default();
+    if let Some(w) = a.lm_weight {
+        cfg.lm_weight = w;
+    }
+    cfg.lattice = !a.no_lattice;
     let mut md = String::from("| clip | channels | RBN calls in passband | found | found in merged text | our calls not in RBN | channel texts |\n|---|---|---|---|---|---|---|\n");
     let mut tot_loose = 0usize;
     let (mut tot_exp, mut tot_found, mut tot_false, mut tot_ours, mut minutes) = (0usize, 0usize, 0usize, 0usize, 0.0f64);

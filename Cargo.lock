@@ -432,6 +432,7 @@ dependencies = [
  "criterion",
  "morse-decoder",
  "morse-synth",
+ "rand",
  "serde",
  "serde_json",
  "tempfile",

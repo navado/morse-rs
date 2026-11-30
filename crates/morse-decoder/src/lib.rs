@@ -20,7 +20,12 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, Analysis};
+pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, read_tokens, Analysis};
+
+mod lattice;
+mod prior;
+pub use lattice::{decode_lattice, DurClass, DurationModel, LatticeConfig};
+pub use prior::{sym, sym_of, Prior, SYMBOLS};
 
 mod stream;
 pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
