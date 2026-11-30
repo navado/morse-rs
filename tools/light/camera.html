@@ -46,10 +46,13 @@
         <label>ROI <select id="roiSize"><option value="16">small</option><option value="32" selected>medium</option><option value="64">large</option></select></label>
         <label title="Keep looking for the flashing light and follow it when it moves"><input type="checkbox" id="track" checked> auto</label>
         <label><input type="checkbox" id="inv"> invert</label>
+        <label title="Divide the light by the brightness of the rest of the picture, so automatic exposure and gain changes cancel out"><input type="checkbox" id="comp" checked> exposure fix</label>
+        <button id="relock" disabled title="Let the camera adjust for 1.5 s, then lock exposure, focus and white balance again">Re-lock camera</button>
       </div>
       <div class="pv" id="pv"><video id="vid" playsinline muted></video><canvas id="ov" width="640" height="480"></canvas></div>
       <canvas id="trace" width="1200" height="240"></canvas>
       <div class="stat" id="stat">Camera closed.</div>
+      <div class="stat" id="ctl"></div>
     </div>
     <div class="card">
       <div class="bar">
@@ -62,7 +65,7 @@
       <div class="text" id="out"><span id="fin"></span><span id="part" class="part"></span></div>
       <ol>
         <li>Open the camera and point it at the phone (directly, or at its reflection in a mirror). A dim room and a light that fills a few dozen pixels work best.</li>
-        <li>Start sending on the phone. The page finds the flashing area by itself once it starts flashing (green box), follows it if the phone moves, and jumps to another light that flashes clearly harder. Click on the light in the preview to fix the spot yourself (blue box; following stops), or press <b>Find light</b> to go back to automatic.</li>
+        <li>Start sending on the phone. The page finds the light by its on/off keying pattern (green box), so a steady lamp, people moving and the camera's own exposure or focus changes do not fool it. It follows the light if the phone moves and jumps to another light that keys clearly harder. Whenever it locks on or jumps, it decodes the last 10 seconds again from the new spot and merges them into the text, so nothing sent before the lock is lost. Click on the light in the preview to fix the spot yourself (blue box; following stops), or press <b>Find light</b> to go back to automatic.</li>
         <li>Text appears as letters complete: yellow is still provisional, white is final. Tick <b>invert</b> if the light is dark when the key is down.</li>
         <li>A dit needs at least two frames: at 30 fps keep the sender at or below about 18 WPM, at 60 fps about 36 WPM.</li>
       </ol>
@@ -73,7 +76,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var SR = 8000, TONE = 700, NORM_S = 8, PLOT_S = 10, FIND_S = 3, GW = 80, GH = 60, MIN_SPAN = 2.0;
+  var SR = 8000, TONE = 700, NORM_S = 8, PLOT_S = 10, FIND_S = 4, GW = 80, GH = 60, MIN_SPAN = 2.0;
 
   // ---------- decoder (WASM, C ABI) ----------
   var W = null, H = 0, BUF = 0, BUFN = 0, td = new TextDecoder();
@@ -85,12 +88,12 @@
     .catch(function (e) { $("wasmStat").innerHTML = '<span class="bad">decoder failed to load: ' + e.message + "</span>"; });
 
   // host side of the event contract
-  var finalText = "", shown = new Map(), lastWpm = null, lastStatus = null;
+  var finalText = "", finalTimes = [], curT = 0, shown = new Map(), lastWpm = null, lastStatus = null;
   function apply(evs) {
     for (var i = 0; i < evs.length; i++) {
       var e = evs[i];
       if (e.kind === "partial" || e.kind === "revise") { if (e.text) shown.set(e.seg, e.text); else shown.delete(e.seg); }
-      else if (e.kind === "final") { shown.delete(e.seg); finalText += e.text; }
+      else if (e.kind === "final") { shown.delete(e.seg); finalText += e.text; for (var c = 0; c < e.text.length; c++) finalTimes.push(curT); }
       else if (e.kind === "meta") { if (e.wpm != null) lastWpm = e.wpm; lastStatus = e.status; }
     }
   }
@@ -99,15 +102,40 @@
     if (!W) return;
     if (H) W.md_drop(H);
     H = W.md_new(SR);
-    finalText = ""; shown = new Map(); lastWpm = null; lastStatus = null;
+    finalText = ""; finalTimes = []; shown = new Map(); lastWpm = null; lastStatus = null;
     synth = { t0: null, lastT: null, lastA: 0, nextSample: 0, phase: 0 };
     trace = [];
   }
-  // New light position: fresh decoder and normalisation, decoded text kept.
-  function restartChannel() {
-    var keep = (finalText + partText()).replace(/\s*$/, "");
-    resetDecoder();
-    finalText = keep ? keep + " " : "";
+  // Text so far with the signal time of every character (partials: now).
+  function snapshotText() {
+    var p = partText(), t = finalTimes.slice();
+    for (var i = 0; i < p.length; i++) t.push(curT);
+    return { text: finalText + p, times: t };
+  }
+  // After the ring was re-decoded from a new spot: old text A, new text B of
+  // the last ringStart.. seconds. B re-covers the end of A, so A's tail is
+  // replaced by B. Where A stops and B starts is the cut c that makes A[c..]
+  // closest to B (edit distance); cuts never reach text older than the ring
+  // (with 3 s of slack for the decoder's delay). Ties keep more of A.
+  function mergeReplay(A, ringStart) {
+    var B = finalText + partText(), n = A.text.length, m = B.length;
+    var cMin = 0; while (cMin < n && A.times[cMin] < ringStart - 3) cMin++;
+    var c = n;
+    if (m && cMin < n) {
+      // D[i][j] = edit distance of A[i..] and B[j..], i from the end
+      var prev = new Int32Array(m + 1), cur = new Int32Array(m + 1), best = Infinity;
+      for (var j = 0; j <= m; j++) prev[j] = m - j;
+      if (prev[0] < best) { best = prev[0]; c = n; }
+      for (var i = n - 1; i >= cMin; i--) {
+        cur[m] = n - i;
+        for (j = m - 1; j >= 0; j--) cur[j] = Math.min(prev[j] + 1, cur[j + 1] + 1, prev[j + 1] + (A.text[i] === B[j] ? 0 : 1));
+        if (cur[0] < best) { best = cur[0]; c = i; }
+        var tmp = prev; prev = cur; cur = tmp;
+      }
+    }
+    var keep = A.text.slice(0, c), kt = A.times.slice(0, c);
+    if (keep && !/\s$/.test(keep) && m && !/^\s/.test(B)) { keep += " "; kt.push(ringStart); }
+    finalText = keep + finalText; finalTimes = kt.concat(finalTimes);
   }
   function pushPcm(x) {
     if (!W || !H || !x.length) return;
@@ -125,6 +153,7 @@
   function pct(sorted, p) { return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * p)))]; }
   // One frame: capture time t (s, any origin) and raw ROI brightness b (0..255).
   function onBrightness(t, b) {
+    curT = t;
     if ($("inv").checked) b = 255 - b;
     trace.push({ t: t, b: b, a: 0 });
     while (trace.length && trace[0].t < t - Math.max(NORM_S, PLOT_S) - 1) trace.shift();
@@ -210,8 +239,50 @@
       resetDecoder();
       listCams();
       loop();
+      $("relock").disabled = false;
+      lockCamera();
     }).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.name + " " + e.message + "</span>"; });
   }
+  // ---------- camera control ----------
+  // Automatic exposure, gain, focus and white balance follow the flashing light
+  // and move the levels the threshold relies on. Where the browser exposes the
+  // controls (mostly Chrome with UVC webcams and Android), let the camera
+  // settle for 1.5 s and then freeze each one at its current value. Each
+  // control is set on its own so one refusal does not block the others.
+  function lockCamera() {
+    var tr = stream && stream.getVideoTracks()[0];
+    if (!tr) return;
+    var caps = tr.getCapabilities ? tr.getCapabilities() : {};
+    var want = ["exposureMode", "focusMode", "whiteBalanceMode"].filter(function (k) { return caps[k] && caps[k].length; });
+    if (!want.length) {
+      $("ctl").textContent = "This browser and camera give no exposure or focus control, so automatic exposure stays on; the exposure fix compensates for it. For a steadier picture, use Chrome with a USB webcam, or turn off auto exposure in the camera's own settings app.";
+      return;
+    }
+    $("ctl").textContent = "Letting the camera adjust before locking…";
+    var cont = {}; want.forEach(function (k) { if (caps[k].indexOf("continuous") >= 0) cont[k] = "continuous"; });
+    tr.applyConstraints({ advanced: [cont] }).catch(function () {}).then(function () {
+      return new Promise(function (r) { setTimeout(r, 1500); });
+    }).then(function () {
+      var st = tr.getSettings(), done = [], refused = [];
+      var tries = want.map(function (k) {
+        var c = {}, modes = caps[k];
+        c[k] = modes.indexOf("manual") >= 0 ? "manual" : modes.indexOf("single-shot") >= 0 ? "single-shot" : null;
+        if (!c[k]) { refused.push(k); return Promise.resolve(); }
+        // keep the values the automatic mode had reached
+        if (k === "exposureMode" && st.exposureTime != null) c.exposureTime = st.exposureTime;
+        if (k === "focusMode" && st.focusDistance != null) c.focusDistance = st.focusDistance;
+        if (k === "whiteBalanceMode" && st.colorTemperature != null) c.colorTemperature = st.colorTemperature;
+        return tr.applyConstraints({ advanced: [c] }).then(function () { done.push(k.replace("Mode", "") + " " + c[k]); }, function () { refused.push(k); });
+      });
+      return Promise.all(tries).then(function () {
+        $("ctl").textContent = (done.length ? "Locked: " + done.join(", ") + "." : "") + (refused.length ? " Not lockable here: " + refused.map(function (k) { return k.replace("Mode", ""); }).join(", ") + "." : "") +
+          (done.length ? " Press Re-lock camera if the light or the room changes a lot." : "");
+        resetDecoder();
+      });
+    });
+  }
+  $("relock").onclick = lockCamera;
+
   function loop() {
     var cb = function (now, md) {
       var t = (md && (md.captureTime || md.expectedDisplayTime)) || now;
@@ -221,19 +292,48 @@
     var schedule = function () { if (haveRvfc) vid.requestVideoFrameCallback(cb); else requestAnimationFrame(function (n) { cb(n, null); }); };
     schedule();
   }
+  // Every frame: an 80x60 grey picture, divided by the picture's background
+  // level (exposure fix) and summed over 3x3 cells, so each cell is the
+  // brightness of a ~24 px spot. The last RING_S seconds of every spot are
+  // kept: the finder scores them, and on lock the decoder gets them too.
+  var RING_S = 10, BG_REF = 60, bgScratch = new Float32Array(GW * GH), lastBg = BG_REF, lastS3 = null;
   function onFrame(t) {
     if (!vid.videoWidth) return;
     frameTimes.push(t); while (frameTimes.length > 61) frameTimes.shift();
     if (firstFrameT === null) firstFrameT = t;
-    // 80x60 grayscale for light finding
     gctx.drawImage(vid, 0, 0, GW, GH);
     var d = gctx.getImageData(0, 0, GW, GH).data, g = new Float32Array(GW * GH);
     for (var i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
-    gridHist.push({ t: t, g: g }); while (gridHist.length && gridHist[0].t < t - FIND_S) gridHist.shift();
-    if (t - firstFrameT >= FIND_S && t >= nextTrack) { nextTrack = t + TRACK_S; if ($("track").checked && (!roi || roi.auto)) track(); }
-    if (roi) onBrightness(t, roiBrightness());
+    var bg = background(g), k = $("comp").checked ? BG_REF / bg / 9 : 1 / 9, s3 = new Float32Array(GW * GH);
+    for (var y = 1; y < GH - 1; y++) for (var x = 1; x < GW - 1; x++) {
+      var j = y * GW + x;
+      s3[j] = k * (g[j - GW - 1] + g[j - GW] + g[j - GW + 1] + g[j - 1] + g[j] + g[j + 1] + g[j + GW - 1] + g[j + GW] + g[j + GW + 1]);
+    }
+    lastBg = bg; lastS3 = s3;
+    gridHist.push({ t: t, s: s3 }); while (gridHist.length && gridHist[0].t < t - RING_S) gridHist.shift();
+    var replayed = false;
+    if (t - firstFrameT >= 1.5 && t >= nextTrack) { nextTrack = t + TRACK_S; if ($("track").checked && (!roi || roi.auto)) replayed = track(); }
+    if (roi && !replayed) onBrightness(t, liveBrightness());
     draw();
     render();
+  }
+  function liveBrightness() {
+    if (roi.auto) {
+      var q = step(roi.cx, roi.cy, lastS3, roi.lo, roi.hi);
+      if (q[0] !== roi.cx || q[1] !== roi.cy) setRoi(q[0], q[1], roi.score, roi.lo, roi.hi);
+      return lastS3[roi.cy * GW + roi.cx];
+    }
+    return $("comp").checked ? roiBrightness() * BG_REF / lastBg : roiBrightness();
+  }
+  // Background level: mean of the middle half of the grid. Automatic exposure
+  // scales the whole picture, so dividing by this cancels it; trimming ignores
+  // the light itself and people moving. Not a median: a dark room's
+  // background is only a few grey levels, and a median would jump between them.
+  function background(g) {
+    bgScratch.set(g);
+    var a = bgScratch.sort(), n = a.length, lo = n >> 2, hi = n - lo, m = 0;
+    for (var i = lo; i < hi; i++) m += a[i];
+    return Math.max(4, m / (hi - lo)); // a black frame would divide by ~0
   }
   function roiBrightness() {
     var s = +$("roiSize").value, x = Math.max(0, Math.min(vid.videoWidth - s, Math.round(roi.x - s / 2))), y = Math.max(0, Math.min(vid.videoHeight - s, Math.round(roi.y - s / 2)));
@@ -243,47 +343,118 @@
     for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     return sum / (s * s);
   }
-  // Per-cell brightness variance over the last FIND_S seconds, summed over
-  // 3x3 cells; returns the map and the best cell.
-  function varMap() {
-    var n = gridHist.length; if (n < 5) return null;
-    var m = new Float32Array(GW * GH), q = new Float32Array(GW * GH);
-    gridHist.forEach(function (f) { for (var i = 0; i < f.g.length; i++) { m[i] += f.g[i]; q[i] += f.g[i] * f.g[i]; } });
-    var v = new Float32Array(GW * GH); for (var i = 0; i < v.length; i++) { var mu = m[i] / n; v[i] = q[i] / n - mu * mu; }
-    var s3 = new Float32Array(GW * GH), best = -1, bx = 0, by = 0;
+  // Keying-envelope score of every spot over the last FIND_S seconds. A keyed light sits at
+  // two levels with quick jumps between them: split each spot's samples into
+  // a low and a high level (two-means), then require
+  //   - a span of at least 3 grey levels,
+  //   - both levels used (each at least 8% of the frames),
+  //   - at least 4 switches between them (hysteresis at 1/4 and 3/4 span),
+  //   - at least 75% of the frames within a quarter span of one of the levels.
+  // Noise, people moving, and autofocus or exposure drift change gradually
+  // and fill the levels in between, so they fail the last test (they sit
+  // near 50%). The best spot is the qualifying one with the largest span.
+  // (Only the last FIND_S s are scored, so a light that just moved counts.)
+  function envMap() {
+    var i0 = 0, tEnd = gridHist.length ? gridHist[gridHist.length - 1].t : 0;
+    while (i0 < gridHist.length && gridHist[i0].t < tEnd - FIND_S) i0++;
+    var n = gridHist.length - i0; if (n < 10) return null;
+    var score = new Float32Array(GW * GH), xs = new Float32Array(n), best = 0, bx = -1, by = -1, bl = 0, bh = 0;
     for (var y = 1; y < GH - 1; y++) for (var x = 1; x < GW - 1; x++) {
-      var s = 0; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) s += v[(y + dy) * GW + x + dx];
-      s3[y * GW + x] = s;
-      if (s > best) { best = s; bx = x; by = y; }
+      var j = y * GW + x, mn = Infinity, mx = -Infinity;
+      for (var i = 0; i < n; i++) { var v = gridHist[i0 + i].s[j]; xs[i] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+      if (mx - mn < 3) continue;
+      var m = 0.5 * (mn + mx), lo = mn, hi = mx, nl = 0;
+      for (var it = 0; it < 4; it++) {
+        var sl = 0, sh = 0; nl = 0;
+        for (i = 0; i < n; i++) { if (xs[i] < m) { sl += xs[i]; nl++; } else sh += xs[i]; }
+        if (nl === 0 || nl === n) break;
+        lo = sl / nl; hi = sh / (n - nl); m = 0.5 * (lo + hi);
+      }
+      var span = hi - lo;
+      if (span < 3 || nl < 0.08 * n || n - nl < 0.08 * n) continue;
+      var near = 0, sw = 0, on = xs[0] > m;
+      for (i = 0; i < n; i++) {
+        if (xs[i] - lo < 0.25 * span || hi - xs[i] < 0.25 * span) near++;
+        if (on && xs[i] < lo + 0.25 * span) { on = false; sw++; } else if (!on && xs[i] > hi - 0.25 * span) { on = true; sw++; }
+      }
+      if (sw < 4 || near < 0.75 * n) continue;
+      score[j] = span;
+      if (span > best) { best = span; bx = x; by = y; bl = lo; bh = hi; }
     }
-    var sorted = Array.prototype.slice.call(s3).sort(function (a, b) { return a - b; });
-    return { s3: s3, bx: bx, by: by, best: Math.sqrt(best / 9), floor: Math.sqrt(sorted[sorted.length >> 1] / 9) };
+    return { score: score, bx: bx, by: by, best: best, lo: bl, hi: bh };
   }
   function cellOf(p) { return { x: Math.min(GW - 2, Math.max(1, Math.floor(p.x / vid.videoWidth * GW))), y: Math.min(GH - 2, Math.max(1, Math.floor(p.y / vid.videoHeight * GH))) }; }
-  function setRoi(bx, by, score) { roi = { x: (bx + 0.5) * vid.videoWidth / GW, y: (by + 0.5) * vid.videoHeight / GH, auto: true, score: score }; }
-  // A flashing light: its 3x3 brightness spread is at least 3 grey levels
-  // and 4x the scene's typical cell.
-  function flashing(vm) { return vm.best >= 3 && vm.best >= 4 * vm.floor; }
-  // Button: take the strongest spot now, whatever it is.
-  function findLight() {
-    var vm = varMap(); if (!vm) return;
-    setRoi(vm.bx, vm.by, vm.best); moveVotes = 0;
-    resetDecoder();
+  function setRoi(bx, by, score, lo, hi) { roi = { x: (bx + 0.5) * vid.videoWidth / GW, y: (by + 0.5) * vid.videoHeight / GH, cx: bx, cy: by, auto: true, score: score, lo: lo, hi: hi }; }
+  // Follow a moving light one frame at a time: in a frame where the light is
+  // on (some neighbouring spot above the middle of its two levels) move to the
+  // brightest neighbour if it is clearly brighter than the current spot; in
+  // off frames stay put. One cell per frame is 8 px, ~240 px/s at 30 fps.
+  function step(cx, cy, s, lo, hi) {
+    var mid = 0.5 * (lo + hi), here = s[cy * GW + cx], bx = cx, by = cy, bv = here;
+    for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+      var x = cx + dx, y = cy + dy; if (x < 1 || y < 1 || x > GW - 2 || y > GH - 2) continue;
+      var v = s[y * GW + x]; if (v > bv) { bv = v; bx = x; by = y; }
+    }
+    return bv > mid && bv > here + 0.1 * (hi - lo) ? [bx, by] : [cx, cy];
   }
-  // Auto: lock on once a light flashes; follow it when it moves a little;
-  // jump to another spot only if it flashes clearly harder for 1.5 s while
-  // the current spot has gone quiet. Text decoded so far is kept.
+  // Lock onto a spot and decode its last RING_S seconds straight away, so the
+  // letters sent before it was found are not lost.
+  function lockOn(bx, by, score, keepText, lo, hi) {
+    if (lo == null) { var l = levels(by * GW + bx); lo = l[0]; hi = l[1]; }
+    var old = keepText ? snapshotText() : null;
+    resetDecoder();
+    // the light may have moved during the ring: trace it backwards from here
+    var n = gridHist.length, vals = new Float32Array(n), cx = bx, cy = by;
+    for (var i = n - 1; i >= 0; i--) {
+      if (i < n - 1) { var q = step(cx, cy, gridHist[i].s, lo, hi); cx = q[0]; cy = q[1]; }
+      vals[i] = gridHist[i].s[cy * GW + cx];
+    }
+    setRoi(bx, by, score, lo, hi); moveVotes = 0;
+    var t1 = gridHist[n - 1].t, t0 = gridHist[0].t, sh = t1 - t0 + 0.01;
+    // the light's on and off levels come from the whole ring: put a copy one
+    // ring length earlier into the level window, so the first element counts
+    for (i = 0; i < n; i++) trace.push({ t: gridHist[i].t - sh, b: $("inv").checked ? 255 - vals[i] : vals[i], a: 0 });
+    for (i = 0; i < n; i++) onBrightness(gridHist[i].t, vals[i]);
+    if (old) mergeReplay(old, t0);
+    return true;
+  }
+  // Low and high level of a spot over the ring (for a spot picked by variance).
+  function levels(j) {
+    var mn = Infinity, mx = -Infinity;
+    gridHist.forEach(function (f) { mn = Math.min(mn, f.s[j]); mx = Math.max(mx, f.s[j]); });
+    return [mn, mx];
+  }
+  // Button: the best keyed spot now, or else the spot that changes most.
+  function findLight() {
+    var vm = envMap(); if (!vm) return;
+    if (vm.bx < 0) {
+      var n = gridHist.length, bestV = -1;
+      for (var j = 0; j < GW * GH; j++) {
+        var m = 0, q = 0; for (var i = 0; i < n; i++) { var v = gridHist[i].s[j]; m += v; q += v * v; }
+        var vv = q / n - (m / n) * (m / n); if (vv > bestV) { bestV = vv; vm.bx = j % GW; vm.by = (j / GW) | 0; }
+      }
+    }
+    lockOn(vm.bx, vm.by, vm.best, false, vm.best ? vm.lo : null, vm.best ? vm.hi : null);
+  }
+  // Auto: lock on once a spot shows a keying envelope; follow it when it moves
+  // a little; jump to another spot only if it keys clearly stronger for 1.5 s
+  // while the current one has gone quiet. Returns true if the ring was replayed.
   function track() {
-    var vm = varMap(); if (!vm || !flashing(vm)) { moveVotes = 0; return; }
-    if (!roi) { setRoi(vm.bx, vm.by, vm.best); resetDecoder(); return; }
-    var c = cellOf(roi), here = Math.sqrt(vm.s3[c.y * GW + c.x] / 9);
+    var vm = envMap(); if (!vm || vm.bx < 0) { moveVotes = 0; return false; }
+    if (!roi) return lockOn(vm.bx, vm.by, vm.best, false, vm.lo, vm.hi);
+    // the followed light's strength: best score within 2 cells (it moves)
+    var c = { x: roi.cx, y: roi.cy }, here = 0;
+    for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) {
+      var x = c.x + dx, y = c.y + dy; if (x >= 0 && y >= 0 && x < GW && y < GH) here = Math.max(here, vm.score[y * GW + x]);
+    }
     var far = Math.abs(vm.bx - c.x) > 3 || Math.abs(vm.by - c.y) > 3;
     if (!far) { // small drift: follow, keep decoding; ignore neighbouring cells trading places
-      if ((Math.abs(vm.bx - c.x) > 1 || Math.abs(vm.by - c.y) > 1) && here < 0.6 * vm.best) setRoi(vm.bx, vm.by, vm.best);
-      moveVotes = 0; return;
+      // near: the frame-by-frame follower handles it; refresh the levels
+      moveVotes = 0; roi.lo = vm.lo; roi.hi = vm.hi; roi.score = vm.best;
+      return false;
     }
     if (vm.best > 2 * here) moveVotes++; else moveVotes = 0;
-    if (moveVotes >= 3) { setRoi(vm.bx, vm.by, vm.best); moveVotes = 0; restartChannel(); }
+    return moveVotes >= 3 ? lockOn(vm.bx, vm.by, vm.best, true, vm.lo, vm.hi) : false;
   }
   $("pv").addEventListener("click", function (e) {
     if (!vid.videoWidth) return;
@@ -294,7 +465,7 @@
   function draw() {
     octx.clearRect(0, 0, ov.width, ov.height);
     if (!roi) return;
-    var s = +$("roiSize").value;
+    var s = roi.auto ? 3 * vid.videoWidth / GW : +$("roiSize").value;
     octx.strokeStyle = roi.auto ? "#3ddc84" : "#5fb3ff"; octx.lineWidth = 3;
     octx.strokeRect(roi.x - s / 2, roi.y - s / 2, s, s);
   }
@@ -345,6 +516,7 @@
   $("clear").onclick = function () { resetDecoder(); render(true); };
   $("inv").onchange = function () { resetDecoder(); };
   $("roiSize").onchange = function () { resetDecoder(); };
+  $("comp").onchange = function () { resetDecoder(); };
   if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) listCams();
 
   // ---------- test hook: same normalise -> synthesise -> decode path ----------
