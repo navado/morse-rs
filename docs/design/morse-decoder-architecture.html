@@ -347,7 +347,7 @@ html { scroll-behavior: smooth; }
             <tr><td class="k">M1 Generator + harness</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>126-case dataset, oracle scores 0 % CER</td></tr>
             <tr><td class="k">M2 Clean audio decoder</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>7 / 7</td><td>Acceptance met: 0.00 % CER clean to 12 dB, 5–60 WPM</td></tr>
             <tr><td class="k">M3 Streaming PCM path</td><td><span class="st done">done</span></td><td class="num"><span class="bar"><i style="width:100%"></i></span>4 / 4</td><td>Letters within +10 ms of the letter gap; same accuracy as batch. Live demo above</td></tr>
-            <tr><td class="k">M4 Robust audio</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:35%"></i></span>2 / 6</td><td>Real CQ WW CW recordings captured; channels, sharper filter, word gaps, fading done. Next: RBN check, lattice, prior</td></tr>
+            <tr><td class="k">M4 Robust audio</td><td><span class="st run">running</span></td><td class="num"><span class="bar"><i style="width:45%"></i></span>2 / 6</td><td>Real CQ WW CW recordings and RBN baseline; channels, sharper filter, word gaps, fading done; live band view for WebSDR. Next: lattice, prior</td></tr>
             <tr><td class="k">M5 Keyboard tap front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
             <tr><td class="k">M6 Video front end</td><td><span class="st plan">planned</span></td><td class="num">–</td><td>Test rig ready: Android phone flashes its screen or torch into a mirror and records clips with exact timing (<code>tools/rig</code>). Collecting real clips now</td></tr>
             <tr><td class="k">M7 Alphabets + language packs</td><td><span class="st plan">planned</span></td><td class="num">–</td><td></td></tr>
@@ -360,31 +360,45 @@ html { scroll-behavior: smooth; }
         </table>
       </div>
       <h3>M4 calibration: live recordings</h3>
-      <p class="prose">CQ World Wide DX CW contest, 29 Nov 2026 22:33–23:10 UTC, Maasbree WebSDR (Netherlands). 32 one-minute clips across 7000–7040 and 3500–3540 kHz, 0.3–3.0 kHz USB passband, so several stations per clip. Each station is decoded separately (channel mode <code>all</code>). There is no transcript: tomorrow's Reverse Beacon Network archive gives the call signs, frequencies and speeds that independent skimmers heard.</p>
+      <p class="prose">CQ World Wide DX CW contest, 29 Nov 2026 22:33–23:10 UTC, Maasbree WebSDR (Netherlands). 32 one-minute clips across 7000–7040 and 3500–3540 kHz, 0.3–3.0 kHz USB passband, so several stations per clip. Each station is decoded separately (channel mode <code>all</code>). There is no transcript: the Reverse Beacon Network archive for that day gives the call signs, frequencies and speeds that independent skimmers heard. Values are 40 m · 80 m.</p>
       <div class="tbl">
         <table>
           <thead><tr><th>Measured on real stations</th><th>p10 / median / p90</th><th>What it changed</th></tr></thead>
           <tbody>
-            <tr><td class="k">Speed</td><td class="num">27 / 32 / 36 WPM</td><td>Contest speeds; synthetic M4 matrix centres on 25–40 WPM</td></tr>
-            <tr><td class="k">Timing spread after detection</td><td class="num">8 / 14 / 21 %</td><td>Machine-keyed signals look like a 15 % fist after QRM and filtering: the regime where we are at 1.3–1.7 % CER, so the lattice (Task 4) matters most</td></tr>
-            <tr><td class="k">Fading within a minute</td><td class="num">1 / 9 / 13 dB</td><td>Fading-adaptive threshold (AGC with hold), capped at about 9 dB</td></tr>
-            <tr><td class="k">Nearest neighbour</td><td class="num">125 / 305 / 586 Hz</td><td>3-stage envelope filter, sidelobes −39 dB: a station 125 Hz from one 20 dB stronger now decodes exactly</td></tr>
+            <tr><td class="k">Speed</td><td class="num">27 / 32 / 36 · 25 / 29 / 34 WPM</td><td>Contest speeds; synthetic M4 matrix centres on 25–40 WPM</td></tr>
+            <tr><td class="k">Timing spread after detection</td><td class="num">8 / 14 / 21 · 9 / 14 / 19 %</td><td>Machine-keyed signals look like a 15 % fist after QRM and filtering: the regime where we are at 1.3–1.7 % CER, so the lattice (Task 4) matters most</td></tr>
+            <tr><td class="k">Fading within a minute</td><td class="num">1 / 9 / 13 · 3 / 9 / 13 dB</td><td>Fading-adaptive threshold (AGC with hold), capped at about 9 dB</td></tr>
+            <tr><td class="k">Nearest neighbour</td><td class="num">125 / 305 / 586 · 203 / 352 / 539 Hz</td><td>3-stage envelope filter, sidelobes −39 dB: a station 125 Hz from one 20 dB stronger now decodes exactly</td></tr>
             <tr><td class="k">Word gaps</td><td class="num">about 5 units, plus long pauses between overs</td><td>Word threshold at the first natural break: <code>TESTLZ9W</code> became <code>TEST LZ9W</code></td></tr>
           </tbody>
         </table>
       </div>
       <p class="prose">Example from a single 60 s clip, one channel: <code>TEST ED1R TEST ED1R NX1K 5NNA4 TU ED1R KZ7Y 5NNA4 TU ED1R IK5AFJ 5NNA4 TU ED1R</code>: ED1R working three stations, exchange “5NN 14” sent with the cut number A = 1.</p>
+      <h3>M4 baseline against the Reverse Beacon Network</h3>
+      <p class="prose">32 min of audio, every channel decoded in batch, compared with the RBN archive for 29 Nov 2026 (<code>morse-real</code>, report in <code>out/real-m4.md</code>).</p>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Measure</th><th>Result</th><th>How to read it</th></tr></thead>
+          <tbody>
+            <tr><td class="k">Call signs we decoded that RBN also heard that day</td><td class="num">304 of 518 (59 %)</td><td>Main precision figure. The other 214 (6.6 per minute) are mostly one-letter errors in a real call (<code>OM0WA</code> for <code>OM0WR</code>) and merged exchanges (<code>5NNA4</code>)</td></tr>
+            <tr><td class="k">RBN calls in the passband ±5 min that we decoded</td><td class="num">147 of 1734 (8.5 %); 12.6 % with spaces ignored</td><td>A loose upper bound: the denominator counts every station that any skimmer worldwide heard within 10 minutes, including busted spots and stations inaudible in the Netherlands, against a 60 s clip</td></tr>
+            <tr><td class="k">Speed against RBN</td><td class="num">median |error| 2.4 WPM</td><td>272 channels matched to the nearest spot within 0.3 kHz</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>Live band view (WebSDR)</h3>
+      <p class="prose">A Chrome extension (<code>tools/band-live</code>) adds a panel to any WebSDR page. It taps the audio the page plays and finds every carrier in the passband. Each carrier gets its own stream decoder, fixed to that frequency (<code>StreamDecoder::pinned</code>), running in WebAssembly in a Web Worker. Rows are sorted by RF frequency; provisional text is yellow and final text white. With 7 stations it decodes at 4.6× real time, about a fifth of one core. Setup: <code>scripts/build-band-live.sh</code>, then <code>chrome://extensions</code> → Load unpacked. It stays local because a page served from claude.ai cannot reach the WebSDR's audio.</p>
       <h3>M4 tasks</h3>
       <div class="tbl">
         <table>
           <thead><tr><th>Task</th><th>Status</th><th>Result</th></tr></thead>
           <tbody>
-            <tr><td class="k">1 Real-data tooling + calibration</td><td><span class="st run">running</span></td><td>WebSDR capture tap, survey/calibration tool, RBN loader and <code>morse-real</code> report (recall, false calls, speed). Waiting for the 29 Nov RBN archive</td></tr>
-            <tr><td class="k">2 Channeliser</td><td><span class="st run">running</span></td><td><code>find_channels</code> / <code>decode_channels</code>, modes all / strongest / top N; 3-stage filter. Open: drift tracking, per-channel streaming</td></tr>
+            <tr><td class="k">1 Real-data tooling + calibration</td><td><span class="st done">done</span></td><td>WebSDR capture tap, survey/calibration tool, RBN loader and <code>morse-real</code> report. Baseline: 59 % of our calls confirmed by RBN, 6.6 unconfirmed per minute</td></tr>
+            <tr><td class="k">2 Channeliser</td><td><span class="st run">running</span></td><td><code>find_channels</code> / <code>decode_channels</code>, modes all / strongest / top N; 3-stage filter; pinned per-channel streaming and band scanner (WASM). Open: drift tracking, isolation below 100 Hz</td></tr>
             <tr><td class="k">3 Fading-adaptive detector</td><td><span class="st run">running</span></td><td>8 dB QSB decodes exactly. Open: soft probabilities, impulse rejection, 14 dB fades</td></tr>
             <tr><td class="k">4 Lattice decoder</td><td><span class="st plan">planned</span></td><td>Keep alternative readings; target jitter 15 % under 1 %, 0 dB at 30 WPM under 15 %</td></tr>
             <tr><td class="k">5 Prior (bigrams + ham/contest)</td><td><span class="st plan">planned</span></td><td>Call-sign grammar, 5NN and zones with cut numbers, Q codes</td></tr>
-            <tr><td class="k">6 Streaming + speed + acceptance</td><td><span class="st plan">planned</span></td><td>Tail-only re-analysis (target ≥ 200× real time); M4 matrix acceptance; real recall above baseline</td></tr>
+            <tr><td class="k">6 Streaming + speed + acceptance</td><td><span class="st plan">planned</span></td><td>2× faster analysis done (speed search on precomputed logs, selection instead of sorts; results identical). Next: tail-only re-analysis (target ≥ 200× real time); M4 matrix acceptance; real recall above baseline</td></tr>
           </tbody>
         </table>
       </div>
@@ -468,9 +482,11 @@ html { scroll-behavior: smooth; }
         <table>
           <thead><tr><th>Item</th><th>Status</th><th>Impact</th><th>Next step</th></tr></thead>
           <tbody>
-            <tr><td class="k">No transcript for real recordings</td><td><span class="st plan">waiting</span></td><td>Real accuracy can only be estimated</td><td>RBN daily archive for 29 Nov (published after 00:00 UTC): call-sign recall and false calls via <code>morse-real</code></td></tr>
+            <tr><td class="k">No transcript for real recordings</td><td><span class="st done">baseline</span></td><td>Real accuracy is estimated from RBN only</td><td>59 % of decoded calls confirmed; better: hand-label a few clips for true CER</td></tr>
+            <tr><td class="k">M1 score reported as 31.3 % was stale</td><td><span class="st done">corrected</span></td><td>The committed M4 decoder scores 31.67 % overall on the 108 synthetic cases; the 31.3 % run was made before the last fading-detector change</td><td>All M4 comparisons now use 31.67 % as the baseline</td></tr>
+            <tr><td class="k">Leakage from a strong station under 100 Hz away</td><td><span class="st plan">open</span></td><td>A channel 88 Hz from a station 11 dB stronger decodes its neighbour's calls, slightly garbled</td><td>Narrower per-channel prefilter (Task 2)</td></tr>
             <tr><td class="k">14 dB fades still garble text</td><td><span class="st plan">open</span></td><td>Dahs clipped at fade edges; real p90 is 13 dB</td><td>Soft detector + lattice (Tasks 3–4)</td></tr>
-            <tr><td class="k">Streaming decodes one station</td><td><span class="st plan">open</span></td><td>A second station starting nearby can be lost at a reset (mitigated with 2 s margin)</td><td>Per-channel streaming (Task 2)</td></tr>
+            <tr><td class="k">Streaming decodes one station</td><td><span class="st done">resolved</span></td><td>A second station starting nearby can be lost at a reset (mitigated with 2 s margin)</td><td>Pinned decoder per channel (band view); the single-station stream keeps the margin</td></tr>
             <tr><td class="k">Contest words merged (TESTLZ9W)</td><td><span class="st done">resolved</span></td><td>Pauses between overs set the word threshold to 19 units</td><td>Natural-break word threshold; regression test</td></tr>
             <tr><td class="k">Strong neighbour 125 Hz away</td><td><span class="st done">resolved</span></td><td>Single boxcar leaked at −13 dB</td><td>3-stage cascaded filter</td></tr>
             <tr><td class="k">Streaming is 70× slower than batch</td><td><span class="st plan">watch</span></td><td>34× real time on desktop; the phone and single-thread WASM floor may be close to 5–10×</td><td>Analyse only the recent tail, reuse events between hops, partial sort for percentiles</td></tr>
