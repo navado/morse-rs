@@ -174,19 +174,50 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
   function mode() { return $("mode").value; }
   $("mode").onchange = function () { if (mode() === "torch") openTorch(); else $("lampStat").textContent = "Screen mode: the whole screen flashes white. Turn the brightness up."; };
 
+  // Phones often expose several rear cameras (wide, ultra-wide, tele) and only
+  // one of them carries the torch control, so try each until one has it.
   function openTorch() {
     if (stream) return Promise.resolve(torchOk);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { torchFail("No camera API here (needs https or localhost)."); return Promise.resolve(false); }
     $("lampStat").textContent = "Opening the rear camera for the torch…";
+    var tried = [];
+    var hasTorch = function (t) { var c = t.getCapabilities ? t.getCapabilities() : {}; return !!c.torch; };
+    // some phones report the torch only once the camera is running
+    var check = function (s) {
+      var t = s.getVideoTracks()[0];
+      if (hasTorch(t)) return Promise.resolve(t);
+      return new Promise(function (r) { setTimeout(r, 600); }).then(function () { return hasTorch(t) ? t : null; });
+    };
+    var stop = function (s) { s.getTracks().forEach(function (t) { t.stop(); }); };
+    var use = function (s, t) {
+      stream = s; track = t; torchOk = true;
+      $("lampStat").innerHTML = '<span class="ok">Torch ready</span> (' + esc(t.label || "rear camera") + ").";
+      return true;
+    };
     return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false }).then(function (s) {
-      stream = s; track = s.getVideoTracks()[0];
-      var caps = track.getCapabilities ? track.getCapabilities() : {};
-      torchOk = !!caps.torch;
-      if (!torchOk) torchFail("This camera reports no torch control.");
-      else $("lampStat").innerHTML = '<span class="ok">Torch ready</span> (' + (track.label || "rear camera") + ").";
-      return torchOk;
-    }).catch(function (e) { torchFail("Camera failed: " + e.name + " " + e.message); return false; });
+      var first = s.getVideoTracks()[0], firstId = first.getSettings().deviceId;
+      tried.push(first.label || "default");
+      return check(s).then(function (t) {
+        if (t) return use(s, t);
+        stop(s);
+        return navigator.mediaDevices.enumerateDevices().then(function (ds) {
+          var cams = ds.filter(function (d) { return d.kind === "videoinput" && d.deviceId && d.deviceId !== firstId; });
+          // rear cameras first
+          cams.sort(function (a, b) { return /back|rear|environment|задн/i.test(b.label) - /back|rear|environment|задн/i.test(a.label); });
+          var next = function (i) {
+            if (i >= cams.length) { torchFail("None of the cameras reports a torch control (tried: " + esc(tried.join(", ")) + ")."); return false; }
+            tried.push(cams[i].label || "camera " + (i + 2));
+            $("lampStat").textContent = "Looking for the torch: " + (cams[i].label || "camera " + (i + 2)) + "…";
+            return navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: cams[i].deviceId } }, audio: false }).then(function (s2) {
+              return check(s2).then(function (t2) { if (t2) return use(s2, t2); stop(s2); return next(i + 1); });
+            }, function () { return next(i + 1); });
+          };
+          return next(0);
+        });
+      });
+    }).catch(function (e) { torchFail("Camera failed: " + esc(e.name + " " + e.message)); return false; });
   }
+  function esc(x) { return String(x).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   function torchFail(why) {
     torchOk = false; $("mode").value = "screen";
     $("lampStat").innerHTML = '<span class="bad">' + why + "</span> Using the screen instead.";

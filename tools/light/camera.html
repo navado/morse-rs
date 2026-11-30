@@ -44,6 +44,7 @@
         <button id="open" class="primary">Open camera</button>
         <button id="find" disabled title="Pick the area whose brightness changes most over the last 3 s">Find light</button>
         <label>ROI <select id="roiSize"><option value="16">small</option><option value="32" selected>medium</option><option value="64">large</option></select></label>
+        <label title="Keep looking for the flashing light and follow it when it moves"><input type="checkbox" id="track" checked> auto</label>
         <label><input type="checkbox" id="inv"> invert</label>
       </div>
       <div class="pv" id="pv"><video id="vid" playsinline muted></video><canvas id="ov" width="640" height="480"></canvas></div>
@@ -61,7 +62,7 @@
       <div class="text" id="out"><span id="fin"></span><span id="part" class="part"></span></div>
       <ol>
         <li>Open the camera and point it at the phone (directly, or at its reflection in a mirror). A dim room and a light that fills a few dozen pixels work best.</li>
-        <li>Start sending on the phone. After about 3 s the page picks the flashing area by itself; press <b>Find light</b> again, or click on the light in the preview, if it picked the wrong spot.</li>
+        <li>Start sending on the phone. The page finds the flashing area by itself once it starts flashing (green box), follows it if the phone moves, and jumps to another light that flashes clearly harder. Click on the light in the preview to fix the spot yourself (blue box; following stops), or press <b>Find light</b> to go back to automatic.</li>
         <li>Text appears as letters complete: yellow is still provisional, white is final. Tick <b>invert</b> if the light is dark when the key is down.</li>
         <li>A dit needs at least two frames: at 30 fps keep the sender at or below about 18 WPM, at 60 fps about 36 WPM.</li>
       </ol>
@@ -101,6 +102,12 @@
     finalText = ""; shown = new Map(); lastWpm = null; lastStatus = null;
     synth = { t0: null, lastT: null, lastA: 0, nextSample: 0, phase: 0 };
     trace = [];
+  }
+  // New light position: fresh decoder and normalisation, decoded text kept.
+  function restartChannel() {
+    var keep = (finalText + partText()).replace(/\s*$/, "");
+    resetDecoder();
+    finalText = keep ? keep + " " : "";
   }
   function pushPcm(x) {
     if (!W || !H || !x.length) return;
@@ -173,7 +180,7 @@
   var grid = document.createElement("canvas"); grid.width = GW; grid.height = GH;
   var gctx = grid.getContext("2d", { willReadFrequently: true });
   var roiC = document.createElement("canvas"), rctx = roiC.getContext("2d", { willReadFrequently: true });
-  var roi = null, autoDone = false, gridHist = [], frameTimes = [], firstFrameT = null, haveRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+  var roi = null, autoDone = false, nextTrack = 0, moveVotes = 0, TRACK_S = 0.5, gridHist = [], frameTimes = [], firstFrameT = null, haveRvfc = "requestVideoFrameCallback" in HTMLVideoElement.prototype;
 
   function listCams() {
     return navigator.mediaDevices.enumerateDevices().then(function (ds) {
@@ -186,8 +193,12 @@
     });
   }
   function openCam() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $("stat").innerHTML = '<span class="bad">The browser hides the camera on this address: it needs https:// or http://127.0.0.1 / localhost (this page is ' + location.origin.replace(/[<>&"]/g, "") + ").</span>";
+      return Promise.resolve();
+    }
     if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
-    var v = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } };
+    var v ={ width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } };
     if ($("dev").value) v.deviceId = { exact: $("dev").value };
     return navigator.mediaDevices.getUserMedia({ video: v, audio: false }).then(function (s) {
       stream = s; vid.srcObject = s; return vid.play();
@@ -195,7 +206,7 @@
       ov.width = vid.videoWidth || 640; ov.height = vid.videoHeight || 480;
       var st = stream.getVideoTracks()[0].getSettings();
       $("stat").textContent = "camera " + (st.width || "?") + "×" + (st.height || "?") + " requested 60 fps, driver says " + (st.frameRate ? st.frameRate.toFixed(0) : "?") + " fps";
-      $("find").disabled = false; roi = null; autoDone = false; gridHist = []; frameTimes = []; firstFrameT = null;
+      $("find").disabled = false; roi = null; autoDone = false; nextTrack = 0; moveVotes = 0; gridHist = []; frameTimes = []; firstFrameT = null;
       resetDecoder();
       listCams();
       loop();
@@ -219,7 +230,7 @@
     var d = gctx.getImageData(0, 0, GW, GH).data, g = new Float32Array(GW * GH);
     for (var i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
     gridHist.push({ t: t, g: g }); while (gridHist.length && gridHist[0].t < t - FIND_S) gridHist.shift();
-    if (!autoDone && t - firstFrameT >= FIND_S) { autoDone = true; if (!roi) findLight(); }
+    if (t - firstFrameT >= FIND_S && t >= nextTrack) { nextTrack = t + TRACK_S; if ($("track").checked && (!roi || roi.auto)) track(); }
     if (roi) onBrightness(t, roiBrightness());
     draw();
     render();
@@ -232,19 +243,47 @@
     for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     return sum / (s * s);
   }
-  // Area whose brightness varies most over the last FIND_S seconds (3x3 cells).
-  function findLight() {
-    var n = gridHist.length; if (n < 5) return;
+  // Per-cell brightness variance over the last FIND_S seconds, summed over
+  // 3x3 cells; returns the map and the best cell.
+  function varMap() {
+    var n = gridHist.length; if (n < 5) return null;
     var m = new Float32Array(GW * GH), q = new Float32Array(GW * GH);
     gridHist.forEach(function (f) { for (var i = 0; i < f.g.length; i++) { m[i] += f.g[i]; q[i] += f.g[i] * f.g[i]; } });
     var v = new Float32Array(GW * GH); for (var i = 0; i < v.length; i++) { var mu = m[i] / n; v[i] = q[i] / n - mu * mu; }
-    var best = -1, bx = 0, by = 0;
+    var s3 = new Float32Array(GW * GH), best = -1, bx = 0, by = 0;
     for (var y = 1; y < GH - 1; y++) for (var x = 1; x < GW - 1; x++) {
       var s = 0; for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) s += v[(y + dy) * GW + x + dx];
+      s3[y * GW + x] = s;
       if (s > best) { best = s; bx = x; by = y; }
     }
-    roi = { x: (bx + 0.5) * vid.videoWidth / GW, y: (by + 0.5) * vid.videoHeight / GH, auto: true, score: Math.sqrt(best / 9) };
+    var sorted = Array.prototype.slice.call(s3).sort(function (a, b) { return a - b; });
+    return { s3: s3, bx: bx, by: by, best: Math.sqrt(best / 9), floor: Math.sqrt(sorted[sorted.length >> 1] / 9) };
+  }
+  function cellOf(p) { return { x: Math.min(GW - 2, Math.max(1, Math.floor(p.x / vid.videoWidth * GW))), y: Math.min(GH - 2, Math.max(1, Math.floor(p.y / vid.videoHeight * GH))) }; }
+  function setRoi(bx, by, score) { roi = { x: (bx + 0.5) * vid.videoWidth / GW, y: (by + 0.5) * vid.videoHeight / GH, auto: true, score: score }; }
+  // A flashing light: its 3x3 brightness spread is at least 3 grey levels
+  // and 4x the scene's typical cell.
+  function flashing(vm) { return vm.best >= 3 && vm.best >= 4 * vm.floor; }
+  // Button: take the strongest spot now, whatever it is.
+  function findLight() {
+    var vm = varMap(); if (!vm) return;
+    setRoi(vm.bx, vm.by, vm.best); moveVotes = 0;
     resetDecoder();
+  }
+  // Auto: lock on once a light flashes; follow it when it moves a little;
+  // jump to another spot only if it flashes clearly harder for 1.5 s while
+  // the current spot has gone quiet. Text decoded so far is kept.
+  function track() {
+    var vm = varMap(); if (!vm || !flashing(vm)) { moveVotes = 0; return; }
+    if (!roi) { setRoi(vm.bx, vm.by, vm.best); resetDecoder(); return; }
+    var c = cellOf(roi), here = Math.sqrt(vm.s3[c.y * GW + c.x] / 9);
+    var far = Math.abs(vm.bx - c.x) > 3 || Math.abs(vm.by - c.y) > 3;
+    if (!far) { // small drift: follow, keep decoding; ignore neighbouring cells trading places
+      if ((Math.abs(vm.bx - c.x) > 1 || Math.abs(vm.by - c.y) > 1) && here < 0.6 * vm.best) setRoi(vm.bx, vm.by, vm.best);
+      moveVotes = 0; return;
+    }
+    if (vm.best > 2 * here) moveVotes++; else moveVotes = 0;
+    if (moveVotes >= 3) { setRoi(vm.bx, vm.by, vm.best); moveVotes = 0; restartChannel(); }
   }
   $("pv").addEventListener("click", function (e) {
     if (!vid.videoWidth) return;
@@ -301,7 +340,7 @@
   }
 
   // ---------- controls ----------
-  $("open").onclick = function () { ready.then(openCam); };
+  $("open").onclick = function () { ready.then(openCam).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.message + "</span>"; }); };
   $("find").onclick = function () { findLight(); };
   $("clear").onclick = function () { resetDecoder(); render(true); };
   $("inv").onchange = function () { resetDecoder(); };
