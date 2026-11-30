@@ -95,7 +95,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
   var LEAD_S = 2;
   var W = null, dec = new TextDecoder();
   var src = "wav", msg = null; // msg: { spans:[{on,start_s,dur_s,ch?}], dur_s, buffer?: AudioBuffer }
-  var stream = null, track = null, torchOk = false, torchBusy = Promise.resolve(), lat = [];
+  var stream = null, track = null, torchOk = false, lat = [];
   var playing = false, stopReq = false, wakeLock = null, actx = null, audioNodes = [];
 
   function log(s) { var l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; }
@@ -126,19 +126,23 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
   $("tabText").onclick = function () { setSrc("text"); };
   $("msg").oninput = $("wpm").oninput = function () { if (src === "text") fromText(); };
 
+  // ci: index of the letter in normText(text), so a stopped run can be
+  // scored against the letters that were actually sent
+  function normText(text) { return text.toUpperCase().trim().split(/\s+/).join(" "); }
   function spansFor(text, wpm) {
-    var u = 1.2 / wpm, out = [], t = 0;
-    text.toUpperCase().trim().split(/\s+/).forEach(function (w, wi) {
-      if (wi) t += 4 * u; // 3 already added after the last letter: 7 in all
-      w.split("").forEach(function (ch) {
+    var u = 1.2 / wpm, out = [], t = 0, ci = 0;
+    normText(text).split(" ").forEach(function (w, wi) {
+      if (wi) { t += 4 * u; ci++; } // 3 already added after the last letter: 7 in all
+      w.split("").forEach(function (ch, k) {
         var c = ITU[ch]; if (!c) return;
         c.split("").forEach(function (s, i) {
           var len = (s === "." ? 1 : 3) * u;
-          out.push({ on: true, start_s: t, dur_s: len, ch: ch }); t += len;
+          out.push({ on: true, start_s: t, dur_s: len, ch: ch, ci: ci + k }); t += len;
           if (i < c.length - 1) t += u;
         });
         t += 3 * u;
       });
+      ci += w.length;
     });
     return out;
   }
@@ -146,7 +150,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     var wpm = Math.max(3, Math.min(40, +$("wpm").value || 12)), text = $("msg").value;
     var spans = spansFor(text, wpm);
     var dur = spans.length ? spans[spans.length - 1].start_s + spans[spans.length - 1].dur_s : 0;
-    msg = spans.length ? { spans: spans, dur_s: dur, wpm: wpm, text: text.toUpperCase().trim() } : null;
+    msg = spans.length ? { spans: spans, dur_s: dur, wpm: wpm, text: normText(text) } : null;
     $("srcStat").textContent = msg ? spans.length + " marks · " + dur.toFixed(1) + " s at " + wpm + " WPM" : "Nothing to send (letters, digits and . , ? / = + - only).";
     $("decoded").textContent = msg ? text.toUpperCase().trim() : "";
     updButtons();
@@ -231,19 +235,53 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     torchOk = false; $("mode").value = "screen";
     $("lampStat").innerHTML = '<span class="bad">' + why + "</span> Using the screen instead.";
   }
-  // done(perfMs) is called when the switch has taken effect as far as the
-  // page can tell: the torch command resolved, or the frame after the screen
-  // change was drawn.
-  function setTorch(on, done) {
-    var t = performance.now();
-    torchBusy = torchBusy.then(function () { return track.applyConstraints({ advanced: [{ torch: on }] }); })
-      .then(function () { var d = performance.now(); lat.push(d - t); if (done) done(d); }, function (e) { log("torch: " + e.message); });
+  // The second argument of setLamp is either a function done(perfMs) or a
+  // handle { cmd(perfMs), done(perfMs), skip(), fail(why) }:
+  //   cmd   the switch was commanded (torch: applyConstraints called)
+  //   done  it took effect as far as the page can tell: the torch command
+  //         resolved, or the frame after the screen change was drawn
+  //   skip  it was never commanded (a newer state replaced it)
+  //   fail  the torch refused it
+  function hnd(x) { return typeof x === "function" ? { done: x } : x || {}; }
+  // A torch that takes longer to switch than the Morse elements last would
+  // fall further and further behind if every command were queued. So at most
+  // one command runs; while it does, only the latest wanted state waits, and
+  // the ones it replaces are reported as skipped.
+  var torchRun = null, torchNext = null, torchIdleCbs = [];
+  function setTorch(on, h) {
+    h = hnd(h);
+    if (!torchRun) return torchGo(on, h);
+    if (torchNext) { if (torchNext.h.skip) torchNext.h.skip(); torchNext = null; }
+    // back to the state the running command sets: nothing left to switch
+    if (on === torchRun.on) { if (h.skip) h.skip(); return; }
+    torchNext = { on: on, h: h };
   }
-  function setLamp(on, done) {
+  function torchGo(on, h) {
+    var t = performance.now();
+    torchRun = { on: on };
+    if (h.cmd) h.cmd(t);
+    track.applyConstraints({ advanced: [{ torch: on }] }).then(function () {
+      var d = performance.now(); lat.push(d - t); if (h.done) h.done(d);
+    }, function (e) { log("torch: " + e.message); if (h.fail) h.fail(e.name || e.message || "error"); }).then(function () {
+      torchRun = null;
+      var n = torchNext; torchNext = null;
+      if (n) return torchGo(n.on, n.h);
+      var cbs = torchIdleCbs; torchIdleCbs = []; cbs.forEach(function (f) { f(); });
+    });
+  }
+  // resolves when no torch command is running or waiting (or after 5 s)
+  function torchIdle() {
+    if (!torchRun) return Promise.resolve();
+    return new Promise(function (r) { torchIdleCbs.push(r); setTimeout(r, 5000); });
+  }
+  function setLamp(on, h) {
+    h = hnd(h);
     if (mode() === "screen") {
       $("lamp").classList.toggle("on", on);
-      if (done) requestAnimationFrame(function () { requestAnimationFrame(function () { done(performance.now()); }); });
-    } else if (torchOk) setTorch(on, done);
+      if (h.cmd) h.cmd(performance.now());
+      if (h.done) requestAnimationFrame(function () { requestAnimationFrame(function () { h.done(performance.now()); }); });
+    } else if (torchOk) setTorch(on, h);
+    else if (h.fail) h.fail("no torch");
   }
 
   // ---------- sound ----------
@@ -268,12 +306,12 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
   function updButtons() { $("play").disabled = !msg || playing; $("stop").disabled = !playing; }
   function edgesOf(spans) {
     var e = [];
-    spans.forEach(function (s) { e.push({ t: s.start_s, on: true, ch: s.ch }, { t: s.start_s + s.dur_s, on: false, ch: s.ch }); });
+    spans.forEach(function (s, si) { e.push({ t: s.start_s, on: true, ch: s.ch, si: si }, { t: s.start_s + s.dur_s, on: false, ch: s.ch, si: si }); });
     return e;
   }
   function playOnce() {
     return new Promise(function (resolve) {
-      var edges = edgesOf(msg.spans), i = 0, lampOn = false;
+      var edges = edgesOf(msg.spans), i = 0, lampOn = false, sentSpans = 0;
       if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
       actx.resume();
       var lead = runOpts.lead_s != null ? runOpts.lead_s : LEAD_S;
@@ -282,15 +320,30 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
       var run = report.start(t0, runOpts.id);
       var step = function () {
         var t = (performance.now() - t0) / 1000;
-        while (i < edges.length && edges[i].t <= t) {
-          lampOn = edges[i].on; setLamp(lampOn, run.edge(lampOn, t0 + edges[i].t * 1000));
-          if (edges[i].on) $("now").textContent = edges[i].ch ? "sending " + edges[i].ch : "";
-          i++;
+        // Normally at most one edge is due per frame. After a stall (tab in
+        // the background, a long frame) several are: switching through them
+        // all at once would make flashes too short to see, yet report them
+        // as sent. Only the last due state is applied; the rest are reported
+        // as skipped, with the times they were due.
+        var j = i;
+        while (j < edges.length && edges[j].t <= t) j++;
+        if (j > i) {
+          var last = edges[j - 1];
+          for (var k = i; k < j - 1; k++) run.skip(edges[k].on, t0 + edges[k].t * 1000);
+          if (last.on !== lampOn) { lampOn = last.on; setLamp(lampOn, run.edge(lampOn, t0 + last.t * 1000)); }
+          else run.skip(last.on, t0 + last.t * 1000);
+          if (last.on) $("now").textContent = last.ch ? "sending " + last.ch : "";
+          // marks whose on-edge has been commanded (or skipped): for scoring a stopped run
+          for (k = i; k < j; k++) if (edges[k].on) sentSpans = edges[k].si + 1;
+          i = j;
         }
         $("prog").value = Math.max(0, Math.min(1, t / Math.max(msg.dur_s, 1e-3)));
         $("hud").textContent = t < 0 ? "starting in " + (-t).toFixed(1) + " s" : t.toFixed(1) + " / " + msg.dur_s.toFixed(1) + " s";
         if (!stopReq && (i < edges.length || t < msg.dur_s)) requestAnimationFrame(step);
-        else { if (lampOn) setLamp(false, run.edge(false, performance.now())); stopSound(); run.end(stopReq); resolve(); }
+        else {
+          if (lampOn) setLamp(false, run.edge(false, performance.now()));
+          stopSound(); run.end(stopReq, sentSpans, Math.max(0, Math.min(t, msg.dur_s)), stopWhy); resolve();
+        }
       };
       requestAnimationFrame(step);
     });
@@ -299,8 +352,11 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
   function play(opts) {
     runOpts = opts && opts.remote ? opts : {};
     if (!msg || playing) return;
-    playing = true; stopReq = false; lat = []; updButtons();
+    playing = true; stopReq = false; stopWhy = null; lat = []; updButtons();
     var ready = mode() === "torch" ? openTorch() : Promise.resolve(true);
+    // fresh clock offset right before the run (an old one may be off after
+    // the phone dozed); don't wait more than 1.5 s for it
+    if (link) ready = ready.then(function (x) { return Promise.race([link.resync(), new Promise(function (r) { setTimeout(r, 1500); })]).then(function () { return x; }); });
     ready.then(function () {
       if (mode() === "screen") {
         $("lamp").classList.add("show");
@@ -329,44 +385,89 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
     updButtons();
     sendState();
   }
-  function stop() { stopReq = true; stopSound(); }
+  var stopWhy = null;
+  function stop(why) { if (playing && !stopReq) stopWhy = typeof why === "string" ? why : null; stopReq = true; stopSound(); }
+  // In the background the browser throttles timers and frames, so the
+  // flashes would come late and in bursts: stop the run and say why.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden" && playing) { stop("page hidden"); log("stopped: the page went to the background"); }
+  });
   $("play").onclick = function () { play(); };
-  $("stop").onclick = stop;
-  $("lampStop").onclick = stop;
+  $("stop").onclick = function () { stop(); };
+  $("lampStop").onclick = function () { stop(); };
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") stop(); });
 
   // ---------- back channel (send.html?s=<session>) ----------
   // Every run is reported when linked: {type:"plan"} at the start, the edges
-  // in batches ({type:"edges"}: on, plan = when the edge was due, cmd = when
-  // it was commanded, done = when it took effect; server ms), {type:"end"}.
+  // in batches ({type:"edges"}, numbered by seq: on, plan = when the edge was
+  // due, cmd = when the page acted on it (late if the page stalled), issue =
+  // when the torch command started (later than cmd while an earlier one
+  // runs), done = when it took effect, all server ms; skipped / failed
+  // instead of done when it never happened), and
+  // {type:"end"} once the last switch has settled.
   var link = null, armed = false;
   var report = {
     start: function (t0, id) {
-      if (!link) return { edge: function () { return null; }, end: function () {} };
+      var nop = function () {};
+      if (!link) return { edge: function () { return null; }, skip: nop, end: nop };
       id = id || "local-" + Date.now().toString(36);
-      var pend = [], all = 0, timer = setInterval(flush, 500);
-      function flush() { if (pend.length) { link.send({ type: "edges", id: id, list: pend }); pend = []; } }
-      link.send({ type: "plan", id: id, t0: link.toServer(t0), text: msg.text || "", wpm: msg.wpm, mode: mode(), fromWav: !!msg.fromWav, dur_s: msg.dur_s,
-        spans: msg.spans.map(function (x) { return [+x.start_s.toFixed(4), +x.dur_s.toFixed(4)]; }) });
+      var pend = [], all = 0, skipped = 0, failed = 0, seq = 0, jumps = 0, timer = setInterval(flush, 500);
+      // one message at a time, so they reach the receiver in order
+      var chain = Promise.resolve();
+      function put(m, what) {
+        chain = chain.then(function () { return link.send(m); }).catch(function (e) { log(what + " not delivered: " + e.message); });
+        return chain;
+      }
+      function flush() { if (pend.length) { put({ type: "edges", id: id, seq: ++seq, list: pend }, "edges"); pend = []; } }
+      var onClock = function (m) { if (m.type === "clock") jumps++; };
+      subs.push(onClock);
+      var sy = link.sync();
+      var plan = { type: "plan", id: id, t0: link.toServer(t0), text: msg.text || "", wpm: msg.wpm, mode: mode(), fromWav: !!msg.fromWav, dur_s: msg.dur_s,
+        sync: sy ? { rtt: +sy.rtt.toFixed(1) } : null,
+        spans: msg.spans.map(function (x) { var a = [+x.start_s.toFixed(4), +x.dur_s.toFixed(4)]; if (x.ci != null) a.push(x.ci); return a; }) };
+      // without the plan the receiver ignores the run: stop it and say why
+      chain = chain.then(function () { return link.send(plan); }).catch(function (e) {
+        log("plan not delivered (" + e.message + "), stopping");
+        stop("plan not delivered");
+        link.send({ type: "ack", id: id, op: "send", ok: false, why: "could not send the plan (" + e.message + ")" }).catch(function () {});
+      });
+      function rec(on, planPerf) { all++; return { on: on, plan: link.toServer(planPerf), cmd: link.now() }; }
       return {
         edge: function (on, planPerf) {
-          var rec = { on: on, plan: link.toServer(planPerf), cmd: link.now() }; all++;
-          return function (donePerf) { rec.done = link.toServer(donePerf); pend.push(rec); };
+          var r = rec(on, planPerf);
+          return {
+            cmd: function (p) { r.issue = link.toServer(p); },
+            done: function (p) { r.done = link.toServer(p); pend.push(r); },
+            skip: function () { r.skipped = true; skipped++; pend.push(r); },
+            fail: function (why) { r.failed = true; r.why = String(why).slice(0, 60); failed++; pend.push(r); },
+          };
         },
-        end: function (stopped) {
-          setTimeout(function () { clearInterval(timer); flush(); link.send({ type: "end", id: id, stopped: !!stopped, edges: all }); }, 400);
+        skip: function (on, planPerf) { var r = rec(on, planPerf); r.skipped = true; skipped++; pend.push(r); },
+        // sent: marks whose on-edge went out; sent_s: how far into the message
+        end: function (stopped, sent, sentS, why) {
+          // wait for the torch to settle, so every edge is reported before the end
+          var settle = mode() === "torch" ? torchIdle() : new Promise(function (r) { setTimeout(r, 100); });
+          settle.then(function () {
+            clearInterval(timer); flush();
+            var i = subs.indexOf(onClock); if (i >= 0) subs.splice(i, 1);
+            put({ type: "end", id: id, stopped: !!stopped, why: why || null, edges: all, skipped: skipped, failed: failed, batches: seq,
+              sent_spans: sent, spans: msg.spans.length, sent_s: +(+sentS).toFixed(3), clock_jumps: jumps }, "end");
+          });
         },
       };
     },
   };
+  var subs = []; // MorseLink has no "off": runs listen through this list
+  function syncInfo() { var sy = link && link.sync(); return sy ? { rtt: +sy.rtt.toFixed(1) } : null; }
   function sendState() {
-    if (link) link.send({ type: "state", mode: mode(), torchOk: torchOk, armed: armed, playing: playing, ua: navigator.userAgent.slice(0, 120) });
+    if (link) link.send({ type: "state", mode: mode(), torchOk: torchOk, armed: armed, playing: playing, sync: syncInfo(), ua: navigator.userAgent.slice(0, 120) }).catch(function () {});
   }
   function remoteStat() {
     if (!link) return;
     var p = link.peers(), sy = link.sync();
-    $("remoteStat").innerHTML = (link.state() === "open" ? (p.rx ? '<span class="ok">Receiver connected</span>' : "Waiting for the receiver…") : '<span class="bad">Link ' + link.state() + "</span>") +
-      " · session " + esc(link.sid) + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(0) + " ms" : "") + (armed ? " · armed (" + esc(mode()) + ")" : "");
+    $("remoteStat").innerHTML = (link.state() === "open" ? (p.rx ? '<span class="ok">Receiver connected</span>' : "Waiting for the receiver…") : '<span class="bad">Link ' + esc(link.state()) + "</span>") +
+      " · session " + esc(link.sid) + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(0) + " ms" : "") + (armed ? " · armed (" + esc(mode()) + ")" : "") +
+      (p.keyer > 1 ? ' · <span class="bad">' + p.keyer + " phones in this session</span>" : "");
   }
   function arm() {
     var ready = mode() === "torch" ? openTorch() : Promise.resolve(true);
@@ -376,12 +477,39 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
       remoteStat(); sendState();
     });
   }
+  // A command from the receiver, checked before anything is done with it:
+  // junk gets a reason back instead of an exception.
+  function checkCmd(m) {
+    var num = function (x, lo, hi) { return typeof x === "number" && isFinite(x) && x >= lo && x <= hi; };
+    if (typeof m.id !== "string" || m.id.length > 64) return "bad id";
+    if (["stop", "hold", "send"].indexOf(m.op) < 0) return "unknown command";
+    if (m.op !== "send") return null;
+    if (m.lead_s != null && !num(m.lead_s, 0, 10)) return "bad lead_s";
+    if (m.wpm != null && !num(m.wpm, 3, 60)) return "bad wpm";
+    if (m.text != null && (typeof m.text !== "string" || m.text.length > 10000)) return "bad text";
+    if (m.spans == null) return null;
+    if (!Array.isArray(m.spans) || !m.spans.length || m.spans.length > 200000) return "spans must be a non-empty list";
+    var prev = 0;
+    for (var i = 0; i < m.spans.length; i++) {
+      var x = m.spans[i];
+      if (!Array.isArray(x) || !num(x[0], prev, 36000) || !num(x[1], 0.001, 3600)) return "bad span " + i;
+      prev = x[0] + x[1];
+    }
+    return null;
+  }
+  var seenCmd = [];
   function onRemote(m) {
+    subs.forEach(function (f) { f(m); });
     if (m.type === "peers" || m.type === "link") { remoteStat(); if (m.type === "peers" && m.roles && m.roles.rx) sendState(); return; }
-    if (m.type === "result") { $("remoteRes").textContent = m.summary || ""; return; }
+    if (m.type === "result") { $("remoteRes").textContent = typeof m.summary === "string" ? m.summary : ""; return; }
     if (m.type === "hello" && m.from === "rx") { sendState(); return; }
     if (m.type !== "cmd" || m.from !== "rx") return;
-    var ack = function (ok, why) { link.send({ type: "ack", id: m.id, op: m.op, ok: ok, why: why || null }); };
+    if (m.to && m.to !== link.cid) return; // meant for another phone
+    // a retried POST can arrive twice
+    if (typeof m.id === "string") { if (seenCmd.indexOf(m.id) >= 0) return; seenCmd.push(m.id); if (seenCmd.length > 50) seenCmd.shift(); }
+    var ack = function (ok, why) { link.send({ type: "ack", id: typeof m.id === "string" ? m.id : null, op: typeof m.op === "string" ? m.op : null, ok: ok, why: why || null }).catch(function () {}); };
+    var bad = checkCmd(m);
+    if (bad) { log("command refused: " + bad); return ack(false, bad); }
     if ((m.mode === "torch" || m.mode === "screen") && m.mode !== mode()) $("mode").value = m.mode;
     if (m.op === "stop") { stop(); $("lamp").classList.remove("show", "on"); if (torchOk) setLamp(false); return ack(true); }
     var go = (mode() === "torch" ? openTorch() : Promise.resolve(true)).then(function () {
@@ -389,7 +517,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
       if (m.op === "hold") {
         if (playing) return ack(false, "busy sending");
         if (mode() === "screen") $("lamp").classList.toggle("show", !!m.on);
-        setLamp(!!m.on, function (d) { link.send({ type: "held", id: m.id, on: !!m.on, done: link.toServer(d) }); });
+        setLamp(!!m.on, function (d) { link.send({ type: "held", id: m.id, on: !!m.on, done: link.toServer(d) }).catch(function () {}); });
         return ack(true);
       }
       if (m.op === "send") {
@@ -405,7 +533,7 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
         play({ remote: true, id: m.id, lead_s: m.lead_s != null ? m.lead_s : 1 });
       }
     });
-    go.then(sendState);
+    go.then(sendState, function (e) { log("command failed: " + e.message); ack(false, "failed: " + e.message); });
   }
   var sid = new URLSearchParams(location.search).get("s");
   if (sid && /^[A-Za-z0-9_-]{1,32}$/.test(sid) && window.MorseLink) {

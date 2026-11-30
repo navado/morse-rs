@@ -211,7 +211,7 @@
     if (hi - lo >= Math.max(MIN_SPAN, 10 * noise)) a = Math.min(1, Math.max(0, (b - lo) / (hi - lo)));
     trace[trace.length - 1].a = a;
     trace[trace.length - 1].lo = lo; trace[trace.length - 1].hi = hi;
-    if (t > measLast) { meas.push({ t: t, a: a }); measLast = t; while (meas.length && meas[0].t < t - 180) meas.shift(); }
+    if (t > measLast) { meas.push({ t: t, a: a }); measLast = t; while (meas.length && meas[0].t < t - 900) meas.shift(); }
     synthTo(t, a);
   }
   // Linear interpolation of the amplitude between frame times, so a partly
@@ -324,7 +324,7 @@
   // With the keyer linked, the light is held off while the camera settles, so
   // exposure is set for the room and the light stands out when it comes on.
   $("relock").onclick = function () {
-    if (!keyerReady()) return lockCamera();
+    if (!keyerReady() || busyRun) return lockCamera(); // a hold would be refused mid-run
     $("ctl").textContent = "Light off on the phone, then letting the camera adjust…";
     cmd({ op: "hold", on: false });
     setTimeout(lockCamera, 400);
@@ -333,6 +333,7 @@
   function loop() {
     var cb = function (now, md) {
       var t = (md && (md.captureTime || md.expectedDisplayTime)) || now;
+      lastTsSource = !md ? "rAF" : md.captureTime ? "captureTime" : md.expectedDisplayTime ? "expectedDisplayTime" : "rVFC now";
       onFrame(t / 1000);
       if (stream && stream.active) schedule();
     };
@@ -578,14 +579,32 @@
   // The keyer reports every run: {plan} (text, spans, t0), {edges} (each switch:
   // when due, commanded and done, on the server clock), {end}. Frame times
   // are mapped to the same clock, so the light's edges in the camera can be
-  // matched to the keyer's switches one by one.
+  // matched to the keyer's switches one by one. Runs are keyed by the keyer
+  // page's cid as well as the run id, so two phones never mix.
   var qs = new URLSearchParams(location.search), sid = qs.get("s");
   function h(x) { return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   if (!sid || !/^[A-Za-z0-9_-]{1,32}$/.test(sid)) { sid = MorseLink.newId(); qs.set("s", sid); history.replaceState(null, "", location.pathname + "?" + qs.toString()); }
-  var link = MorseLink("rx", sid), keyer = null, runs = {}, busyRun = null, phoneUrlOk = true;
-  function keyerOn() { return !!link.peers().keyer; }
-  function keyerReady() { return keyerOn() && !!(keyer && keyer.armed); }
-  function cmd(o) { o.type = "cmd"; o.id = o.id || o.op + "-" + Date.now().toString(36); o.mode = o.mode || $("lkMode").value; link.send(o); return o.id; }
+  var link = MorseLink("rx", sid), keyer = null, runs = Object.create(null), busyRun = null, busyUntil = 0, phoneUrlOk = true, lastNK = 0;
+  var lastTsSource = "–"; // which frame time loop() got: captureTime, expectedDisplayTime, rVFC now or rAF
+  var calLag = null;      // camera delay found by the last calibration, ms
+  function num(x) { return typeof x === "number" && isFinite(x) ? x : null; }
+  function nKeyers() { var k = (link.peers() || {}).keyer; return typeof k === "number" ? k : 0; }
+  function keyerOn() { return nKeyers() > 0; }
+  function keyerReady() { return nKeyers() === 1 && !!(keyer && keyer.armed); }
+  // busyRun: id of the command whose run is under way; given up at busyUntil
+  // (10 s without a plan, or the run's length + 5 s once the plan is in)
+  function setBusy(id, forMs) { busyRun = id || null; busyUntil = id ? Date.now() + forMs : 0; }
+  function cmd(o) {
+    // with two phones both would play and the reports could not be told apart
+    if (nKeyers() > 1 && o.op !== "stop") { $("lkRun").textContent = "More than one phone is in this session: close the extra send page."; return null; }
+    o.type = "cmd"; o.id = o.id || o.op + "-" + Date.now().toString(36); o.mode = o.mode || $("lkMode").value;
+    link.send(o).catch(function (e) {
+      $("lkRun").textContent = "Could not reach the phone (" + e.message + ").";
+      if (busyRun === o.id) setBusy(null);
+      lkStatus();
+    });
+    return o.id;
+  }
   function srvOff() { return link.toServer(0); } // server ms = perf ms + this
   fetch("api/info").then(function (r) { return r.json(); }).catch(function () { return {}; }).then(function (info) {
     var base = location.protocol === "https:" ? location.origin : (info.phone_base || location.origin);
@@ -594,29 +613,49 @@
     $("lkUrl").textContent = url; $("lkUrl").href = url;
     try { var q = qrcode(0, "M"); q.addData(url); q.make(); $("qr").innerHTML = q.createImgTag(4, 2, "QR code: " + url); } catch (e) { $("qr").hidden = true; }
   });
+  $("lkRuns").tHead.innerHTML = "<tr><th>run</th><th>sent</th><th>decoded</th><th>CER</th><th>edges seen</th><th>on delay med / p90</th><th>off delay med / p90</th>" +
+    "<th>mark stretch</th><th>clock ±</th><th>keyer late med / max</th><th>torch cmd</th><th>WPM</th><th>frame time</th><th>notes</th></tr>";
+  var cap = $("lkRuns").createCaption();
+  cap.textContent = "Delays are phone-report → camera: from the time the phone says a switch took effect to the edge the camera sees. Clock ± is the worst case of the two clock syncs.";
   function lkStatus() {
-    var sy = link.sync(), on = keyerOn(), k = keyer;
+    var now = Date.now();
+    if (busyRun && now > busyUntil) setBusy(null);
+    // a run whose end never came (phone gone, end lost): score what is there
+    for (var k in runs) { var r = runs[k]; if (!r.end && now > r.deadline) endRun(r, { stopped: true, why: "no end from the phone" }); }
+    var sy = link.sync(), nk = nKeyers(), on = nk > 0, kk = keyer;
     $("lkStat").innerHTML = (link.state() === "open" ? "" : '<span class="bad">link ' + h(link.state()) + "</span> · ") +
-      (on ? '<span class="ok">phone connected</span>' + (k ? " · " + h(k.mode) + (k.mode === "torch" ? (k.torchOk ? " ready" : " not available") : "") + (k.armed ? " · armed" : ' · <span class="warn">tap Arm on the phone</span>') + (k.playing ? " · sending" : "") : "")
-         : "waiting for the phone") +
+      (nk > 1 ? '<span class="bad">' + nk + " phones in this session: close all but one</span>"
+       : on ? '<span class="ok">phone connected</span>' + (kk ? " · " + h(kk.mode) + (kk.mode === "torch" ? (kk.torchOk ? " ready" : " not available") : "") + (kk.armed ? " · armed" : ' · <span class="warn">tap Arm on the phone</span>') + (kk.playing ? " · sending" : "") : "")
+       : "waiting for the phone") +
       " · session " + h(sid) + (sy ? " · clock ±" + (sy.rtt / 2).toFixed(1) + " ms" : "") + (phoneUrlOk ? "" : ' · <span class="warn">no https address for the phone: run tailscale serve</span>');
-    ["lkSend", "lkCal", "lkOn", "lkOff"].forEach(function (id) { $(id).disabled = !on || !!busyRun; });
+    ["lkSend", "lkCal", "lkOn", "lkOff"].forEach(function (id) { $(id).disabled = !on || nk > 1 || !!busyRun; });
     $("lkStop").disabled = !on;
   }
   setInterval(lkStatus, 1000);
+  function runKey(m) { return (typeof m.cid === "string" ? m.cid : "") + "|" + m.id; }
+  function findRun(id) { for (var k in runs) if (runs[k].id === id) return runs[k]; return null; }
   link.on(function (m) {
+    var fromKeyer = m.from === "keyer" && typeof m.id === "string" && m.id.length <= 64, r = fromKeyer ? runs[runKey(m)] : null;
     if (m.type === "state" && m.from === "keyer") { keyer = m; if (m.mode === "torch" || m.mode === "screen") $("lkMode").value = m.mode; }
-    else if (m.type === "peers") { if (!(m.roles || {}).keyer) keyer = null; else if (!keyer) link.send({ type: "hello" }); }
-    else if (m.type === "ack" && m.from === "keyer" && !m.ok) { $("lkRun").textContent = "Phone: " + m.why; busyRun = null; }
-    else if (m.type === "plan" && m.from === "keyer") startRun(m);
-    else if (m.type === "edges" && runs[m.id]) { var r = runs[m.id]; Array.prototype.push.apply(r.edges, m.list); if (!r.cal) maybeAutoFind(r); }
-    else if (m.type === "end" && runs[m.id]) endRun(runs[m.id], m);
+    else if (m.type === "peers") {
+      var nk = nKeyers();
+      if (!nk) { keyer = null; if (busyRun) setBusy(null); } // the run, if any, ends by its deadline
+      else if (!keyer || nk !== lastNK) { keyer = null; link.send({ type: "hello" }).catch(function () {}); }
+      lastNK = nk;
+    }
+    else if (m.type === "ack" && m.from === "keyer" && !m.ok) {
+      $("lkRun").textContent = "Phone: " + (typeof m.why === "string" ? m.why : "refused");
+      if (m.id === busyRun) setBusy(null); // a refused hold must not end a run in progress
+    }
+    else if (m.type === "plan" && fromKeyer) startRun(m);
+    else if (m.type === "edges" && r && Array.isArray(m.list)) addEdges(r, m);
+    else if (m.type === "end" && r && !r.end) endRun(r, m);
     lkStatus();
   });
-  $("lkSend").onclick = function () { busyRun = cmd({ op: "send", text: $("lkText").value, wpm: +$("lkWpm").value || 12, lead_s: 1 }); lkStatus(); };
+  $("lkSend").onclick = function () { var id = cmd({ op: "send", text: $("lkText").value, wpm: +$("lkWpm").value || 12, lead_s: 1 }); if (id) setBusy(id, 10000); lkStatus(); };
   $("lkOn").onclick = function () { cmd({ op: "hold", on: true }); };
   $("lkOff").onclick = function () { cmd({ op: "hold", on: false }); };
-  $("lkStop").onclick = function () { cmd({ op: "stop" }); busyRun = null; lkStatus(); };
+  $("lkStop").onclick = function () { cmd({ op: "stop" }); setBusy(null); lkStatus(); };
   $("lkCal").onclick = function () { calibrate(); };
   // 20 chips of 200 ms from a fixed pseudo-random sequence: sharp, unlike
   // anything else in the room, and long enough to rise above the noise.
@@ -625,48 +664,71 @@
     if (!stream) { $("lkRun").textContent = "Open the camera first."; return; }
     var spans = [], i = 0;
     while (i < CAL.length) { if (!CAL[i]) { i++; continue; } var j = i; while (j < CAL.length && CAL[j]) j++; spans.push([i * CHIP, (j - i) * CHIP]); i = j; }
-    busyRun = cmd({ op: "send", id: "cal-" + Date.now().toString(36), spans: spans, text: "", lead_s: 0.5 });
+    var id = cmd({ op: "send", id: "cal-" + Date.now().toString(36), spans: spans, text: "", lead_s: 0.5 });
+    if (!id) return;
+    setBusy(id, 10000);
     $("lkRun").textContent = "Calibrating: the phone blinks a 4 s pattern…"; lkStatus();
   }
   function startRun(m) {
-    runs[m.id] = { id: m.id, plan: m, edges: [], cal: /^cal-/.test(m.id), found: false };
+    var key = runKey(m);
+    if (runs[key]) return; // the same plan again (a retried post)
+    var dur = num(m.dur_s) != null ? Math.min(Math.max(m.dur_s, 0), 7200) : 60;
+    var lead = num(m.t0) != null && num(m.ts) != null ? Math.min(Math.max(m.t0 - m.ts, 0), 10000) : 1000;
+    // spans: [start_s, dur_s] or [start_s, dur_s, letter index in text]
+    var spans = (Array.isArray(m.spans) ? m.spans : []).filter(function (x) { return Array.isArray(x) && num(x[0]) != null && num(x[1]) != null; });
+    runs[key] = { key: key, id: m.id, cid: m.cid, plan: m, text: typeof m.text === "string" ? m.text : "", spans: spans, edges: [], seqs: {},
+      cal: /^cal-/.test(m.id), found: false, deadline: Date.now() + lead + dur * 1000 + 8000 };
+    link.resync(); // fresh clock offset for this run
     // close what the decoder still holds from before, so it is not counted in
     // this run (the plan comes a lead-in ahead of the first flash)
     if (W && H) {
       var nf = W.md_flush(H); apply(jsonAt(W.md_out_ptr(H), nf));
       if (finalText && !/\s$/.test(finalText)) { finalText += " "; finalTimes.push(curT); }
     }
-    if (!busyRun) busyRun = m.id;
-    if (!runs[m.id].cal) $("lkRun").textContent = "Run " + m.id + ": sending " + (m.text ? '"' + m.text + '"' : "a recording") + (m.wpm ? " at " + (+m.wpm).toFixed(0) + " WPM" : "") + " by " + m.mode + "…";
+    if (!busyRun || busyRun === m.id) setBusy(m.id, lead + dur * 1000 + 5000);
+    var wpm = num(m.wpm);
+    if (!runs[key].cal) $("lkRun").textContent = "Run " + m.id + ": sending " + (runs[key].text ? '"' + runs[key].text + '"' : "a recording") + (wpm ? " at " + wpm.toFixed(0) + " WPM" : "") + " by " + String(m.mode) + "…";
+  }
+  function addEdges(r, m) {
+    // a retried post can deliver a batch twice; seq numbers also show lost batches
+    if (num(m.seq) != null) { if (r.seqs[m.seq]) return; r.seqs[m.seq] = true; }
+    m.list.forEach(function (e) {
+      if (!e || typeof e !== "object" || num(e.plan) == null) return;
+      r.edges.push({ on: e.on === true, plan: e.plan, cmd: num(e.cmd), issue: num(e.issue), done: num(e.done), skipped: e.skipped === true, failed: e.failed === true });
+    });
+    if (!r.cal) maybeAutoFind(r);
   }
   function endRun(r, m) {
     r.end = m;
     setTimeout(function () {
       if (r.cal) {
         var f = correlateFind(r, true);
-        $("lkRun").textContent = f ? "Light found at " + roi.x.toFixed(0) + "," + roi.y.toFixed(0) + ": pattern match " + f.c.toFixed(2) + ", camera sees switches " + f.lag + " ms after the phone reports them." + (f.c < 0.6 ? " Weak match: is the light in view?" : "")
+        if (f) calLag = f.lag;
+        $("lkRun").textContent = f ? "Light found at " + roi.x.toFixed(0) + "," + roi.y.toFixed(0) + ": pattern match " + f.c.toFixed(2) + ", camera sees switches " + Math.abs(f.lag) + " ms " + (f.lag >= 0 ? "after" : "before") + " the phone reports them." + (f.c < 0.6 ? " Weak match: is the light in view?" : "")
                                    : "Calibration: no spot matched the pattern. Is the light in view of the camera?";
       }
       // the decoder finishes a letter about a word gap after its last element
-      setTimeout(function () { analyze(r); busyRun = null; lkStatus(); }, r.cal ? 100 : 3000);
+      setTimeout(function () { analyze(r); if (busyRun === r.id) setBusy(null); lkStatus(); }, r.cal ? 100 : 3000);
     }, 600);
   }
   // Known on-intervals of a run, server ms (done times; plan if not reported).
   function onIntervals(r) {
-    var ed = r.edges.slice().sort(function (a, b) { return (a.done || a.plan) - (b.done || b.plan); }), iv = [], at = null;
+    var ed = r.edges.filter(function (e) { return !e.skipped && !e.failed; }).sort(function (a, b) { return (a.done || a.plan) - (b.done || b.plan); }), iv = [], at = null;
     ed.forEach(function (e) { var t = e.done || e.plan; if (e.on) at = t; else if (at != null) { iv.push([at, t]); at = null; } });
     return iv;
   }
   // Which spot follows the run's known on/off timeline best: Pearson
   // correlation of every spot's ring with the timeline, for camera delays of
-  // 0..400 ms. Locks onto it (replaying the ring) if it is clearly better
-  // than the current spot.
+  // -100..800 ms (negative: the phone reports a switch a little after the
+  // light already changed, e.g. the screen's report waits for two frames).
+  // Locks onto it (replaying the ring) if it is clearly better than the
+  // current spot.
   function correlateFind(r, force) {
     var iv = onIntervals(r); if (iv.length < 2) return null;
-    var off = srvOff(), tA = iv[0][0] - 300, tB = iv[iv.length - 1][1] + 300;
+    var off = srvOff(), tA = iv[0][0] - 300, tB = iv[iv.length - 1][1] + 900;
     var fr = gridHist.filter(function (f) { var ts = f.t * 1000 + off; return ts >= tA && ts <= tB; }), n = fr.length;
     if (n < 20) return null;
-    var lags = []; for (var L = 0; L <= 400; L += 20) lags.push(L);
+    var lags = []; for (var L = -100; L <= 800; L += 20) lags.push(L);
     var refs = lags.map(function (L) {
       var a = new Float32Array(n), m = 0, q = 0;
       for (var i = 0; i < n; i++) { var ts = fr[i].t * 1000 + off - L; a[i] = iv.some(function (v) { return ts >= v[0] && ts < v[1]; }) ? 1 : 0; m += a[i]; }
@@ -703,6 +765,7 @@
   }
   function med(a) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return s[s.length >> 1]; }
   function p90(a) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(s.length * 0.9))]; }
+  function max(a) { return a.length ? Math.max.apply(null, a) : null; }
   function ms(v) { return v == null ? "–" : v.toFixed(0); }
   function norm(t) { return (t || "").toUpperCase().replace(/\s+/g, " ").trim(); }
   function edit(a, b) {
@@ -728,37 +791,107 @@
     });
     return out;
   }
+  // Shortest mark and shortest gap of the plan, ms.
+  function shortest(r) {
+    var mk = Infinity, gp = Infinity;
+    r.spans.forEach(function (s, i) {
+      mk = Math.min(mk, s[1]);
+      if (i) gp = Math.min(gp, s[0] - (r.spans[i - 1][0] + r.spans[i - 1][1]));
+    });
+    return { mark: isFinite(mk) ? mk * 1000 : null, el: isFinite(Math.min(mk, gp)) ? Math.min(mk, gp) * 1000 : null };
+  }
+  // One camera delay for the whole run: the offset at which the most keyer
+  // switches have a camera edge of the same direction within ±w/2. Matching
+  // each switch to its nearest edge on its own pairs the wrong ones once the
+  // delay is more than half an element.
+  function runLag(ed, det, w) {
+    var diffs = [];
+    ed.forEach(function (e) { det.forEach(function (d) { if (d.on === e.on) { var x = d.t - e.done; if (x > -150 && x < 1000) diffs.push(x); } }); });
+    var prior = calLag != null ? calLag : 80;
+    if (!diffs.length) return prior;
+    diffs.sort(function (a, b) { return a - b; });
+    var bestN = 0, cands = [], lo = 0;
+    for (var hi = 0; hi < diffs.length; hi++) {
+      while (diffs[hi] - diffs[lo] > w) lo++;
+      var n = hi - lo + 1;
+      if (n > bestN) { bestN = n; cands = []; }
+      if (n === bestN) cands.push([lo, hi]);
+    }
+    // ties (a very regular pattern): the one nearest the calibrated delay
+    var pick = null;
+    cands.forEach(function (c) { var mid = diffs[(c[0] + c[1]) >> 1]; if (!pick || Math.abs(mid - prior) < Math.abs(pick - prior)) pick = mid; });
+    return pick;
+  }
+  // Reference text for scoring. A stopped run counts only the letters whose
+  // marks all went out (the plan's spans carry each mark's letter index).
+  function refText(r) {
+    var e = r.end || {};
+    if (!e.stopped) return { text: norm(r.text) };
+    var ns = num(e.sent_spans), sp = r.spans;
+    if (ns == null || !sp.length || sp.some(function (x) { return num(x[2]) == null; })) return { text: null };
+    if (ns <= 0) return { text: "" };
+    var k = Math.min(ns, sp.length) - 1, ci = sp[k][2], full = k + 1 >= sp.length || sp[k + 1][2] !== ci;
+    return { text: norm(r.text.slice(0, full ? ci + 1 : ci)) };
+  }
   function analyze(r) {
-    var ed = r.edges.filter(function (e) { return e.done != null; }).sort(function (a, b) { return a.done - b.done; });
-    if (!ed.length) { $("lkRun").textContent = "Run " + r.id + ": the phone reported no switches."; return; }
-    var tA = ed[0].done - 500, tB = ed[ed.length - 1].done + 1500, det = seenEdges(tA, tB);
+    var end = r.end || {}, all = r.edges;
+    var ed = all.filter(function (e) { return e.done != null && !e.skipped && !e.failed; }).sort(function (a, b) { return a.done - b.done; });
+    var nSkip = all.filter(function (e) { return e.skipped; }).length, nFail = all.filter(function (e) { return e.failed; }).length;
+    var lost = num(end.edges) != null ? Math.max(0, end.edges - all.length) : 0;
+    if (!ed.length) { $("lkRun").textContent = "Run " + r.id + ": the phone reported no switches" + (nSkip + nFail ? " (" + nSkip + " skipped, " + nFail + " failed)" : "") + "."; return; }
+    var sh = shortest(r), w = Math.max(20, (sh.el || 100) / 2);
+    var tA = ed[0].done - 300, tB = ed[ed.length - 1].done + 1500, det = seenEdges(tA, tB);
+    var lag = runLag(ed, det, w);
     var on = [], offL = [], cmdL = [], stretch = [], seen = 0, lastOn = null;
     ed.forEach(function (e) {
-      cmdL.push(e.done - e.cmd);
-      var bestD = null;
-      det.forEach(function (d) { if (!d.used && d.on === e.on && d.t > e.done - 150 && d.t < e.done + 500 && (!bestD || Math.abs(d.t - e.done - 80) < Math.abs(bestD.t - e.done - 80))) bestD = d; });
+      // torch: from the command to the promise resolving
+      var c0 = e.issue != null ? e.issue : e.cmd;
+      if (c0 != null) cmdL.push(e.done - c0);
+      var bestD = null, want = e.done + lag;
+      det.forEach(function (d) { if (!d.used && d.on === e.on && Math.abs(d.t - want) <= w && (!bestD || Math.abs(d.t - want) < Math.abs(bestD.t - want))) bestD = d; });
       if (!bestD) { if (e.on) lastOn = null; return; }
       bestD.used = true; seen++;
       (e.on ? on : offL).push(bestD.t - e.done);
       if (e.on) lastOn = { e: e, d: bestD }; else if (lastOn) { stretch.push((bestD.t - lastOn.d.t) - (e.done - lastOn.e.done)); lastOn = null; }
     });
     var extra = det.filter(function (d) { return !d.used; }).length;
+    // how late the keyer commanded each switch (a stalled page sends in bursts)
+    var late = all.filter(function (e) { return e.cmd != null; }).map(function (e) { return e.cmd - e.plan; });
+    var lateMax = max(late), isLate = lateMax != null && sh.mark != null && lateMax > sh.mark / 2;
+    // clock error bound: each page's offset is good to ±rtt/2
+    var ks = r.plan.sync && num(r.plan.sync.rtt), rs = link.sync(), pm = ks != null && rs ? ks / 2 + rs.rtt / 2 : null;
     // text decoded while this run was on (signal time of each letter)
-    var off = srvOff(), p0 = (ed[0].done - off) / 1000 - 0.3, p1 = (ed[ed.length - 1].done - off) / 1000 + 4, got = "";
+    // up to 4 s after the last switch, but not into a run that started since
+    var endT = ed[ed.length - 1].done + 4000;
+    for (var k2 in runs) { var o = runs[k2]; if (o !== r && num(o.plan.ts) != null && o.plan.ts > r.plan.ts && num(o.plan.t0) != null) endT = Math.min(endT, Math.max(o.plan.t0, ed[ed.length - 1].done + 300)); }
+    var off = srvOff(), p0 = (ed[0].done - off) / 1000 - 0.3, p1 = (endT - off) / 1000, got = "";
     for (var i = 0; i < finalText.length; i++) if (finalTimes[i] >= p0 && finalTimes[i] <= p1) got += finalText[i];
     if (curT <= p1) got += partText();
-    var sent = norm(r.plan.text), dec = norm(got), cer = sent ? edit(dec, sent) / sent.length : null;
+    var ref = refText(r), sent = ref.text, dec = norm(got), cer = sent ? edit(dec, sent) / sent.length : null;
+    var notes = [];
+    if (end.stopped) notes.push("stopped" + (typeof end.why === "string" ? " (" + end.why + ")" : "") + (sent == null ? ", not scored" : ""));
+    if (isLate) notes.push("keyer late");
+    if (nSkip) notes.push(nSkip + " skipped");
+    if (nFail) notes.push(nFail + " failed");
+    if (lost) notes.push(lost + " reports lost");
+    if (num(end.clock_jumps)) notes.push("phone clock jumped");
+    if (pm == null) notes.push("phone clock unknown"); else if (pm > 10) notes.push("clock ±" + pm.toFixed(0) + " ms");
     var row = document.createElement("tr");
-    var cells = [r.cal ? "calibration" : r.id.replace(/^send-|^local-/, ""), r.cal ? "pattern" : sent || "(recording)", r.cal ? "" : dec || "–",
+    var cells = [r.cal ? "calibration" : r.id.replace(/^send-|^local-/, ""), r.cal ? "pattern" : (sent == null ? norm(r.text) : sent) || "(recording)", r.cal ? "" : dec || "–",
       cer == null ? "–" : (100 * cer).toFixed(1) + "%", seen + "/" + ed.length + (extra ? " +" + extra : ""),
       ms(med(on)) + " / " + ms(p90(on)), ms(med(offL)) + " / " + ms(p90(offL)), (med(stretch) >= 0 ? "+" : "") + ms(med(stretch)) + " ms",
-      r.plan.mode === "torch" ? ms(med(cmdL)) + " ms" : "–", (r.plan.wpm ? (+r.plan.wpm).toFixed(0) : "–") + " → " + (lastWpm ? lastWpm.toFixed(0) : "–")];
-    cells.forEach(function (c, k) { var td = document.createElement("td"); td.textContent = c; if (k >= 3) td.className = "n"; row.appendChild(td); });
+      pm == null ? "–" : "±" + pm.toFixed(pm < 10 ? 1 : 0) + " ms", ms(med(late)) + " / " + ms(lateMax) + " ms",
+      r.plan.mode === "torch" ? ms(med(cmdL)) + " ms" : "–", (num(r.plan.wpm) ? r.plan.wpm.toFixed(0) : "–") + " → " + (lastWpm ? lastWpm.toFixed(0) : "–"),
+      lastTsSource, notes.join(", ")];
+    cells.forEach(function (c, k) { var td = document.createElement("td"); td.textContent = c; if (k >= 3 && k < 12) td.className = "n"; if (k === 13 && (isLate || (pm != null && pm > 10))) td.className = "warn"; row.appendChild(td); });
     $("lkRuns").tBodies[0].prepend(row);
-    var sum = (r.cal ? "Calibration" : "Run") + ": edges seen " + seen + "/" + ed.length + (cer != null ? ", CER " + (100 * cer).toFixed(1) + "%" : "") + ", on delay " + ms(med(on)) + " ms, off delay " + ms(med(offL)) + " ms" + (dec && !r.cal ? ', decoded "' + dec + '"' : "");
+    var sum = (r.cal ? "Calibration" : "Run") + ": edges seen " + seen + "/" + ed.length + (cer != null ? ", CER " + (100 * cer).toFixed(1) + "%" : "") +
+      ", phone-report → camera delay on " + ms(med(on)) + " ms, off " + ms(med(offL)) + " ms" + (pm != null ? " (clock ±" + pm.toFixed(pm < 10 ? 1 : 0) + " ms)" : "") +
+      (dec && !r.cal ? ', decoded "' + dec + '"' : "") + (notes.length ? ". " + notes.join(", ") : "");
     if (!r.cal) $("lkRun").textContent = sum;
-    link.send({ type: "result", id: r.id, summary: sum });
-    window.__lastRun = { id: r.id, seen: seen, total: ed.length, extra: extra, on: on, off: offL, stretch: stretch, cmd: cmdL, sent: sent, decoded: dec, cer: cer, lag: r.lag };
+    link.send({ type: "result", id: r.id, summary: sum }).catch(function () {});
+    window.__lastRun = { id: r.id, seen: seen, total: ed.length, extra: extra, on: on, off: offL, stretch: stretch, cmd: cmdL, sent: sent, decoded: dec, cer: cer, lag: r.lag, runLag: lag,
+      late: late, lateMax: lateMax, skipped: nSkip, failed: nFail, lost: lost, pm: pm, tsSource: lastTsSource, stopped: !!end.stopped, notes: notes };
   }
   lkStatus();
 
