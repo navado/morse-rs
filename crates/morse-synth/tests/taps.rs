@@ -1,5 +1,5 @@
 use morse_core::{encode, timeline, EncodeOpts, TimingParams};
-use morse_synth::{expand_matrix, generate, render_taps, tap_events, ChannelParams, Matrix, TapParams, Truth};
+use morse_synth::{expand_matrix, generate, render_taps, tap_events, taps_snr_ref_db, ChannelParams, Matrix, TapParams, Truth};
 
 fn spans(text: &str, wpm: f32) -> Vec<morse_core::KeySpan> {
     timeline(&encode(text, EncodeOpts::default()).unwrap(), &TimingParams { wpm, ..Default::default() }).unwrap()
@@ -72,4 +72,10 @@ fn matrix_taps_kind() {
     // with tone audio on as well, both kinds come out
     let both = expand_matrix(&Matrix { audio: true, ..m }, "the quick brown fox").unwrap();
     assert_eq!(both.len(), 8);
+}
+
+#[test]
+fn snr_on_the_tone_scale() {
+    assert!((taps_snr_ref_db(12.0, 16000) - 21.03).abs() < 0.01);
+    assert!((taps_snr_ref_db(12.0, 8000) - 18.02).abs() < 0.01);
 }

@@ -15,4 +15,4 @@ mod dataset;
 pub use dataset::{expand_matrix, generate, CaseSpec, Matrix, Truth};
 
 mod taps;
-pub use taps::{render_taps, tap_events, TapParams};
+pub use taps::{render_taps, tap_events, taps_snr_ref_db, TapParams};

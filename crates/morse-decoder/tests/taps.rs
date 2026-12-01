@@ -166,7 +166,7 @@ fn classifier_m1_tone_and_m5_taps() {
 }
 
 /// M5 acceptance on synthetic taps: clean and 20 dB, jitter 0 and 0.15,
-/// 5-30 WPM, two repeats (the m5 matrix seed). Measured: 0.00 % CER.
+/// 5-30 WPM, two repeats (the m5 matrix seed). Measured: 0.07 % CER.
 #[test]
 fn m5_acceptance_clean_and_20db() {
     let m5: Matrix = serde_json::from_str(include_str!("../../../datasets/m5-matrix.json")).unwrap();
@@ -183,4 +183,23 @@ fn m5_acceptance_clean_and_20db() {
     }
     let mean = total / cases.len() as f64;
     assert!(mean < 0.005, "mean CER {mean:.4} over {} cases", cases.len());
+}
+
+/// The 12 dB cell of the m5 matrix (click peak 4 noise sigmas; 21 dB on
+/// the tone path's 500 Hz scale at 16 kHz). Not at the 1 % target: a
+/// regression gate at the measured 12.6 % with margin.
+#[test]
+fn m5_12db_regression() {
+    let m5: Matrix = serde_json::from_str(include_str!("../../../datasets/m5-matrix.json")).unwrap();
+    let m = Matrix { snr_db: vec![Some(12.0)], ..m5 };
+    let dir = tempfile::tempdir().unwrap();
+    let cases = expand_matrix(&m, CORPUS).unwrap();
+    let mut total = 0.0;
+    for c in &cases {
+        let t = generate(c, dir.path()).unwrap();
+        let r = decode_pcm_as(&morse_decoder::read_wav(&dir.path().join(&t.media[0])).unwrap(), &DecoderConfig::default(), MediumMode::Taps).1;
+        total += cer(&t.text, &r.text);
+    }
+    let mean = total / cases.len() as f64;
+    assert!(mean < 0.18, "mean CER {mean:.4} over {} cases", cases.len());
 }

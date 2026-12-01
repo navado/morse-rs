@@ -241,6 +241,39 @@ impl<'a> Flux<'a> {
         }
     }
 
+    /// Time-frequency template detector: the mean excess whitened power of
+    /// `frames` at offsets -4..=6 frames, as `s / (1 + s)` weights per
+    /// offset and bin, correlated with the excess whitened power.
+    fn template(&self, frames: &[usize]) -> Vec<f32> {
+        let (nb, nf) = (self.st.floor.len(), self.white.len());
+        if frames.is_empty() {
+            return vec![0.0; nf];
+        }
+        let noise: Vec<f32> = (0..nb).map(|k| (self.csum[nf][k] / nf.max(1) as f64) as f32).collect();
+        let offs: Vec<isize> = (-4..=6).collect();
+        let at = |f: usize, o: isize| -> usize { (f as isize + o).clamp(0, nf as isize - 1) as usize };
+        let w: Vec<Vec<f32>> = offs
+            .iter()
+            .map(|&o| {
+                (0..nb)
+                    .map(|k| {
+                        let sig = frames.iter().map(|&f| self.white[at(f, o)][k]).sum::<f32>() / frames.len() as f32;
+                        let snr = (sig / noise[k].max(1e-30) - 1.0).max(0.0);
+                        snr / (1.0 + snr)
+                    })
+                    .collect()
+            })
+            .collect();
+        (0..nf)
+            .map(|f| {
+                offs.iter()
+                    .zip(&w)
+                    .map(|(&o, wk)| self.white[at(f, o)].iter().zip(&noise).zip(wk).map(|((&x, &n), &g)| g * (x - n)).sum::<f32>())
+                    .sum()
+            })
+            .collect()
+    }
+
     fn onset(&self, i: usize, strength: f32, class_strength: [f32; 2]) -> Onset {
         let st = self.st;
         let nb = st.floor.len();
@@ -289,10 +322,32 @@ pub fn detect_onsets_min(pcm: &Pcm, min_strength: f32) -> Vec<Onset> {
 }
 
 fn onsets_of(samples: &[f32], sr: u32, min_strength: f32) -> Vec<Onset> {
-    let Some(st) = stft(samples, sr) else { return vec![] };
+    detect(samples, sr, min_strength, None).map_or(vec![], |d| d.onsets)
+}
+
+/// Onsets plus the press- and release-matched detection functions (noise
+/// sigmas per 1 ms frame) for the segmental search.
+struct Detection {
+    onsets: Vec<Onset>,
+    zp: Vec<f32>,
+    zr: Vec<f32>,
+    hop_s: f64,
+}
+
+/// With `known` key-down intervals, each key sound gets a time-frequency
+/// template learned from its press or release frames (`Flux::template`),
+/// and only the two detection functions are returned.
+fn detect(samples: &[f32], sr: u32, min_strength: f32, known: Option<&[(f64, f64)]>) -> Option<Detection> {
+    let st = stft(samples, sr)?;
     let fx = Flux::new(&st);
     let half = ((0.012 / st.hop_s).round() as usize).max(1);
     let uni = fx.weights(&[]);
+    let frame = |t: f64| ((t / st.hop_s - 0.5).round().max(0.0) as usize).min(st.power.len() - 1);
+    if let Some(marks) = known {
+        let (fp, fr): (Vec<usize>, Vec<usize>) = marks.iter().map(|m| (frame(m.0), frame(m.1))).unzip();
+        let (zp, zr) = (robust_z(&fx.template(&fp)), robust_z(&fx.template(&fr)));
+        return Some(Detection { onsets: vec![], zp, zr, hop_s: st.hop_s });
+    }
     let z1 = robust_z(&fx.flux(&uni));
     let p1 = local_max(&z1, half, 1.5 * ONSET_SIGMA);
     let mut wp = uni.clone();
@@ -312,7 +367,8 @@ fn onsets_of(samples: &[f32], sr: u32, min_strength: f32) -> Vec<Onset> {
     if let Some(&top) = pv.get(pv.len() / 10) {
         peaks.retain(|&i| det[i] >= 0.02 * top);
     }
-    peaks.into_iter().map(|i| fx.onset(i, det[i], [zp[i] / ONSET_SIGMA, zr[i] / ONSET_SIGMA])).collect()
+    let onsets = peaks.into_iter().map(|i| fx.onset(i, det[i], [zp[i] / ONSET_SIGMA, zr[i] / ONSET_SIGMA])).collect();
+    Some(Detection { onsets, zp, zr, hop_s: st.hop_s })
 }
 
 /// Onsets at full detection level (`strength >= 1`); see `detect_onsets_min`.
@@ -714,11 +770,254 @@ const CANDIDATE_STRENGTH: f32 = 0.6;
 /// Key-down intervals of a tap recording (straight-key mode) and the
 /// median press strength in dB over the detection level.
 pub fn tap_marks(pcm: &Pcm) -> (Vec<(f64, f64)>, f32) {
-    let onsets = detect_onsets_min(pcm, CANDIDATE_STRENGTH);
-    let labels = label_onsets(&onsets);
-    let marks = pair_onsets(&onsets, &labels);
+    let Some(det) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, None) else { return (vec![], 0.0) };
+    let onsets = &det.onsets;
+    let labels = label_onsets(onsets);
     let mut st: Vec<f32> = onsets.iter().zip(&labels).filter(|(_, l)| **l == TapLabel::Press).map(|(o, _)| o.strength).collect();
-    (marks, 10.0 * median(&mut st).max(1.0).log10())
+    let snr = 10.0 * median(&mut st).max(1.0).log10();
+    let pairs = pair_onsets(onsets, &labels);
+    let (Some(u), Some(model)) = (unit_of(onsets, &labels), ClassModel::fit(onsets, &labels)) else { return (pairs, snr) };
+    let p = DpParams::default();
+    // the unit from the first labelling can be off by a factor of two:
+    // try a few around it and keep the best-scoring reading
+    // and the first labelling may have press and release the wrong way
+    // round: try the swapped class model too
+    let mut best = (vec![], f64::INFINITY);
+    let swapped = (Detection { onsets: vec![], zp: det.zr.clone(), zr: det.zp.clone(), hop_s: det.hop_s }, model.swapped());
+    for (d, m) in [(&det, &model), (&swapped.0, &swapped.1)] {
+        for f in [0.5, 0.71, 1.0, 1.41, 2.0] {
+            let r = segment_dp(d, m, u * f, &p);
+            if r.1 < best.1 {
+                best = r;
+            }
+        }
+    }
+    let mut marks = orient_marks(best.0);
+    // re-learn both key sounds, the class model and the unit from the
+    // decoded marks (many more clicks than the first pass), then search again
+    for _ in 0..p.iters {
+        let mut m: Vec<f64> = marks.iter().map(|(a, b)| b - a).collect();
+        if m.len() < 8 {
+            break;
+        }
+        m.sort_by(|a, b| a.total_cmp(b));
+        let Some(d2) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, Some(&marks)) else { break };
+        let Some(m2) = ClassModel::fit_marks(&d2, &marks) else { break };
+        marks = orient_marks(segment_dp(&d2, &m2, m[m.len() / 4], &p).0);
+    }
+    (marks, snr)
+}
+
+/// Word gaps (7 units) are the longest silences and no mark is that long.
+/// If most of the longest intervals of a reading are marks, the reading has
+/// press and release the wrong way round (possible when the two key sounds
+/// are alike): pair each release with the next press instead.
+fn orient_marks(marks: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    if marks.len() < 4 {
+        return marks;
+    }
+    let mut iv: Vec<(f64, bool)> = marks.iter().map(|m| (m.1 - m.0, true)).collect();
+    iv.extend(marks.windows(2).map(|w| (w[1].0 - w[0].1, false)));
+    iv.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let top = (iv.len() / 30).max(3);
+    let as_marks = iv[..top].iter().filter(|x| x.1).count();
+    if 2 * as_marks <= top {
+        return marks;
+    }
+    marks.windows(2).map(|w| (w[0].1, w[1].0)).collect()
+}
+
+/// Weights of the segmental search, set on a separate seed of the taps
+/// matrix (`m5-matrix.json` is the check).
+struct DpParams {
+    /// Evidence per noise sigma of the matched level, and its zero point.
+    a: f64,
+    b: f64,
+    /// Weight and clamp of the press/release class log-likelihood ratio.
+    c: f64,
+    k: f64,
+    /// A typical click is rescaled to this many sigmas.
+    zref: f32,
+    /// Log-normal spread of mark and gap lengths around 1, 3, 7 units.
+    sigma: f64,
+    /// Most a pause (gap over 7 units) costs.
+    pause: f64,
+    /// Lowest candidate level, sigmas.
+    floor: f32,
+    /// Rounds of re-learning templates, class model and unit.
+    iters: usize,
+}
+
+impl Default for DpParams {
+    fn default() -> Self {
+        Self { a: 1.0, b: 4.5, c: 1.0, k: 3.0, zref: 20.0, sigma: 0.15, pause: 4.0, floor: 1.5, iters: 2 }
+    }
+}
+
+/// What the labelled onsets say about the two key sounds: the typical
+/// matched level of each class (to rescale clicks far above the noise) and
+/// a Gaussian over ln(z_release / z_press), which tells the classes apart
+/// independently of loudness.
+struct ClassModel {
+    level: [f32; 2],
+    mu: [f64; 2],
+    sigma: f64,
+}
+
+fn log_ratio(zp: f32, zr: f32) -> f64 {
+    (zr.max(0.5) as f64 / zp.max(0.5) as f64).ln()
+}
+
+impl ClassModel {
+    fn fit(onsets: &[Onset], labels: &[TapLabel]) -> Option<Self> {
+        let mut xs: [Vec<f64>; 2] = [vec![], vec![]];
+        let mut lv: [Vec<f32>; 2] = [vec![], vec![]];
+        for (o, l) in onsets.iter().zip(labels) {
+            let c = match l {
+                TapLabel::Press => 0,
+                TapLabel::Release => 1,
+                TapLabel::Spurious => continue,
+            };
+            let (zp, zr) = (o.class_strength[0] * ONSET_SIGMA, o.class_strength[1] * ONSET_SIGMA);
+            xs[c].push(log_ratio(zp, zr));
+            lv[c].push(if c == 0 { zp } else { zr });
+        }
+        if xs[0].len() < 8 || xs[1].len() < 8 {
+            return None;
+        }
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let mu = [mean(&xs[0]), mean(&xs[1])];
+        let var = (xs[0].iter().map(|x| (x - mu[0]).powi(2)).sum::<f64>() + xs[1].iter().map(|x| (x - mu[1]).powi(2)).sum::<f64>()) / (xs[0].len() + xs[1].len()) as f64;
+        Some(Self { level: [median(&mut lv[0]), median(&mut lv[1])], mu, sigma: var.sqrt().max(0.1) })
+    }
+
+    /// The model for the two matched fluxes exchanged (the first labelling
+    /// had press and release the wrong way round).
+    fn swapped(&self) -> Self {
+        Self { level: [self.level[1], self.level[0]], mu: [-self.mu[1], -self.mu[0]], sigma: self.sigma }
+    }
+
+    fn fit_marks(d: &Detection, marks: &[(f64, f64)]) -> Option<Self> {
+        let frame = |t: f64| ((t / d.hop_s - 0.5).round().max(0.0) as usize).min(d.zp.len() - 1);
+        let mut onsets = Vec::with_capacity(2 * marks.len());
+        let mut labels = Vec::with_capacity(2 * marks.len());
+        for &(a, b) in marks {
+            for (t, l) in [(a, TapLabel::Press), (b, TapLabel::Release)] {
+                let f = frame(t);
+                let cs = [d.zp[f] / ONSET_SIGMA, d.zr[f] / ONSET_SIGMA];
+                onsets.push(Onset { t_s: t, strength: cs[0].max(cs[1]), class_strength: cs, persistence: 0.0, peak_share: 0.0, shape: [0.0; TAP_BANDS] });
+                labels.push(l);
+            }
+        }
+        Self::fit(&onsets, &labels)
+    }
+
+    /// log P(ratio | class c) / P(ratio | other class), clamped.
+    fn class_llr(&self, c: usize, zp: f32, zr: f32) -> f64 {
+        let x = log_ratio(zp, zr);
+        let d = |m: f64| (x - m).powi(2) / (2.0 * self.sigma * self.sigma);
+        (d(self.mu[1 - c]) - d(self.mu[c])).clamp(-10.0, 10.0)
+    }
+}
+
+/// -log prior of an interval of `d` seconds: a mark (`from_press`) is 1 or
+/// 3 units, a gap 1, 3 or 7 units (log-normal, `sigma`); a gap longer than
+/// 7 units is a pause and costs at most `pause`.
+fn dur_cost(d: f64, u: f64, from_press: bool, p: &DpParams) -> f64 {
+    let x = (d / u).max(1e-6).ln();
+    let k: &[f64] = if from_press { &[1.0, 3.0] } else { &[1.0, 3.0, 7.0] };
+    let c = k.iter().map(|&k| (x - k.ln()).powi(2)).fold(f64::INFINITY, f64::min) / (2.0 * p.sigma * p.sigma);
+    if !from_press && d > 7.0 * u {
+        c.min(p.pause)
+    } else {
+        c
+    }
+}
+
+/// Segmental search over the whole clip: an alternating sequence press,
+/// release, press, ... chosen among low-threshold candidates (local maxima
+/// of the matched flux, each class rescaled so a typical click sits at
+/// `zref` sigmas). An event's evidence is `a * (level - b)` (level capped
+/// at 1.5 `zref`) plus, for clear clicks, the class log-likelihood ratio
+/// of ln(z_release / z_press); every mark and gap pays its duration cost in
+/// units `u`. No onset has to pass a threshold first, and a weak release is
+/// taken where the timing says it must be, so one missed click does not
+/// swap marks and gaps after it.
+fn segment_dp(d: &Detection, m: &ClassModel, u: f64, p: &DpParams) -> (Vec<(f64, f64)>, f64) {
+    let g = [(m.level[0] / p.zref).max(1.0), (m.level[1] / p.zref).max(1.0)];
+    let lvl: Vec<f32> = d.zp.iter().zip(&d.zr).map(|(&a, &b)| (a / g[0]).max(b / g[1])).collect();
+    let half = ((0.004 / d.hop_s).round() as usize).max(1);
+    let cand: Vec<(f64, usize)> = local_max(&lvl, half, p.floor).into_iter().map(|i| ((i as f64 + 0.5) * d.hop_s, i)).collect();
+    if cand.len() < 2 {
+        return (vec![], 0.0);
+    }
+    let ev: Vec<[f64; 2]> = cand
+        .iter()
+        .map(|&(_, f)| {
+            let l = lvl[f].min(1.5 * p.zref) as f64;
+            let w = ((l - 3.0) / 5.0).clamp(0.0, 1.0);
+            let base = p.a * (l - p.b);
+            [0, 1].map(|c| base + w * p.c * m.class_llr(c, d.zp[f], d.zr[f]).clamp(-p.k, p.k))
+        })
+        .collect();
+    let (min_d, max_mark, max_gap) = (0.3 * u, 4.5 * u, 10.0 * u);
+    let n = cand.len();
+    let mut cp = vec![f64::INFINITY; n];
+    let mut bp: Vec<Option<usize>> = vec![None; n];
+    let mut cr = vec![f64::INFINITY; n];
+    let mut br: Vec<Option<usize>> = vec![None; n];
+    // best release older than the gap window (a pause before the press)
+    let mut old_r = (f64::INFINITY, None::<usize>);
+    let mut old_ptr = 0;
+    for i in 0..n {
+        let t = cand[i].0;
+        while old_ptr < i && cand[old_ptr].0 < t - max_gap {
+            if cr[old_ptr] < old_r.0 {
+                old_r = (cr[old_ptr], Some(old_ptr));
+            }
+            old_ptr += 1;
+        }
+        let mut best_p = (0.0, None); // the first press
+        if old_r.0 + p.pause < best_p.0 {
+            best_p = (old_r.0 + p.pause, old_r.1);
+        }
+        let mut best_r = (f64::INFINITY, None);
+        for k in (old_ptr..i).rev() {
+            let dt = t - cand[k].0;
+            if dt < min_d {
+                continue;
+            }
+            let c = cr[k] + dur_cost(dt, u, false, p);
+            if c < best_p.0 {
+                best_p = (c, Some(k));
+            }
+            if dt <= max_mark {
+                let c = cp[k] + dur_cost(dt, u, true, p);
+                if c < best_r.0 {
+                    best_r = (c, Some(k));
+                }
+            }
+        }
+        cp[i] = best_p.0 - ev[i][0];
+        bp[i] = best_p.1;
+        cr[i] = best_r.0 - ev[i][1];
+        br[i] = best_r.1;
+    }
+    let Some((mut j, _)) = cr.iter().enumerate().filter(|(_, c)| c.is_finite()).min_by(|a, b| a.1.total_cmp(b.1)) else { return (vec![], 0.0) };
+    let score = cr[j];
+    if score >= 0.0 {
+        return (vec![], 0.0);
+    }
+    let mut marks = Vec::new();
+    while let Some(i) = br[j] {
+        marks.push((cand[i].0, cand[j].0));
+        match bp[i] {
+            Some(k) => j = k,
+            None => break,
+        }
+    }
+    marks.reverse();
+    (marks, score)
 }
 
 /// Decode keyboard taps (straight-key mode).

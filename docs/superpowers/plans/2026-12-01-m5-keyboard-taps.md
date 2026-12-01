@@ -124,3 +124,61 @@ Iambic keying with a sidetone is a tone and takes the tone path, as the spec say
 - Real keyboard recordings are not tested; there is no data. The release-click "inaudible" fallback (single-click mode) and per-key fingerprints for other typing are not implemented.
 - Streaming taps are not implemented (batch only, above).
 - The WASM build was not rebuilt in this phase. `morse-wasm` calls `decode_pcm` and so gets the router.
+
+## Round 2: segmental search, templates, SNR scales
+
+The coordinator asked for 12 dB under 5 %. The changes below were tuned only on a separate seed of the taps matrix: seed 777, clean/20/16/12/9 dB, one repeat. `m5-matrix.json` is the check.
+
+### What changed (`crates/morse-decoder/src/taps.rs`)
+
+**1. Segmental search instead of greedy pairing (`segment_dp`).**
+- A dynamic program runs over low-threshold candidates (1.5 σ local maxima) for the whole clip and picks an alternating press, release, press, … sequence.
+- Score per event: the matched level `a·(z − b)`, with clicks far above the noise rescaled to 20 σ and capped at 30, plus a class log-likelihood ratio. The ratio comes from a Gaussian over ln(z_release / z_press), weighted by how clear the click is and clamped at ±3.
+- Score per interval: a duration cost. Marks are 1 or 3 units and gaps 1, 3 or 7 units, log-normal with σ = 0.15. A gap over 7 units is a pause and costs at most 4.
+- No click has to pass a detection threshold first. A weak release is taken where the timing needs it, and a missed click no longer swaps marks and gaps for the rest of the clip.
+- The unit is searched over 0.5–2× the first estimate, and the class model is tried both ways round. The best total score wins.
+- Two rounds then re-learn the templates, the class model and the unit from the decoded marks.
+
+**2. Detection.**
+- Each round uses a time-frequency template matched filter per key sound (`Flux::template`): s/(1+s) weights per bin and per frame offset, from −4 to +6 ms, learned from that clip's decoded clicks.
+- An *adaptive threshold from the clip's own distribution* (rank-based evidence) was tried and dropped. It broke the clean and 20 dB cells, where nearly all candidates are clicks or their tails.
+- A *coherent waveform template* was not tried. The click phases vary from event to event.
+
+**3. Single-click fallback: not built.** It is not decodable from press times alone. A press-to-press interval is the mark plus the gap after it, and that sum is ambiguous:
+- dit + character gap = dah + element gap = 4 units, so N (−·) and EE give the same press intervals;
+- dah + character gap = 6 units and dit + word gap = 8 units sit beside other combinations in the same way.
+
+The lattice prior could pick among the readings, but only with a language model and at a high CER. The synthetic set never has silent releases, so nothing could be measured.
+
+**4. SNR on two scales.**
+- The matrix value stays **click peak over full-band noise std**.
+- `morse_synth::taps_snr_ref_db(snr, sr)` converts it to the tone path's definition: peak power A²/2 over the noise in 500 Hz. That adds 9.0 dB at 16 kHz and 6.0 dB at 8 kHz.
+- So m5's 12 dB is **21 dB on the tone scale**. A click is much shorter than a dit, so equal SNR does not mean equal decodability.
+
+### Results on the check set (`m5-matrix.json`, 96 cases, automatic routing)
+
+| SNR peak (tone scale) | jitter 0 | jitter 0.15 | all | round 1 |
+|---|---|---|---|---|
+| clean | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+| 20 dB (29) | 0.00 % | 0.29 % | 0.15 % | 0.00 % |
+| 12 dB (21) | 5.76 % | 19.53 % | **12.64 %** | 39.41 % |
+| 6 dB (15) | 100 % | 100 % | 100 % | 100 % |
+
+- Knee check (seed of `m5-knee`, same decoder): 16 dB 0.31 %, 14 dB 1.18 %. Round 1 gave 3.21 % and 14.46 %.
+- Tuning seed: 12 dB 6.8 %, 9 dB 35.6 %.
+- RTF: 0.003–0.008.
+- M1 tone: 108 cases, 28.11 %, every hypothesis identical to before.
+- Tests:
+  - new `m5_12db_regression`, gated at a mean < 18 %;
+  - acceptance at clean and 20 dB is still gated at < 0.5 % and passes at 0.07 % mean.
+  - `cargo test --workspace` and clippy are clean.
+
+### Still not met
+
+- **12 dB is at 12.6 %, not < 5 %.**
+  - Jitter 0 is at 5.8 %.
+  - Three clips cause most of the 12 dB error: two at 5 WPM with jitter 0.15 (84 % and 64 % CER) and one at 30 WPM with jitter 0.15 (50 %). Without them the cell is about 5 %.
+- **Cause: press and release that sound alike.** In these clips the class model cannot tell press from release (both means of ln ratio ≈ 0). Morse timing is symmetric except for the 7-unit word gap, so the inverted reading scores almost as well as the right one. The search then reads gaps as marks.
+- **Tried and failed:** flipping the reading when most of the longest intervals are marks (`orient_marks`). The inverted search fills the word gaps with noise events, so the test never fires.
+- **What would fix it:** a word-level check, for example decoding both orientations and keeping the one the lattice prior scores higher.
+- 6 dB (15 dB on the tone scale) is still below the detection floor.

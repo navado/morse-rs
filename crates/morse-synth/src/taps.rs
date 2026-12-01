@@ -101,6 +101,14 @@ fn add_at(x: &mut [f32], at: usize, w: &[f32], gain: f32) {
     }
 }
 
+/// The tap SNR (click peak over full-band noise std) on the tone path's
+/// scale: peak power `A^2 / 2` over the noise power in `SNR_REF_BW_HZ`
+/// (500 Hz), as `ChannelParams::snr_db` is defined for a tone of peak `A`.
+/// At 16 kHz this adds 9.0 dB, at 8 kHz 6.0 dB.
+pub fn taps_snr_ref_db(snr_peak_db: f32, sr: u32) -> f32 {
+    snr_peak_db - 10.0 * 2f32.log10() + 10.0 * (sr as f32 / 2.0 / crate::channel::SNR_REF_BW_HZ as f32).log10()
+}
+
 /// Click times (press, release) of each mark, relative to the timeline start.
 pub fn tap_events(spans: &[KeySpan]) -> Vec<(f64, bool)> {
     spans.iter().filter(|s| s.on).flat_map(|s| [(s.start_s, true), (s.start_s + s.dur_s, false)]).collect()
