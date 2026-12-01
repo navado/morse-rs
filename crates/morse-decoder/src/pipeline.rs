@@ -318,15 +318,36 @@ pub fn decode_at(pcm: &Pcm, freq_hz: f32, cfg: &DecoderConfig) -> DecodeResult {
 /// about 0.32, random telegraph 0.16-0.23 with a timing misfit of 0.12 or
 /// more (Morse at most 0.093). Not Morse when the share is at least 0.25,
 /// or at least 0.12 with a misfit of at least 0.11.
+///
+/// The band assumes dahs of about three dits. Light keying (dahs of 2-2.5
+/// dits) puts every dah in it, so when the clip's fitted dah is under
+/// `LIGHT_RATIO` dits the band is taken between its own fitted dit and dah
+/// means instead: 35-65 % of the way from one to the other, or beyond
+/// 1.6 times their distance past the dit (the same points for a 3:1 ratio).
+/// Random telegraph and 45-baud OOK fit ratios of 2.7-4.4 and keep the
+/// fixed band.
 pub fn non_morse(a: &Analysis) -> bool {
     non_morse_verdict(a, 20) == Some(true)
 }
+
+/// Below this fitted dah-to-dit ratio the non-Morse band follows the fit.
+pub const LIGHT_RATIO: f64 = 2.6;
 
 /// `non_morse`, or `None` while fewer than `min_marks` sure marks are known.
 pub fn non_morse_verdict(a: &Analysis, min_marks: usize) -> Option<bool> {
     let first = a.events.iter().position(|e| e.on)?;
     let last = a.events.iter().rposition(|e| e.on)?;
-    let u = DurationModel::fit(&a.events, &a.est).marks[0].mean_s;
+    let m = DurationModel::fit(&a.events, &a.est);
+    let (u, dah) = (m.marks[0].mean_s, m.marks[1].mean_s);
+    let between = |d: f64| {
+        if dah < LIGHT_RATIO * u {
+            let x = (d - u) / (dah - u).max(1e-9);
+            (0.35..0.65).contains(&x) || x > 1.6
+        } else {
+            let r = d / u;
+            (1.7..2.3).contains(&r) || r > 4.2
+        }
+    };
     let (mut n, mut mid) = (0usize, 0usize);
     for (i, e) in a.events.iter().enumerate().take(last + 1).skip(first) {
         // long events (NaN: not computed) do not count: only short marks can sit
@@ -335,8 +356,7 @@ pub fn non_morse_verdict(a: &Analysis, min_marks: usize) -> Option<bool> {
             continue;
         }
         n += 1;
-        let r = e.dur_s / u;
-        if (1.7..2.3).contains(&r) || r > 4.2 {
+        if between(e.dur_s) {
             mid += 1;
         }
     }

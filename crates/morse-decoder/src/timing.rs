@@ -160,8 +160,10 @@ pub fn estimate_with(events: &[KeyEvent], prior: Option<&SpeedPrior>) -> Option<
     let u = if ones.is_empty() { u0 } else { ones.iter().sum::<f64>() / ones.len() as f64 };
     let u = u.clamp(1.2 / MAX_WPM as f64, 1.2 / MIN_WPM as f64);
 
+    // two clear mark groups split between them; dahs of 2 dits (light
+    // keying) still form the upper group
     let mark_split = match two_means_log(&marks, 1.8) {
-        Some((d, dd)) if d < 2.0 * u && dd > 2.0 * u => (d * dd).sqrt(),
+        Some((d, dd)) if d < 2.0 * u && dd > 1.6 * u => (d * dd).sqrt(),
         _ => 2.0 * u,
     };
     let long: Vec<f64> = spaces.iter().copied().filter(|&d| d >= 2.0 * u).collect();
