@@ -11,7 +11,8 @@ struct Args {
     /// Dataset directory produced by morse-synth.
     #[arg(long)]
     data: PathBuf,
-    /// Decoder to run. Available: oracle, m2.
+    /// Decoder to run. Available: oracle, m2 (WAV through the audio path,
+    /// Y4M through the M6 video front end), m3-stream (WAV only).
     #[arg(long, default_value = "oracle")]
     decoder: String,
     /// Markdown report path; a .json with per-case results is written next to it.

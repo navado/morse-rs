@@ -131,6 +131,10 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     }
 }
 
+/// Decode a WAV file, or a `.y4m` video through the video front end (S1v).
 pub fn decode_file(path: &Path, cfg: &DecoderConfig) -> Result<DecodeResult, DecodeError> {
+    if crate::video::is_y4m(path) {
+        return Ok(crate::video::decode_y4m_file(path, cfg)?.result);
+    }
     Ok(decode_pcm(&read_wav(path)?, cfg))
 }
