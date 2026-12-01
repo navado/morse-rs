@@ -4,6 +4,13 @@ description = "Synthetic Morse audio/video generator with ground truth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["morse", "cw", "synthesis", "dataset", "ham-radio"]
+categories = ["multimedia::audio", "simulation"]
 
 [dependencies]
 morse-core.workspace = true

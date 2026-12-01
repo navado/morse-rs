@@ -4,6 +4,13 @@ description = "Shared types, code tables and timing model for the Morse decoder"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["morse", "cw", "morse-code", "ham-radio", "telegraphy"]
+categories = ["encoding", "text-processing"]
 
 [dependencies]
 serde.workspace = true

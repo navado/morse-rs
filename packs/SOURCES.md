@@ -1,5 +1,7 @@
 # Corpus sources for the character n-gram language models (M7)
 
+Licences of the resulting packs: see [LICENSE](LICENSE) in this directory (de, es, sv: MIT; packs trained in part on Wikipedia: CC BY-SA 4.0; zh also Unicode License v3).
+
 Raw texts are downloaded and cleaned by `scripts/fetch-corpora.sh` (cleaning: `scripts/clean-corpus.py`) into `data/lm/raw/<lang>/` and `data/lm/<lang>.txt` (git-ignored). The texts themselves are not redistributed; only statistics derived from them are shipped in packs. Character counts are of the cleaned file (NFC, including newlines) as produced on 2026-12-01.
 
 Licences in short:

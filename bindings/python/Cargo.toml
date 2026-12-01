@@ -4,6 +4,11 @@ description = "Python bindings (PyO3) of the Morse decoder: the morse_rs package
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords = ["morse", "cw", "python", "pyo3"]
+categories = ["api-bindings"]
 rust-version = "1.85"
 publish = false
 

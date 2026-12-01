@@ -4,6 +4,13 @@ description = "Evaluation harness: CER/WER per condition for any Morse decoder"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["morse", "cw", "evaluation", "cer", "benchmark"]
+categories = ["development-tools::testing", "science"]
 
 [dependencies]
 morse-core.workspace = true
