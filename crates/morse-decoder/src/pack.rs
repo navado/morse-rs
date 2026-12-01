@@ -47,6 +47,8 @@ pub enum PackError {
     Corrupt,
     #[error("bad table: {0}")]
     Table(String),
+    #[error("the pack registry is full ({MAX_PACKS} packs)")]
+    Full,
 }
 
 /// Character trigram model over a pack's symbols: Witten-Bell
@@ -201,10 +203,12 @@ impl NgramLm {
         if s < 2 {
             return None;
         }
+        let s = r.count(s, 2)?;
         let symbols: Vec<String> = (0..s).map(|_| r.str()).collect::<Option<_>>()?;
         let index = symbols.iter().enumerate().skip(1).map(|(i, x)| (x.clone(), i as u16)).collect();
         let bigram = r.bytes(s * s)?.to_vec();
         let n = r.u32()? as usize;
+        let n = r.count(n, 7)?;
         let mut backoff = HashMap::new();
         let mut tri = HashMap::new();
         for _ in 0..n {
@@ -277,6 +281,12 @@ impl<'a> Reader<'a> {
     fn str(&mut self) -> Option<String> {
         let n = self.u16()? as usize;
         String::from_utf8(self.bytes(n)?.to_vec()).ok()
+    }
+    /// A count of items of at least `min_bytes` each, `None` when the rest
+    /// of the input cannot hold that many (so no untrusted count reaches an
+    /// allocation).
+    fn count(&self, n: usize, min_bytes: usize) -> Option<usize> {
+        (n.checked_mul(min_bytes)? <= self.b.len() - self.i).then_some(n)
     }
 }
 
@@ -355,6 +365,7 @@ impl Pack {
         let kind = TableKind::from_u8(r.u8()?)?;
         let tid = r.str()?;
         let n = r.u16()? as usize;
+        let n = r.count(n, 4)?;
         let entries: Vec<(String, String)> = (0..n).map(|_| Some((r.str()?, r.str()?))).collect::<Option<_>>()?;
         let table = match CodeTable::new(&tid, kind, entries) {
             Ok(t) => t,
@@ -365,8 +376,10 @@ impl Pack {
             _ => Some(NgramLm::read(r)?),
         };
         let nw = r.u32()? as usize;
+        let nw = r.count(nw, 6)?;
         let words: Vec<(String, f32)> = (0..nw).map(|_| Some((r.str()?, r.f32()?))).collect::<Option<_>>()?;
         let nc = r.u32()? as usize;
+        let nc = r.count(nc, 6)?;
         let mut pairs = Vec::with_capacity(nc);
         for _ in 0..nc {
             pairs.push((r.u16()?, char::from_u32(r.u32()?)?));
@@ -414,40 +427,68 @@ impl Pack {
 /// Index of a registered pack.
 pub type PackId = u16;
 
-fn registry() -> &'static RwLock<Vec<&'static Pack>> {
-    static R: OnceLock<RwLock<Vec<&'static Pack>>> = OnceLock::new();
-    R.get_or_init(|| RwLock::new(vec![Box::leak(Box::new(Pack::builtin_en()))]))
+/// Most packs the registry holds (distinct contents, the built-in `en`
+/// included). Re-registering a pack equal to a loaded one reuses its slot.
+pub const MAX_PACKS: usize = 1024;
+
+struct Registry {
+    packs: Vec<&'static Pack>,
+    /// Index of the current pack per id.
+    current: HashMap<String, PackId>,
+}
+
+fn registry() -> &'static RwLock<Registry> {
+    static R: OnceLock<RwLock<Registry>> = OnceLock::new();
+    R.get_or_init(|| {
+        let en: &'static Pack = Box::leak(Box::new(Pack::builtin_en()));
+        RwLock::new(Registry { packs: vec![en], current: HashMap::from([(en.id.clone(), 0)]) })
+    })
 }
 
 /// Make a pack available to decoders (by id in `ActivePacks`). A pack with
-/// the same id replaces the earlier one for later lookups. Packs live for
-/// the rest of the process.
+/// the same id replaces the earlier one for later lookups; a pack equal to
+/// one already loaded reuses its slot, so loading the same file again does
+/// not grow memory. Packs live for the rest of the process.
+///
+/// # Panics
+/// When the registry holds `MAX_PACKS` distinct packs; hosts that load
+/// untrusted or many packs use `try_register_pack`.
 pub fn register_pack(p: Pack) -> PackId {
-    let mut r = registry().write().expect("pack registry");
-    r.push(Box::leak(Box::new(p)));
-    (r.len() - 1) as PackId
+    try_register_pack(p).expect("pack registry")
 }
 
-/// The latest registered pack with this id.
+/// `register_pack`, with `PackError::Full` once `MAX_PACKS` distinct packs
+/// are loaded.
+pub fn try_register_pack(p: Pack) -> Result<PackId, PackError> {
+    let mut r = registry().write().unwrap_or_else(|e| e.into_inner());
+    let i = match r.packs.iter().position(|q| **q == p) {
+        Some(i) => i as PackId,
+        None if r.packs.len() >= MAX_PACKS => return Err(PackError::Full),
+        None => {
+            r.packs.push(Box::leak(Box::new(p)));
+            (r.packs.len() - 1) as PackId
+        }
+    };
+    let id = r.packs[i as usize].id.clone();
+    r.current.insert(id, i);
+    Ok(i)
+}
+
+/// The current registered pack with this id.
 pub fn find_pack(id: &str) -> Option<PackId> {
-    let r = registry().read().expect("pack registry");
-    r.iter().rposition(|p| p.id == id).map(|i| i as PackId)
+    registry().read().unwrap_or_else(|e| e.into_inner()).current.get(id).copied()
 }
 
 pub fn pack(id: PackId) -> &'static Pack {
-    registry().read().expect("pack registry")[id as usize]
+    registry().read().unwrap_or_else(|e| e.into_inner()).packs[id as usize]
 }
 
-/// Every registered pack (latest per id), the built-in `en` first.
+/// Every registered pack (the current one per id), the built-in `en` first.
 pub fn registered_packs() -> Vec<&'static Pack> {
-    let r = registry().read().expect("pack registry");
-    let mut out: Vec<&'static Pack> = vec![];
-    for (i, p) in r.iter().enumerate() {
-        if r.iter().skip(i + 1).all(|q| q.id != p.id) {
-            out.push(p);
-        }
-    }
-    out
+    let r = registry().read().unwrap_or_else(|e| e.into_inner());
+    let mut ids: Vec<PackId> = r.current.values().copied().collect();
+    ids.sort_unstable();
+    ids.into_iter().map(|i| r.packs[i as usize]).collect()
 }
 
 /// Up to this many packs can be active at once.

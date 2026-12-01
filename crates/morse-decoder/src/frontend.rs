@@ -60,6 +60,18 @@ impl CarrierSearch {
         }
     }
 
+    /// FFT bins searched for a carrier (`MIN_CARRIER_HZ` to 0.45 sr);
+    /// `None` before the first frame or when the sample rate leaves no band.
+    fn band(&self) -> Option<(usize, usize)> {
+        if self.frames == 0 {
+            return None;
+        }
+        let bin_hz = self.sr as f64 / self.n as f64;
+        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
+        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(self.n / 2 - 2);
+        (lo <= hi).then_some((lo, hi))
+    }
+
     pub fn reset(&mut self) {
         self.pending.clear();
         self.acc.iter_mut().for_each(|a| *a = 0.0);
@@ -94,13 +106,9 @@ impl CarrierSearch {
     /// more than 30 dB below a stronger one within 200 Hz is treated as a
     /// keying sideband and dropped.
     pub fn peaks(&self, min_peak_db: f32, min_spacing_hz: f32) -> Vec<Carrier> {
-        if self.frames == 0 {
-            return vec![];
-        }
+        let Some((lo, hi)) = self.band() else { return vec![] };
         let (n, acc) = (self.n, &self.acc);
         let bin_hz = self.sr as f64 / n as f64;
-        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
-        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(n / 2 - 2);
         let mut sorted = acc[lo..=hi].to_vec();
         sorted.sort_by(|a, b| a.total_cmp(b));
         let floor = sorted[sorted.len() / 2];
@@ -138,13 +146,9 @@ impl CarrierSearch {
     /// Level of the average spectrum at `freq_hz` (nearest bin) over the
     /// median, dB; `None` before the first frame.
     pub fn level_db_at(&self, freq_hz: f32) -> Option<f32> {
-        if self.frames == 0 {
-            return None;
-        }
+        let (lo, hi) = self.band()?;
         let (n, acc) = (self.n, &self.acc);
         let bin_hz = self.sr as f64 / n as f64;
-        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
-        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(n / 2 - 2);
         let mut sorted = acc[lo..=hi].to_vec();
         let m = sorted.len() / 2;
         let floor = *sorted.select_nth_unstable_by(m, |a, b| a.total_cmp(b)).1;
@@ -160,13 +164,9 @@ impl CarrierSearch {
 
     /// Strongest component so far; `None` before the first full frame.
     pub fn current(&self, min_peak_db: f32) -> Option<Carrier> {
-        if self.frames == 0 {
-            return None;
-        }
+        let (lo, hi) = self.band()?;
         let (n, acc) = (self.n, &self.acc);
         let bin_hz = self.sr as f64 / n as f64;
-        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
-        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(n / 2 - 2);
         let band = &acc[lo..=hi];
         let mut sorted = band.to_vec();
         sorted.sort_by(|a, b| a.total_cmp(b));

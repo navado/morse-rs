@@ -98,3 +98,42 @@ fn wabun_shift_prosigns_force_the_alphabet() {
     let r = decode_pcm(&render(&els, None, 5), &DecoderConfig::default());
     assert!(r.text.starts_with("CQ DE JA1ABC <DO> "), "{}", r.text);
 }
+
+#[test]
+fn untrusted_counts_are_bounded_by_the_input() {
+    // 37-byte pack whose codebook claims 2^32-1 entries (review repro)
+    let mut b = b"MPK1\x01\x00".to_vec();
+    for s in ["x", "x", "x", ""] {
+        b.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        b.extend_from_slice(s.as_bytes());
+    }
+    b.push(0); // table kind
+    b.extend_from_slice(b"\x05\x00itu-x\x01\x00\x02\x00.-\x01\x00A");
+    b.push(0); // no lm
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Pack::from_bytes(&b).is_err());
+    // every truncation of a real pack is rejected without a panic
+    let full = ru_pack().to_bytes();
+    for n in (0..full.len()).step_by(97) {
+        assert!(Pack::from_bytes(&full[..n]).is_err());
+    }
+}
+
+#[test]
+fn registering_the_same_pack_again_reuses_its_slot() {
+    let a = register_pack(ru_pack());
+    for _ in 0..50 {
+        assert_eq!(morse_decoder::try_register_pack(ru_pack()), Ok(a));
+    }
+    let n = morse_decoder::registered_packs().len();
+    let mut other = ru_pack();
+    other.notes = "other build".into();
+    let b = register_pack(other);
+    assert_ne!(a, b);
+    assert_eq!(morse_decoder::find_pack("ru-test"), Some(b));
+    // switching back makes the first one current again, without a new slot
+    assert_eq!(register_pack(ru_pack()), a);
+    assert_eq!(morse_decoder::find_pack("ru-test"), Some(a));
+    assert_eq!(morse_decoder::registered_packs().len(), n);
+}

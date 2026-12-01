@@ -98,6 +98,26 @@ impl Default for StreamConfig {
     }
 }
 
+impl StreamConfig {
+    /// Check every numeric setting, the decoder's included (see
+    /// `DecoderConfig::validate`). A tiny `analysis_hop_s` would analyse
+    /// on every sample and a huge `history_s` allocate without bound.
+    pub fn validate(&self) -> Result<(), String> {
+        use crate::types::check_range;
+        self.decoder.validate()?;
+        check_range("history_s", self.history_s, 0.5, 600.0)?;
+        check_range("analysis_hop_s", self.analysis_hop_s, 0.001, 10.0)?;
+        check_range("min_acquire_s", self.min_acquire_s, 0.0, 600.0)?;
+        check_range("carrier_forget_s", self.carrier_forget_s, 0.01, 3600.0)?;
+        check_range("final_lookahead_words", self.final_lookahead_words, 0, 64)?;
+        check_range("max_partial_s", self.max_partial_s, 0.1, 3600.0)?;
+        check_range("reset_silence_s", self.reset_silence_s, 0.1, 3600.0)?;
+        check_range("cold_marks", self.cold_marks, 0, 100_000)?;
+        check_range("full_every_s", self.full_every_s, 0.01, 600.0)?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StreamEvent {

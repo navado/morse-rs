@@ -99,6 +99,8 @@ pub enum CodePackError {
     Corrupt,
     #[error("bad pattern {0:?}: {1}")]
     Pattern(String, String),
+    #[error("the code pack registry is full ({MAX_CODE_PACKS} packs)")]
+    Full,
 }
 
 fn parse_expr(expr: &str) -> Result<Vec<Item>, String> {
@@ -296,6 +298,11 @@ impl<'a> Reader<'a> {
         let n = self.u16()? as usize;
         String::from_utf8(self.bytes(n)?.to_vec()).ok()
     }
+    /// A count of items of at least `min_bytes` each, `None` when the rest
+    /// of the input cannot hold that many.
+    fn count(&self, n: usize, min_bytes: usize) -> Option<usize> {
+        (n.checked_mul(min_bytes)? <= self.b.len() - self.i).then_some(n)
+    }
 }
 
 fn boost_byte(b: f32) -> u8 {
@@ -351,11 +358,13 @@ impl CodePack {
     fn read(r: &mut Reader) -> Option<Result<CodePack, CodePackError>> {
         let (id, name, locale, alphabet, notes) = (r.str()?, r.str()?, r.str()?, r.str()?, r.str()?);
         let n = r.u32()? as usize;
-        let mut tokens = Vec::with_capacity(n.min(1 << 16));
+        let n = r.count(n, 7)?;
+        let mut tokens = Vec::with_capacity(n);
         for _ in 0..n {
             tokens.push(CodeToken { text: r.str()?, kind: r.str()?, meaning: r.str()?, boost: r.u8()? as f32 / 10.0 });
         }
         let np = r.u16()? as usize;
+        let np = r.count(np, 10)?;
         let mut patterns = vec![];
         for _ in 0..np {
             let (pn, k, m, e) = (r.str()?, r.str()?, r.str()?, r.str()?);
@@ -366,7 +375,8 @@ impl CodePack {
             }
         }
         let nx = r.u32()? as usize;
-        let mut prefixes = Vec::with_capacity(nx.min(1 << 16));
+        let nx = r.count(nx, 6)?;
+        let mut prefixes = Vec::with_capacity(nx);
         for _ in 0..nx {
             prefixes.push(PrefixRange { from: r.str()?, to: r.str()?, country: r.str()? });
         }
@@ -400,42 +410,67 @@ pub const HAM_CODE_PACKS: &[&str] = &["ham-q", "ham-abbr", "callsign", "contest"
 /// Index of a registered code pack.
 pub type CodeId = u16;
 
-fn code_registry() -> &'static RwLock<Vec<&'static CodePack>> {
-    static R: OnceLock<RwLock<Vec<&'static CodePack>>> = OnceLock::new();
+/// Most code packs the registry holds (distinct contents, built-ins
+/// included); re-registering an equal pack reuses its slot.
+pub const MAX_CODE_PACKS: usize = 1024;
+
+struct CodeRegistry {
+    packs: Vec<&'static CodePack>,
+    /// Index of the current pack per id.
+    current: HashMap<String, CodeId>,
+}
+
+fn code_registry() -> &'static RwLock<CodeRegistry> {
+    static R: OnceLock<RwLock<CodeRegistry>> = OnceLock::new();
     R.get_or_init(|| {
-        let v = BUILTIN_CODE_PACKS.iter().map(|(name, b)| &*Box::leak(Box::new(CodePack::from_bytes(b).unwrap_or_else(|e| panic!("built-in code pack {name}: {e}"))))).collect();
-        RwLock::new(v)
+        let packs: Vec<&'static CodePack> =
+            BUILTIN_CODE_PACKS.iter().map(|(name, b)| &*Box::leak(Box::new(CodePack::from_bytes(b).unwrap_or_else(|e| panic!("built-in code pack {name}: {e}"))))).collect();
+        let current = packs.iter().enumerate().map(|(i, p)| (p.id.clone(), i as CodeId)).collect();
+        RwLock::new(CodeRegistry { packs, current })
     })
 }
 
 /// Make a code pack available (by id in `ActiveCodes`); a pack with the
-/// same id replaces the earlier one for later lookups.
+/// same id replaces the earlier one for later lookups, and one equal to a
+/// loaded pack reuses its slot.
+///
+/// # Panics
+/// When `MAX_CODE_PACKS` distinct packs are loaded (see `try_register_code_pack`).
 pub fn register_code_pack(p: CodePack) -> CodeId {
-    let mut r = code_registry().write().expect("code registry");
-    r.push(Box::leak(Box::new(p)));
-    (r.len() - 1) as CodeId
+    try_register_code_pack(p).expect("code registry")
 }
 
-/// The latest registered code pack with this id.
+/// `register_code_pack`, with `CodePackError::Full` once the registry is full.
+pub fn try_register_code_pack(p: CodePack) -> Result<CodeId, CodePackError> {
+    let mut r = code_registry().write().unwrap_or_else(|e| e.into_inner());
+    let i = match r.packs.iter().position(|q| **q == p) {
+        Some(i) => i as CodeId,
+        None if r.packs.len() >= MAX_CODE_PACKS => return Err(CodePackError::Full),
+        None => {
+            r.packs.push(Box::leak(Box::new(p)));
+            (r.packs.len() - 1) as CodeId
+        }
+    };
+    let id = r.packs[i as usize].id.clone();
+    r.current.insert(id, i);
+    Ok(i)
+}
+
+/// The current registered code pack with this id.
 pub fn find_code_pack(id: &str) -> Option<CodeId> {
-    let r = code_registry().read().expect("code registry");
-    r.iter().rposition(|p| p.id == id).map(|i| i as CodeId)
+    code_registry().read().unwrap_or_else(|e| e.into_inner()).current.get(id).copied()
 }
 
 pub fn code_pack(id: CodeId) -> &'static CodePack {
-    code_registry().read().expect("code registry")[id as usize]
+    code_registry().read().unwrap_or_else(|e| e.into_inner()).packs[id as usize]
 }
 
-/// Every registered code pack (latest per id).
+/// Every registered code pack (the current one per id).
 pub fn registered_code_packs() -> Vec<&'static CodePack> {
-    let r = code_registry().read().expect("code registry");
-    let mut out: Vec<&'static CodePack> = vec![];
-    for (i, p) in r.iter().enumerate() {
-        if r.iter().skip(i + 1).all(|q| q.id != p.id) {
-            out.push(p);
-        }
-    }
-    out
+    let r = code_registry().read().unwrap_or_else(|e| e.into_inner());
+    let mut ids: Vec<CodeId> = r.current.values().copied().collect();
+    ids.sort_unstable();
+    ids.into_iter().map(|i| r.packs[i as usize]).collect()
 }
 
 /// Up to this many code packs can be active at once.

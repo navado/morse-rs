@@ -188,7 +188,64 @@ pub enum DecodeError {
     Unsupported(String),
 }
 
+/// Lowest sample rate the decoders accept, Hz (the carrier search covers
+/// 150 Hz to 0.45 of the rate).
+pub const MIN_SAMPLE_RATE: u32 = 1000;
+/// Highest sample rate the decoders accept, Hz.
+pub const MAX_SAMPLE_RATE: u32 = 384_000;
+
+/// `Err` unless `sr` is within `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`.
+pub fn check_sample_rate(sr: u32) -> Result<(), String> {
+    if (MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sr) {
+        Ok(())
+    } else {
+        Err(format!("sample rate {sr} Hz is out of range ({MIN_SAMPLE_RATE}..={MAX_SAMPLE_RATE} Hz)"))
+    }
+}
+
+/// `Err` unless `hz` is a usable carrier at `sr`: above 0 and below the
+/// Nyquist frequency (`what` names the setting in the message).
+pub fn check_carrier(what: &str, hz: f32, sr: u32) -> Result<(), String> {
+    let nyquist = sr as f32 / 2.0;
+    if hz.is_finite() && hz > 0.0 && hz < nyquist {
+        Ok(())
+    } else {
+        Err(format!("`{what}` = {hz} Hz must be above 0 and below the Nyquist frequency ({nyquist} Hz at {sr} Hz)"))
+    }
+}
+
+/// `Err` unless `x` is finite and within `lo..=hi`.
+pub(crate) fn check_range<T: PartialOrd + Copy + std::fmt::Display>(key: &str, x: T, lo: T, hi: T) -> Result<(), String> {
+    if x >= lo && x <= hi {
+        Ok(())
+    } else {
+        Err(format!("`{key}` = {x} is out of range ({lo}..={hi})"))
+    }
+}
+
 impl DecoderConfig {
+    /// Check every numeric setting against a sane range (NaN and infinite
+    /// values fail too). Host bindings call this before decoding; a config
+    /// that fails could make the decoder allocate without bound or spin.
+    pub fn validate(&self) -> Result<(), String> {
+        check_range("min_peak_db", self.min_peak_db, -100.0, 100.0)?;
+        for (i, &s) in self.first_pass_smooth_s.iter().enumerate() {
+            check_range(&format!("first_pass_smooth_s[{i}]"), s, 0.0005, 1.0)?;
+        }
+        check_range("smooth_dits", self.smooth_dits, 0.01, 10.0)?;
+        check_range("refine_passes", self.refine_passes, 0, 16)?;
+        check_range("max_misfit", self.max_misfit, 0.0, 10.0)?;
+        check_range("smooth_stages", self.smooth_stages, 1, 8)?;
+        check_range("adaptive_window_dits", self.adaptive_window_dits, 0.0, 1000.0)?;
+        check_range("lm_weight", self.lm_weight, 0.0, 100.0)?;
+        check_range("beam", self.beam, 1, 1024)?;
+        check_range("prior_uniform", self.prior_uniform, 0.0, 1.0)?;
+        check_range("flip_base", self.flip_base, -100.0, 100.0)?;
+        check_range("switch_penalty", self.switch_penalty, 0.0, 100.0)?;
+        check_range("code_weight", self.code_weight, 0.0, 100.0)?;
+        Ok(())
+    }
+
     /// Beam search settings of this configuration.
     pub fn lattice_config(&self) -> crate::lattice::LatticeConfig {
         crate::lattice::LatticeConfig {

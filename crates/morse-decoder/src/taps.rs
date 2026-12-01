@@ -104,6 +104,9 @@ fn stft(samples: &[f32], sr: u32) -> Option<Stft> {
     }
     let bin_hz = sr / w as f64;
     let k0 = ((150.0 / bin_hz).ceil() as usize).max(1);
+    if k0 > w / 2 - 1 {
+        return None; // sample rate too low for the 150 Hz .. 0.45 sr band
+    }
     let k1 = ((0.45 * sr / bin_hz) as usize).min(w / 2 - 1).max(k0);
     let win: Vec<f32> = (0..w).map(|i| (0.5 - 0.5 * (2.0 * PI * i as f64 / w as f64).cos()) as f32).collect();
     let fft = FftPlanner::<f32>::new().plan_fft_forward(w);
