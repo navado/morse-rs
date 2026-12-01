@@ -1,6 +1,5 @@
 # M4 Robust Audio Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Decode real HF CW: several stations per passband, fading, drift, QRM and 0 dB noise. The targets are the agreed accuracy envelope on synthetic data and a measured call-sign recall on real WebSDR recordings, checked against Reverse Beacon Network spots.
 
@@ -13,7 +12,7 @@
 
 **Tech Stack:** Rust, existing crates; no new runtime dependencies.
 
-**Spec:** `docs/design/morse-decoder-architecture.html` (sections 4, 6, 7, 8). Data: synthetic plus WebSDR recordings (`data/websdr/`, owner instruction 29 Nov 2026: "calibrate on that"), RBN archive as the reference.
+**Spec:** `docs/design/morse-decoder-architecture.html` (sections 4, 6, 7, 8). Data: synthetic plus WebSDR recordings (`data/websdr/`, added 29 Nov 2026 for calibration), RBN archive as the reference.
 
 ## Global Constraints
 
@@ -148,10 +147,10 @@ An independent review measured the M4 lattice on data it had not been tuned on. 
 
 Reports: `out/m1-m4rev*.md`, `out/heldout-m4rev-{lat,thr}.md`, `out/real-m4rev-{thr,lat,lat-lm0}.md`. With lm_weight 0 the real numbers are 169 in passband and 213 unconfirmed.
 
-### Open questions for the owner (targets unchanged)
+### Open questions (targets unchanged)
 
-- **Jitter target.** The reviewer argues that "under 1 % CER at jitter ≤ 25 %" cannot be met as the target is defined. Jitter is independent Gaussian noise proportional to element length, so at 25 % the dit and dah (and element and character gap) distributions overlap. That alone gives about 10 % character error, even for a perfect classifier without context. Held-out CER at jitter 0.25 and ≥ 6 dB is 5–11 % for English and ham, and 12–17 % for random groups. Should the target be restated, for example as jitter ≤ 15 %, or as a jitter model closer to real fists?
-- **0 dB.** On the reviewer's held-out set the lattice was 3–11 pp worse than thresholds at 0 dB. On the new held-out set it is 0.7 pp worse in CER (34.0 vs 33.3 %) and 5 pp better in WER. Per-class spread (sigma) gave mixed results in the review and was not adopted. Left open.
+- **Jitter target.** The review argued that "under 1 % CER at jitter ≤ 25 %" cannot be met as the target is defined. Jitter is independent Gaussian noise proportional to element length, so at 25 % the dit and dah (and element and character gap) distributions overlap. That alone gives about 10 % character error, even for a perfect classifier without context. Held-out CER at jitter 0.25 and ≥ 6 dB is 5–11 % for English and ham, and 12–17 % for random groups. Should the target be restated, for example as jitter ≤ 15 %, or as a jitter model closer to real fists?
+- **0 dB.** On the review's held-out set the lattice was 3–11 pp worse than thresholds at 0 dB. On the new held-out set it is 0.7 pp worse in CER (34.0 vs 33.3 %) and 5 pp better in WER. Per-class spread (sigma) gave mixed results in the review and was not adopted. Left open.
 
 ---
 

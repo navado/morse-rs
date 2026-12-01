@@ -34,7 +34,7 @@ ground truth, held out from tuning. The design targets are under 1 % CER at
 SNR ≥ 6 dB (jitter ≤ 15 %, alphabet known) and under 5 % from 0 to 6 dB. SNR
 is measured in a 500 Hz bandwidth. Details and every per-cell table are in
 [docs/evaluation.md](docs/evaluation.md) and the milestone plans in
-[docs/superpowers/plans/](docs/superpowers/plans/).
+[docs/plans/](docs/plans/).
 
 | Condition | Result | Target |
 |---|---|---|

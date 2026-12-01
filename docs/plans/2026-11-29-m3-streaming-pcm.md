@@ -1,6 +1,5 @@
 # M3 Streaming PCM Path Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A `StreamDecoder` that takes raw PCM in chunks of any size and emits `partial` / `revise` / `final` / `meta` events within 200 ms of each letter gap, with the same accuracy as the batch decoder.
 

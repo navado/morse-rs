@@ -1,6 +1,5 @@
 # M2 Clean Audio Decoder Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** First real batch decoder: WAV in, ITU Latin text out, single carrier, scored on the M1 synthetic dataset.
 
@@ -8,7 +7,7 @@
 
 **Tech Stack:** Rust, `rustfft` 6, `hound`; reuses `morse-core` tables.
 
-**Spec:** `docs/design/morse-decoder-architecture.html` (sections 3, 4, 6, 8). Data: synthetic only (owner decision 29 Nov 2026).
+**Spec:** `docs/design/morse-decoder-architecture.html` (sections 3, 4, 6, 8). Data: synthetic only (decided 29 Nov 2026).
 
 ## Global Constraints
 

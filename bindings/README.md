@@ -41,6 +41,6 @@ and 40 WPM clean and 20 WPM at 12 dB) and the same streaming latency rule as
 (letter gap after 3 s), each letter must be shown within 200 ms of its
 letter gap closing.
 
-On-device latency on real phones has not been measured (no hardware in this
-run). The UniFFI layer is exercised through its generated Python bindings and
-a Swift program on macOS; Kotlin sources are generated but not compiled here.
+Not yet tested on real phones: on-device latency has not been measured. The
+UniFFI layer is exercised through its generated Python bindings and a Swift
+program on macOS; Kotlin sources are generated but not compiled in CI.

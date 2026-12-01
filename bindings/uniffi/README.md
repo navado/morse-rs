@@ -56,5 +56,5 @@ generated Python module plus the cdylib) exercises the same scaffolding the
 phones use: records, enums, errors, the stream object and the 200 ms
 letter latency. `tests/swift/main.swift` is a Swift smoke test compiled
 against the static library on macOS. Kotlin output is generated but not
-compiled here (no kotlinc). On-device latency tests on real phones are
-pending: no hardware in this run.
+compiled by the tests (they need no kotlinc). Not yet tested on real phones:
+on-device latency has not been measured.

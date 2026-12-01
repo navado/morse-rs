@@ -1,30 +1,29 @@
 # Roadmap to the morse-rs open-source release
 
-> **For agentic workers:** each phase below is one subagent brief. Work in order; one phase at a time. Use superpowers:test-driven-development inside a phase.
 
-**Goal:** finish every planned milestone (M4 rest, M5–M12), test each on synthetic data, track progress in the design doc (published artifact), have the result reviewed independently (Fable), fix the findings, and ship the repository as `morse-rs` under MIT with docs, screenshots, video examples and release binaries.
+**Goal:** finish every planned milestone (M4 rest, M5–M12), test each on synthetic data, track progress in the design doc, have the result reviewed independently, fix the findings, and ship the repository as `morse-rs` under MIT with docs, screenshots, video examples and release binaries.
 
-**Spec:** `docs/design/morse-decoder-architecture.html` (milestones, module contracts, packs, session state, live capture); `docs/superpowers/plans/2026-11-29-m4-robust-audio.md` (M4 tasks 2, 3, 6).
+**Spec:** `docs/design/morse-decoder-architecture.html` (milestones, module contracts, packs, session state, live capture); `docs/plans/2026-11-29-m4-robust-audio.md` (M4 tasks 2, 3, 6).
 
 ## Global constraints
 
 - Tune on synthetic and held-out data only (`morse-heldout`). M1 and real recordings (`data/`, git-ignored) are the check, never the tuning set.
 - `datasets/corpus/en.txt` is never used to train a prior or language model.
 - Every phase keeps `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` clean, and reports before/after on M1 (`morse-eval`) and held-out (`morse-heldout`) when decoder accuracy can change. No regression above 0.3 pp on held-out ≥ 3 dB CER without a written reason.
-- WASM builds use the scratchpad rustup toolchain (Homebrew cargo has no wasm32 target): `RUSTUP_HOME=<scratchpad>/rustup CARGO_HOME=<scratchpad>/cargo $CARGO_HOME/bin/cargo build --release --target wasm32-unknown-unknown -p morse-wasm`.
-- Browser tests: headless playwright-core only, with fake media devices. Never open the real webcam or microphone. Port 8081 is the owner's live server: tests use 8082–8089.
-- Commits end with the session attribution lines. No secrets, no `data/` content in git.
+- WASM builds need a toolchain with the `wasm32-unknown-unknown` target (`scripts/build-wasm.sh`; `CARGO`, `RUSTUP_HOME` and `CARGO_HOME` select another one).
+- Browser tests: headless playwright-core only, with fake media devices. Never open the real webcam or microphone.
+- No secrets, no `data/` content in git.
 - Each phase updates its milestone row and the "Plan & progress" section of the design doc and appends its results to this file.
 
 ## Decisions taken for this roadmap
 
 - **Jitter target.** Acceptance is checked at jitter ≤ 15 % (as M4 Task 6 already states). At 25 % the result is reported, not gated: dit/dah overlap makes < 1 % unreachable by definition (see the M4 review).
 - **0 dB target (< 5 %).** Reported per cell. If not met after the soft detector, the gap is written down, not hidden.
-- **Hardware.** Real-device latency tests (phones, webcam) are out of scope for this run; every binding and capture path gets a synthetic or loopback test instead, and the docs say so.
+- **Hardware.** Real-device latency tests (phones, webcam) are out of scope for the first release; every binding and capture path gets a synthetic or loopback test instead, and the docs say so.
 - **M12 neural stage** is a bounded experiment: a small model for P(key down) trained in Rust on generator output, A/B on held-out. Adopted only if it wins; otherwise recorded as "evaluated, not adopted".
 - **Names.** Repository `morse-rs`. Crates keep their `morse-*` names. Licence MIT only.
 - **Layout after packaging.** `crates/` libraries and CLIs; `bindings/` (python, wasm, uniffi/C header); `web/` (playground, light link, band view, rig, websdr tap); `scripts/`; `docs/`; `datasets/`.
-- **GitHub.** The repository is prepared locally (history checked, CI and release workflows written). Creating the GitHub repo and pushing is left to the owner.
+- **GitHub.** The repository is prepared locally (history checked, CI and release workflows written). Creating the GitHub repository and pushing are separate steps (RELEASING.md).
 
 ## Phases
 
@@ -59,7 +58,7 @@
     - Restructure into the layout above; MIT LICENSE; README with quick start; per-component READMEs; CONTRIBUTING.
     - CI (test, clippy, wasm, python); release workflow building CLI binaries for Linux, macOS and Windows; local build script.
     - Screenshots and short videos of the web tools (headless, fake media) and a synthetic decode video; history and licence audit.
-11. **Independent review (Fable)** of the whole repository and results; fix the findings; final tracker update.
+11. **Independent review** of the whole repository and results; fix the findings; final tracker update.
 
 ## Phase 4 (M7) results
 
@@ -117,14 +116,14 @@ Done; details in `2026-12-01-m12-neural.md`.
 
 ## Phase 10 (open-source packaging) results
 
-Done. The repository is ready to push as `morse-rs` (MIT). Creating the GitHub repository and pushing are left to the owner.
+Done. The repository is ready to push as `morse-rs` (MIT). Creating the GitHub repository and pushing are separate steps (RELEASING.md).
 
 - **Layout.**
   - `crates/` now also holds `morse-cli`, the `morse` binary. It took the ffmpeg media routing, cpal capture (feature `capture`), the bundled packs (`build.rs`) and the CLI tests with it. The decoder library no longer depends on clap, anyhow or cpal, and the M9 capture-crate cycle is gone.
   - The web setups moved from `tools/` to `web/`: light, live, band-live, rig and websdr, plus `web/playground`, the design doc's Try-it panel as a standalone page. `web/band-live/mock-websdr.html` is a synthetic four-station band.
   - `scripts/build-wasm.sh` builds the wasm and copies it to every page; `CARGO`, `RUSTUP_HOME` and `CARGO_HOME` select another toolchain.
 - **Licence.**
-  - LICENSE (MIT) and workspace metadata. The repository URL is `https://github.com/OWNER/morse-rs`, with OWNER as a placeholder.
+  - LICENSE (MIT) and workspace metadata. The repository URL keeps a placeholder owner until `scripts/set-owner.sh` fills it in.
   - `packs/LICENSE`:
     - de, es and sv are trained on public-domain books only: MIT;
     - ar, bg, el, fa, he, ja, ko, pl, ru, uk and zh are trained in part on Wikipedia, so they are CC BY-SA 4.0 with attribution, as are the non-English texts in `datasets/m7-heldout.json`;
