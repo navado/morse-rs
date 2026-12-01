@@ -36,7 +36,7 @@
   var keyOn = false;         // key state at genT
   var ctx = null, osc = null, gain = null, playT = 0, ctxOff = 0;
   var finalText = "", shown = {}, evCount = 0, logLines = [];
-  var scope = new Float32Array(Math.round(SCOPE_S / SCOPE_BIN)), scopeKey = new Uint8Array(scope.length), scopePos = 0, binAcc = 0, binN = 0, binKey = 0;
+  var scope = new Float32Array(Math.round(SCOPE_S / SCOPE_BIN)), scopeKey = new Uint8Array(scope.length), scopePos = 0, binI = 0, binQ = 0, binN = 0, binKey = 0;
   var noiseSigma = 0, timer = 0;
 
   function now() { return (performance.now() - perf0) / 1000; }
@@ -136,10 +136,12 @@
       if (noiseSigma > 0) x += noiseSigma * gauss();
       out[i] = x;
       // scope: envelope of the received signal, 10 ms bins
-      binAcc = Math.max(binAcc, Math.abs(x)); binKey |= keyOn ? 1 : 0;
+      // scope: tone amplitude in 10 ms bins (mix to DC and average, as the decoder does)
+      var ph = 2 * Math.PI * TONE * (sampleIdx + i) / SR;
+      binI += x * Math.cos(ph); binQ += x * Math.sin(ph); binKey |= keyOn ? 1 : 0;
       if (++binN >= SCOPE_BIN * SR) {
-        scope[scopePos] = binAcc; scopeKey[scopePos] = binKey; scopePos = (scopePos + 1) % scope.length;
-        binAcc = 0; binN = 0; binKey = 0;
+        scope[scopePos] = 2 * Math.sqrt(binI * binI + binQ * binQ) / binN; scopeKey[scopePos] = binKey; scopePos = (scopePos + 1) % scope.length;
+        binI = 0; binQ = 0; binN = 0; binKey = 0;
       }
     }
     sampleIdx += n; genT = sampleIdx / SR;
@@ -199,7 +201,7 @@
     var c = $("pScope"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
     if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     var g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    var n = scope.length, peak = AMP + 3 * noiseSigma + 1e-6, sig = css("--accent"), key = css("--signal");
+    var n = scope.length, peak = AMP * 1.6 + 1e-6, sig = css("--accent"), key = css("--signal");
     g.fillStyle = key;
     for (var i = 0; i < n; i++) {
       var k = (scopePos + i) % n;
@@ -321,7 +323,8 @@
   }
 
   setMode("key"); updNoise(); bind(); drawScope();
-  loadWasm().catch(function (err) {
+  loadWasm().then(function () { $("pPower").disabled = false; $("pPower").textContent = "Start receiver"; }).catch(function (err) {
+    $("pPower").textContent = "Decoder unavailable";
     showErr("The decoder could not load in this view (" + err.message + "). Everything else on the page still works.");
     $("pPower").disabled = true;
   });

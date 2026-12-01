@@ -28,3 +28,4 @@ __pycache__/
 /.playwright-mcp/
 /.vscode/
 /.idea/
+/docs/media/raw/

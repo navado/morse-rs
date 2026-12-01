@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The title contains "WebSDR" so the band-view extension attaches to it. -->
+<title>Mock WebSDR (synthetic band)</title>
+<style>
+  body { margin: 0; background: #10161b; color: #dfe7ec; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 16px 260px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p { color: #9fb0bc; margin: 0 0 14px; max-width: 70ch; }
+  button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid #3a4a55; background: #1b252c; color: inherit; cursor: pointer; }
+  table { border-collapse: collapse; margin-top: 14px; font-variant-numeric: tabular-nums; }
+  td, th { border-bottom: 1px solid #26323a; padding: 4px 12px 4px 0; text-align: left; }
+  th { color: #9fb0bc; font-weight: 500; }
+  code { background: #1b252c; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mock WebSDR: synthetic 40 m CW band</h1>
+  <p>A local test page for the band-view extension (<code>web/band-live</code>). It plays several synthetic CW stations at different
+    audio tones, speeds and levels, plus noise, through Web Audio like a real WebSDR does. The dial is fixed at 7020.0 kHz USB.
+    Nothing is received from the air.</p>
+  <button id="play">Start audio</button>
+  <table id="st"><tr><th>Tone</th><th>RF</th><th>WPM</th><th>Level</th><th>Sends</th></tr></table>
+</main>
+<script>
+(() => {
+  "use strict";
+  // WebSDR page globals the extension reads
+  window.freq = 7020.0; window.mode = "USB";
+  window.setmf = () => {};
+
+  const MORSE = { A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....", I: "..", J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.", Q: "--.-", R: ".-.", S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-", Y: "-.--", Z: "--..",
+    0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----.", "?": "..--..", "/": "-..-." };
+  const STATIONS = [
+    { tone: 520, wpm: 26, gain: 0.30, text: "CQ TEST DL1ABC DL1ABC TEST" },
+    { tone: 780, wpm: 18, gain: 0.18, text: "CQ CQ DE OK1RR OK1RR K" },
+    { tone: 1130, wpm: 32, gain: 0.25, text: "TEST EA8XYZ EA8XYZ" },
+    { tone: 1490, wpm: 22, gain: 0.12, text: "QRZ? DE G4ABC" },
+  ];
+
+  function spans(text, wpm) {
+    const u = 1.2 / wpm, out = [];
+    let t = 0;
+    for (const [wi, w] of text.split(" ").entries()) {
+      if (wi) t += 4 * u;
+      [...w].forEach((ch, ci) => {
+        if (ci) t += 2 * u;
+        [...MORSE[ch]].forEach((s, si) => {
+          if (si) t += u;
+          const d = (s === "." ? 1 : 3) * u;
+          out.push([t, t + d]);
+          t += d;
+        });
+        t += u;
+      });
+      t += 2 * u;
+    }
+    return { spans: out, len: t };
+  }
+
+  const tbl = document.getElementById("st");
+  for (const s of STATIONS) {
+    const r = tbl.insertRow();
+    [s.tone + " Hz", (window.freq + s.tone / 1000).toFixed(2) + " kHz", s.wpm, Math.round(20 * Math.log10(s.gain / 0.3)) + " dB", s.text].forEach((v) => (r.insertCell().textContent = v));
+  }
+
+  let ac = null;
+  async function play() {
+    if (ac) return;
+    ac = new AudioContext();
+    try { await ac.resume(); } catch (e) {}
+    const out = ac.createGain();
+    out.gain.value = 0.5;
+    out.connect(ac.destination);
+    // noise floor
+    const nb = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), nd = nb.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = (Math.random() * 2 - 1) * 0.02;
+    const ns = ac.createBufferSource(); ns.buffer = nb; ns.loop = true; ns.connect(out); ns.start();
+    const t0 = ac.currentTime + 0.3;
+    STATIONS.forEach((s, k) => {
+      const osc = ac.createOscillator(); osc.frequency.value = s.tone;
+      const g = ac.createGain(); g.gain.value = 0;
+      osc.connect(g).connect(out);
+      const { spans: sp, len } = spans(s.text, s.wpm);
+      const gap = 1.5 + k * 0.7;
+      for (let rep = 0, base = t0 + k * 0.9; base < t0 + 600; rep++, base += len + gap) {
+        for (const [a, b] of sp) {
+          g.gain.setValueAtTime(0, base + a);
+          g.gain.linearRampToValueAtTime(s.gain, base + a + 0.004);
+          g.gain.setValueAtTime(s.gain, base + b - 0.004);
+          g.gain.linearRampToValueAtTime(0, base + b);
+        }
+      }
+      osc.start();
+    });
+    document.getElementById("play").textContent = "Playing";
+  }
+  document.getElementById("play").onclick = play;
+  window.__mockPlay = play;
+})();
+</script>
+</body>
+</html>

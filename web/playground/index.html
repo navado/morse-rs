@@ -63,7 +63,7 @@ code { font-family: var(--f-mono); font-size: .92em; background: var(--code-bg);
             <button role="tab" data-mode="file" aria-selected="false">WAV file</button>
           </div>
           <div class="play-actions">
-            <button id="pPower" class="primary">Start receiver</button>
+            <button id="pPower" class="primary" disabled>Loading decoder…</button>
             <button id="pFlush" disabled>End of message</button>
             <button id="pReset" disabled>Clear</button>
           </div>
@@ -108,17 +108,17 @@ code { font-family: var(--f-mono); font-size: .92em; background: var(--code-bg);
               <span>Status <b id="pStatus" class="st plan">off</b></span>
               <span>Carrier <b id="pCar">–</b></span>
               <span>Speed <b id="pSpd">–</b></span>
-              <span>Peak <b id="pPk">–</b></span>
+              <span>Carrier peak <b id="pPk">–</b></span>
             </div>
             <div class="transcript" aria-live="polite"><span id="pFinal"></span><span id="pPartial" class="partial"></span><span class="caret"></span></div>
             <canvas id="pScope" height="70" aria-label="Received signal envelope, last 8 seconds"></canvas>
-            <div class="legend"><span><i class="sw sig"></i>received envelope</span><span><i class="sw keyd"></i>key down</span><span>last 8 s</span></div>
+            <div class="legend"><span><i class="sw sig"></i>tone level at 700 Hz</span><span><i class="sw keyd"></i>key down</span><span>last 8 s</span></div>
             <details class="evlog"><summary>Event stream <span id="pEvN">0</span></summary><pre id="pLog"></pre></details>
           </div>
         </div>
         <p class="play-err" id="pErr" hidden></p>
       </div>
-      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter is shown about one unit before its letter gap closes. Text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
+      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter usually appears just before its letter gap closes. Text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
     </section>
 </main>
 <script src="tryit.js"></script>

@@ -15,6 +15,7 @@
 @media (max-width: 760px) { .play-grid { grid-template-columns: minmax(0, 1fr); } }
 .play-input, .play-out { display: grid; gap: 12px; align-content: start; min-width: 0; }
 .pane { display: grid; gap: 10px; }
+.play [hidden] { display: none !important; }
 .keypad { display: grid; place-items: center; gap: 2px; min-height: 132px; width: 100%; font: 700 28px var(--f-display) !important; letter-spacing: .12em; user-select: none; -webkit-user-select: none; touch-action: none; border-width: 2px !important; }
 .keypad span { font: 400 12px var(--f-mono); letter-spacing: 0; color: var(--muted); }
 .keypad.down { background: var(--signal) !important; border-color: var(--signal) !important; color: var(--surface); }
