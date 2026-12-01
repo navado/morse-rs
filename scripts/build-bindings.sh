@@ -92,7 +92,11 @@ build_uniffi() {
   if [ $TEST = 1 ]; then
     fixtures
     MORSE_UNIFFI_PY="$ROOT/bindings/uniffi/out/python" "$PYTHON" -m pytest -q -s -p no:cacheprovider bindings/uniffi/tests
-    if command -v swiftc >/dev/null 2>&1; then
+    # The smoke test links the static library with the macOS toolchain (a
+    # Linux swiftc needs other link flags and Foundation), so macOS only.
+    if [ "$(uname)" != Darwin ]; then
+      echo "not macOS: Swift smoke test skipped"
+    elif command -v swiftc >/dev/null 2>&1; then
       O=bindings/uniffi/out
       mkdir -p $O/swift-smoke
       swiftc -O -module-name SmokeApp -Xcc -fmodule-map-file=$O/swift/morse_uniffiFFI.modulemap -I $O/swift \
