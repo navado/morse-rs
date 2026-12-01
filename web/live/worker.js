@@ -9,7 +9,7 @@ const WIN = 30, LOCK_DELAY = 3, MIN_GAP = 2, TONE = 700, CLOCK_TOL = 0.08, MAX_F
 const FIND_EVERY = 2, FIND_MIN = 4, LEVEL_WIN = 10, LOST_AFTER = 30;
 const td = new TextDecoder();
 let W = null, sr = 8000, buf = 0, bufN = 0;
-let A = null, V = null, ring = [], ringN = 0, commitT = -Infinity, finalText = "", partial = "", log = [], rdSeq = 0;
+let A = null, V = null, ring = [], ringN = 0, commitT = -Infinity, finalAdd = "", hasFinal = false, partial = "", log = [], rdSeq = 0;
 let video = null; // {w, h, mode:"grid"|"roi", frames:[{t,g}], trace:[{t,b}], roi, dark, levels, levelsT, synth, keyedT, nextFind, finding, dts:[]}
 let lastSnap = 0;
 
@@ -108,12 +108,12 @@ function commit(limit) {
   let k = 0;
   while (k < ws.length && ws[k].end < limit) k++;
   if (k) {
-    for (const w of ws.slice(0, k)) finalText += (finalText ? " " : "") + w.text;
+    for (const w of ws.slice(0, k)) { finalAdd += (hasFinal ? " " : "") + w.text; hasFinal = true; }
     commitT = Math.max(commitT, ...ws.slice(0, k).map((w) => w.end));
     if (A) prune(A, commitT);
     if (V && !A) prune(V, commitT);
   }
-  partial = (finalText && k < ws.length ? " " : "") + textOf(ws.slice(k));
+  partial = (hasFinal && k < ws.length ? " " : "") + textOf(ws.slice(k));
 }
 
 // ---------------- re-decode requests (to the re-decode worker via the page) ----------------
@@ -288,12 +288,15 @@ function snap() {
   lastSnap = sessionNow();
   const m = (tr) => tr && { status: tr.status, wpm: tr.wpm, carrier: tr.carrier };
   postMessage({
-    type: "snap", t: lastSnap, final: finalText, partial, audio: m(A), video: m(V),
+    // final text only as what was added since the last snapshot: the page
+    // keeps the text, so a long session does not re-send all of it 5x a second
+    type: "snap", t: lastSnap, finalAdd, partial, audio: m(A), video: m(V),
     ringS: ringN / sr, frames: video ? video.frames.length : 0, trace: video ? video.trace.length : 0,
     light: video && video.mode === "roi" ? { roi: video.roi, dark: video.dark, w: video.w, h: video.h } : null,
     fps: video ? fps() : null,
     lightText: V ? textOf(words(V)) : "", audioText: A ? textOf(words(A)) : "", log,
   });
+  finalAdd = "";
 }
 onmessage = async (m) => {
   const d = m.data;
@@ -307,5 +310,6 @@ onmessage = async (m) => {
   else if (d.type === "stop") {
     for (const tr of [A, V]) if (tr) flushTrack(tr);
     commit(Infinity); snap();
+    postMessage({ type: "stopped" });
   }
 };

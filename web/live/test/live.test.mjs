@@ -7,7 +7,7 @@
 // playwright-core package; default: resolved from node_modules) and
 // web/live/morse.wasm (cargo build --release --target wasm32-unknown-unknown
 // -p morse-wasm, then copy). Serves web/live on the first free port of
-// 8082-8089 (never 8081).
+// 8085-8089 (never 8081; LIVE_TEST_PORT picks one).
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,12 +50,16 @@ function serve() {
     fs.createReadStream(p).pipe(res);
   });
   return new Promise((ok, fail) => {
+    // one listener for the port that worked: a callback passed to listen()
+    // stays attached after a failed try and would report the busy port
+    srv.once("listening", () => ok({ srv, port: srv.address().port }));
     const tryPort = (port) => {
-      if (port > 8089) return fail(new Error("no free port in 8082-8089"));
+      if (port === 8081) port++;
+      if (port > 8089) return fail(new Error("no free port in 8085-8089"));
       srv.once("error", () => tryPort(port + 1));
-      srv.listen(port, "127.0.0.1", () => ok({ srv, port }));
+      srv.listen(port, "127.0.0.1");
     };
-    tryPort(8082);
+    tryPort(+process.env.LIVE_TEST_PORT || 8085);
   });
 }
 
