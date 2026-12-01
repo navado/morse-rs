@@ -4,6 +4,7 @@ async (page) => {
   // these off-screen links), and every clip ever recorded keeps its link, so a
   // failed run can simply be repeated.
   await page.evaluate(() => { while (window.__nextDownload()) {} });
+  // relative to the directory Playwright runs in (the repository root)
   const dir = 'data/websdr/';
   const names = await page.evaluate(() => [...document.querySelectorAll('a[id^="dl-"]')].map(a => a.download));
   const saved = [];

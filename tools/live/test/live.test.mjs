@@ -4,7 +4,7 @@
 //   node tools/live/test/live.test.mjs
 //
 // Needs playwright-core and its Chromium (PLAYWRIGHT_CORE: path to the
-// playwright-core package; default: the npx cache used in development) and
+// playwright-core package; default: resolved from node_modules) and
 // tools/live/morse.wasm (cargo build --release --target wasm32-unknown-unknown
 // -p morse-wasm, then copy). Serves tools/live on the first free port of
 // 8082-8089 (never 8081).
