@@ -12,11 +12,22 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontend::{Baseband, Carrier, CarrierSearch, Mixer};
-use crate::lookup::Token;
-use crate::pipeline::{analyse, read_tokens};
+use crate::frontend::{envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
+use crate::lattice::{decode_lattice_nbest, DurationModel, LatticeConfig};
+use crate::lookup::{tokens, Token};
+use crate::pipeline::{analyse, DetectorParams};
+use crate::prior::Prior;
 use crate::timing::TimingEstimate;
 use crate::types::{DecoderConfig, Status};
+
+/// Hypotheses compared before a segment is final.
+/// Every this many full analyses a cold speed search checks the warm one.
+const COLD_CHECK_EVERY: u64 = 3;
+/// For this long after a lock every full analysis also runs a cold search.
+const YOUNG_S: f64 = 20.0;
+const AGREE_HYPS: usize = 4;
+/// Only hypotheses within this many nats of the best must agree.
+const AGREE_NATS: f64 = 6.0;
 
 /// Raw PCM kept for re-acquisition, seconds.
 const RAW_KEEP_S: f64 = 10.0;
@@ -41,6 +52,13 @@ pub struct StreamConfig {
     pub reset_silence_s: f64,
     /// Below this many marks the speed search starts cold every analysis.
     pub cold_marks: usize,
+    /// Stream time between full re-analyses of the history (speed, levels,
+    /// duration model), seconds. In between, each hop re-reads only the
+    /// tail since the last final segment, with those settings.
+    pub full_every_s: f64,
+    /// Final segments need the beam's top hypotheses (within a margin) to
+    /// agree on them, besides the look-ahead.
+    pub final_needs_agreement: bool,
 }
 
 impl Default for StreamConfig {
@@ -55,6 +73,8 @@ impl Default for StreamConfig {
             max_partial_s: 10.0,
             reset_silence_s: 5.0,
             cold_marks: 30,
+            full_every_s: 2.0,
+            final_needs_agreement: true,
         }
     }
 }
@@ -91,6 +111,28 @@ struct Locked {
     marks: usize,
     /// End of the last mark seen in a confident analysis (or the lock time).
     active_t: f64,
+    /// Settings of the last full analysis; `None` before the first.
+    full: Option<Full>,
+    /// Stream time of the last full analysis.
+    full_t: f64,
+    /// Full analyses so far.
+    fulls: u64,
+    /// Stream time of the lock.
+    lock_t: f64,
+    /// The last two full analyses agreed on the speed.
+    stable: bool,
+    /// Envelope of `bb` with `full.det`'s smoothing, same indexing as
+    /// `bb.values`; entries below `env_valid` no longer depend on new input.
+    env: Vec<f32>,
+    env_valid: usize,
+    env_smooth: (f32, usize),
+}
+
+#[derive(Clone)]
+struct Full {
+    det: DetectorParams,
+    model: DurationModel,
+    confident: bool,
 }
 
 pub struct StreamDecoder {
@@ -252,18 +294,50 @@ impl StreamDecoder {
         let mut values = Vec::with_capacity((self.cfg.history_s * 1000.0) as usize + 1024);
         mixer.push(&self.raw, &mut values);
         let bb = Baseband { rate_hz: Mixer::rate_hz(self.sr), start_s: self.raw_start as f64 / self.sr as f64, values };
-        self.locked = Some(Locked { carrier: c, mixer, bb, est: None, misfit: f32::INFINITY, marks: 0, active_t: self.now() });
+        self.locked = Some(Locked {
+            carrier: c,
+            mixer,
+            bb,
+            est: None,
+            misfit: f32::INFINITY,
+            marks: 0,
+            active_t: self.now(),
+            full: None,
+            full_t: f64::NEG_INFINITY,
+            fulls: 0,
+            lock_t: self.now(),
+            stable: false,
+            env: Vec::new(),
+            env_valid: 0,
+            env_smooth: (0.0, 0),
+        });
     }
 
-    /// Re-analyse the history, diff against shown segments, finalise.
-    fn update(&mut self, closed: bool) {
+    /// Full re-analysis of the history: speed, detector levels and duration
+    /// model. Returns false when there is no keying.
+    fn full_analysis(&mut self, closed: bool) -> bool {
         let now = self.now();
         let cfg = self.cfg;
         let l = self.locked.as_mut().expect("locked");
         let warm = l.est.filter(|_| l.marks >= cfg.cold_marks && l.misfit <= cfg.decoder.max_misfit);
-        let Some(a) = analyse(&l.bb, &cfg.decoder, warm, !closed) else {
-            return;
+        let Some(mut a) = analyse(&l.bb, &cfg.decoder, warm, !closed) else {
+            return false;
         };
+        // a warm start can stay in a wrong speed (e.g. a noise reading at
+        // 60 WPM): every few full analyses, and at the end, a cold search
+        // runs too and the better timing fit wins
+        l.fulls += 1;
+        let young = now - l.lock_t < YOUNG_S;
+        if warm.is_some() && (closed || young || l.fulls.is_multiple_of(COLD_CHECK_EVERY)) {
+            if let Some(c) = analyse(&l.bb, &cfg.decoder, None, !closed) {
+                if c.misfit < a.misfit {
+                    a = c;
+                }
+            }
+        }
+        l.full_t = now;
+        // the speed must hold across two full analyses before anything is final
+        l.stable = l.est.is_some_and(|e| (a.est.dit_s / e.dit_s - 1.0).abs() < 0.1);
         l.marks = a.events.iter().filter(|e| e.on).count();
         l.est = Some(a.est);
         l.misfit = a.misfit;
@@ -273,20 +347,55 @@ impl StreamDecoder {
                 l.active_t = l.active_t.max(e.start_s + e.dur_s);
             }
         }
-        let status = if confident { Status::Ok } else { Status::LowConfidence };
-        let (carrier_hz, snr_db, wpm) = (l.carrier.freq_hz, l.carrier.peak_db, a.est.wpm);
-        self.meta(status, Some(carrier_hz), Some(wpm), Some(snr_db));
-        if confident {
-            // a mark cut by the start of the history window is not a character
-            let cut = a.events.first().filter(|e| e.on).map(|e| e.start_s);
-            let final_t = self.final_t;
-            let fresh: Vec<Token> = read_tokens(&a, &cfg.decoder, closed)
-                .into_iter()
-                .filter(|t| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9))
-                .collect();
-            self.diff(fresh);
+        let model = DurationModel::fit(&a.events, &a.est);
+        l.full = Some(Full { det: a.det, model, confident });
+        true
+    }
+
+    /// Bring the cached envelope up to date with the baseband (only the
+    /// samples that new input can still change are recomputed).
+    fn refresh_envelope(l: &mut Locked) {
+        let det = l.full.as_ref().expect("full analysis").det;
+        if l.env_smooth != (det.smooth_s, det.stages) {
+            l.env.clear();
+            l.env_valid = 0;
+            l.env_smooth = (det.smooth_s, det.stages);
         }
-        if !confident {
+        let n = l.bb.values.len();
+        let len = ((det.smooth_s as f64 * l.bb.rate_hz / (det.stages.max(1) as f64).sqrt()).round() as usize).max(1);
+        let margin = det.stages.max(1) * len + 1;
+        let from = l.env_valid.min(n);
+        let a = from.saturating_sub(margin);
+        let part = Baseband { rate_hz: l.bb.rate_hz, start_s: 0.0, values: l.bb.values[a..].to_vec() };
+        let e = envelope_bb_k(&part, det.smooth_s, det.stages);
+        l.env.truncate(from);
+        l.env.extend_from_slice(&e.values[from - a..]);
+        l.env_valid = n.saturating_sub(margin);
+    }
+
+    /// Re-read the tail since the last final segment (plus context) with
+    /// the settings of the last full analysis; a full analysis runs every
+    /// `full_every_s`, while the model is cold, and at the end. Diff against
+    /// the shown segments and finalise.
+    fn update(&mut self, closed: bool) {
+        let now = self.now();
+        let cfg = self.cfg;
+        let need_full = {
+            let l = self.locked.as_ref().expect("locked");
+            closed || l.full.is_none() || l.marks < cfg.cold_marks || now - l.full_t >= cfg.full_every_s - 1e-9
+        };
+        if need_full && !self.full_analysis(closed) {
+            return;
+        }
+        let final_t = self.final_t;
+        let l = self.locked.as_mut().expect("locked");
+        let Some(est) = l.est else {
+            return;
+        };
+        let full = l.full.clone().expect("full analysis");
+        let (status, carrier_hz, snr_db, wpm) = (if full.confident { Status::Ok } else { Status::LowConfidence }, l.carrier.freq_hz, l.carrier.peak_db, est.wpm);
+        if !full.confident {
+            self.meta(status, Some(carrier_hz), Some(wpm), Some(snr_db));
             if closed {
                 // nothing confirms the unconfirmed partials: retract them
                 for seg in self.shown.drain(..) {
@@ -295,8 +404,37 @@ impl StreamDecoder {
             }
             return;
         }
-        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks);
-        self.finalise(closed, mature, now);
+        Self::refresh_envelope(l);
+        let rate = l.bb.rate_hz;
+        let ctx = (20.0 * est.dit_s).max(0.3);
+        let ts = if final_t.is_finite() { (((final_t - ctx - l.bb.start_s) * rate).floor().max(0.0) as usize).min(l.env.len()) } else { 0 };
+        let env = Envelope { rate_hz: rate as f32, values: l.env[ts..].to_vec() };
+        let events = full.det.events(&env, l.bb.start_s + ts as f64 / rate);
+        if let Some(e) = events.iter().rev().find(|e| e.on) {
+            if e.start_s + e.dur_s < now - 1e-3 || closed {
+                l.active_t = l.active_t.max(e.start_s + e.dur_s);
+            }
+        }
+        self.meta(status, Some(carrier_hz), Some(wpm), Some(snr_db));
+        // a mark cut by the start of the window is not a character
+        let cut = events.first().filter(|e| e.on).map(|e| e.start_s);
+        let keep = |t: &Token| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9);
+        let hyps: Vec<Vec<Token>> = if cfg.decoder.lattice {
+            let d = cfg.decoder;
+            let lc = LatticeConfig { lm_weight: d.lm_weight, beam: d.beam, prior_uniform: d.prior_uniform as f64, ..LatticeConfig::default() };
+            let nb = decode_lattice_nbest(&events, &full.model, Prior::builtin(), lc, closed, AGREE_HYPS);
+            let best = nb.first().map_or(0.0, |h| h.score);
+            nb.into_iter().filter(|h| h.score >= best - AGREE_NATS).map(|h| h.tokens.into_iter().filter(keep).collect()).collect()
+        } else {
+            vec![tokens(&events, &est, closed).into_iter().filter(keep).collect()]
+        };
+        let fresh = hyps.first().cloned().unwrap_or_default();
+        // leading tokens on which every close hypothesis agrees
+        let same = |a: &Token, b: &Token| a.text == b.text && a.raw == b.raw && (a.start_s - b.start_s).abs() < 1e-6;
+        let agree = if cfg.final_needs_agreement { hyps.iter().skip(1).map(|h| fresh.iter().zip(h).take_while(|(a, b)| same(a, b)).count()).min().unwrap_or(fresh.len()) } else { fresh.len() };
+        self.diff(fresh);
+        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks && l.stable);
+        self.finalise(closed, mature, now, agree);
     }
 
     fn diff(&mut self, fresh: Vec<Token>) {
@@ -330,7 +468,7 @@ impl StreamDecoder {
 
     /// Look-ahead finalisation waits for a `mature` estimate (enough marks);
     /// age and end of input finalise regardless.
-    fn finalise(&mut self, closed: bool, mature: bool, now: f64) {
+    fn finalise(&mut self, closed: bool, mature: bool, now: f64, agree: usize) {
         let mut upto = 0; // number of leading segments to finalise
         if closed {
             upto = self.shown.len();
@@ -338,6 +476,10 @@ impl StreamDecoder {
             let breaks: Vec<usize> = self.shown.iter().enumerate().filter(|(_, s)| s.tok.text == " ").map(|(i, _)| i).collect();
             if mature && breaks.len() > self.cfg.final_lookahead_words {
                 upto = breaks[breaks.len() - 1 - self.cfg.final_lookahead_words] + 1;
+            }
+            // only what the close hypotheses agree on, cut back to a word break
+            if upto > agree {
+                upto = breaks.iter().rev().map(|&b| b + 1).find(|&b| b <= agree).unwrap_or(0);
             }
             while upto < self.shown.len() && self.shown[upto].tok.start_s < now - self.cfg.max_partial_s {
                 upto += 1;
@@ -357,6 +499,9 @@ impl StreamDecoder {
             let d = l.bb.values.len() - keep;
             l.bb.values.drain(..d);
             l.bb.start_s += d as f64 / l.bb.rate_hz;
+            let de = d.min(l.env.len());
+            l.env.drain(..de);
+            l.env_valid = l.env_valid.saturating_sub(d);
         }
     }
 

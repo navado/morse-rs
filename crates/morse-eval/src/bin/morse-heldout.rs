@@ -28,6 +28,10 @@ struct Args {
     /// Which set: synth, noise or all.
     #[arg(long, default_value = "all")]
     set: String,
+    /// Decode the synthetic set with the streaming decoder (10 ms chunks)
+    /// instead of the batch decoder.
+    #[arg(long)]
+    stream: bool,
     /// Seconds per noise clip (5 clips per kind).
     #[arg(long, default_value_t = 60.0)]
     noise_secs: f64,
@@ -74,14 +78,18 @@ fn main() -> Result<()> {
         cfg.lm_weight = w;
     }
     cfg.lattice = !a.no_lattice;
-    let name = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".to_string() };
+    let mut name = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".to_string() };
+    if a.stream {
+        name.push_str(", streaming");
+    }
     let mut md = format!("# Held-out evaluation: {name}\n\n");
     let mut json = serde_json::Map::new();
 
     if a.set == "synth" || a.set == "all" {
         let cases = heldout_cases();
         let res: Vec<(f64, f64)> = par_map(&cases, |c: &HeldoutCase| {
-            let got = decode_pcm(&c.render(), &cfg).text;
+            let pcm = c.render();
+            let got = if a.stream { stream_text(&pcm, cfg) } else { decode_pcm(&pcm, &cfg).text };
             (cer(&c.text, &got), wer(&c.text, &got))
         });
         let mut cells: BTreeMap<String, Cell> = BTreeMap::new();

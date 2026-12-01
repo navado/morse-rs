@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use crate::detector::{detect_adaptive, merge_glitches, KeyEvent};
-use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier};
+use crate::detector::{detect_adaptive_levels, detect_levels, floor_peak, merge_glitches, KeyEvent};
+use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier, Envelope};
 use crate::ingest::read_wav;
 use crate::lattice::{decode_lattice, LatticeConfig};
 use crate::lookup::{elements_to_text, tokens, Token};
@@ -19,10 +19,40 @@ pub struct Analysis {
     pub est: TimingEstimate,
     /// Mean timing misfit of the final pass.
     pub misfit: f32,
+    /// Detector settings of the final pass (a streaming tail reuses them).
+    pub det: DetectorParams,
 }
 
-fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64, stages: usize, window_s: f64) -> Vec<KeyEvent> {
-    merge_glitches(&detect_adaptive(&envelope_bb_k(bb, smooth_s, stages), window_s), glitch_s)
+/// How the final pass of an analysis turned the envelope into events.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetectorParams {
+    pub smooth_s: f32,
+    pub stages: usize,
+    pub glitch_s: f64,
+    /// Fading-adaptive window, seconds (0 = one global threshold).
+    pub window_s: f64,
+    /// Noise floor and mark level of the envelope.
+    pub floor: f32,
+    pub peak: f32,
+}
+
+impl DetectorParams {
+    /// Events of `env` (stream time from `t0_s`) with these settings.
+    pub fn events(&self, env: &Envelope, t0_s: f64) -> Vec<KeyEvent> {
+        let ev = if self.window_s > 0.0 { detect_adaptive_levels(env, self.window_s, self.floor, self.peak) } else { detect_levels(env, self.floor, self.peak) };
+        let mut ev = merge_glitches(&ev, self.glitch_s);
+        for e in &mut ev {
+            e.start_s += t0_s;
+        }
+        ev
+    }
+}
+
+fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64, stages: usize, window_s: f64) -> (Vec<KeyEvent>, DetectorParams) {
+    let env = envelope_bb_k(bb, smooth_s, stages);
+    let (floor, peak) = if env.values.is_empty() { (0.0, 0.0) } else { floor_peak(&env.values) };
+    let p = DetectorParams { smooth_s, stages, glitch_s, window_s, floor, peak };
+    (p.events(&env, 0.0), p)
 }
 
 /// Detect and time the keying. Without `warm`, the first pass tries several
@@ -38,15 +68,15 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
     let (mut est, mut ev) = match warm {
         Some(w) => (w, None),
         None => {
-            let mut first: Option<(f64, TimingEstimate, Vec<KeyEvent>)> = None;
+            let mut first: Option<(f64, TimingEstimate, (Vec<KeyEvent>, DetectorParams))> = None;
             for &smooth in &cfg.first_pass_smooth_s {
                 let w0 = 0.0; // speed search with one global threshold: robust to neighbours
-                let ev = pass(bb, smooth, 0.5 * smooth as f64, cfg.smooth_stages, w0);
+                let (ev, p) = pass(bb, smooth, 0.5 * smooth as f64, cfg.smooth_stages, w0);
                 let fit = settled(&ev);
                 if let Some(est) = estimate(&fit) {
                     let score = fit_score(&fit, est.dit_s);
                     if first.as_ref().is_none_or(|f| score < f.0) {
-                        first = Some((score, est, ev));
+                        first = Some((score, est, (ev, p)));
                     }
                 }
             }
@@ -61,11 +91,11 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
         let w = (cfg.adaptive_window_dits as f64 * est.dit_s).clamp(0.3, 4.0) * (cfg.adaptive_window_dits > 0.0) as u8 as f64;
         // global and fading-adaptive thresholds: keep the better Morse timing fit
         let mut e = pass(bb, smooth, 0.3 * est.dit_s, cfg.smooth_stages, 0.0);
-        let mut next = estimate(&settled(&e)).unwrap_or(est);
+        let mut next = estimate(&settled(&e.0)).unwrap_or(est);
         if w > 0.0 {
             let ea = pass(bb, smooth, 0.3 * est.dit_s, cfg.smooth_stages, w);
-            let na = estimate(&settled(&ea)).unwrap_or(est);
-            if fit_score(&settled(&ea), na.dit_s) < fit_score(&settled(&e), next.dit_s) {
+            let na = estimate(&settled(&ea.0)).unwrap_or(est);
+            if fit_score(&settled(&ea.0), na.dit_s) < fit_score(&settled(&e.0), next.dit_s) {
                 (e, next) = (ea, na);
             }
         }
@@ -76,12 +106,12 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
             break;
         }
     }
-    let mut events = ev?;
+    let (mut events, det) = ev?;
     let misfit = fit_score(&settled(&events), est.dit_s) as f32;
     for e in &mut events {
         e.start_s += bb.start_s;
     }
-    Some(Analysis { events, est, misfit })
+    Some(Analysis { events, est, misfit, det })
 }
 
 /// Characters and word breaks of an analysis, read as `cfg` says: the

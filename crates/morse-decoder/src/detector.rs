@@ -11,7 +11,7 @@ pub struct KeyEvent {
 
 /// Noise floor (p20) and mark level (p98) of a non-empty envelope: the
 /// same order statistics a full sort gives, found by selection in O(n).
-fn floor_peak(values: &[f32]) -> (f32, f32) {
+pub(crate) fn floor_peak(values: &[f32]) -> (f32, f32) {
     let mut v = values.to_vec();
     let k = |p: f64| ((v.len() - 1) as f64 * p).round() as usize;
     let (k20, k98) = (k(0.20), k(0.98));
@@ -27,9 +27,18 @@ pub fn detect(env: &Envelope) -> Vec<KeyEvent> {
     if env.values.is_empty() {
         return vec![];
     }
+    let (floor, peak) = floor_peak(&env.values);
+    detect_levels(env, floor, peak)
+}
+
+/// `detect` with given noise floor and mark level (a streaming tail uses
+/// the levels of the last full analysis).
+pub(crate) fn detect_levels(env: &Envelope, floor: f32, peak: f32) -> Vec<KeyEvent> {
+    if env.values.is_empty() {
+        return vec![];
+    }
     let dt = 1.0 / env.rate_hz as f64;
     let total = env.values.len() as f64 * dt;
-    let (floor, peak) = floor_peak(&env.values);
     let span = peak - floor;
     if span <= 1e-6 * peak.abs().max(1e-9) || span <= 0.0 {
         return vec![KeyEvent { on: false, start_s: 0.0, dur_s: total }];
@@ -61,13 +70,21 @@ pub fn detect(env: &Envelope) -> Vec<KeyEvent> {
 /// rounds recover marks lost in a fade.
 /// `window_s <= 0` gives plain `detect`.
 pub fn detect_adaptive(env: &Envelope, window_s: f64) -> Vec<KeyEvent> {
-    let mut ev = detect(env);
+    if env.values.is_empty() {
+        return vec![];
+    }
+    let (floor, peak) = floor_peak(&env.values);
+    detect_adaptive_levels(env, window_s, floor, peak)
+}
+
+/// `detect_adaptive` with given global levels.
+pub(crate) fn detect_adaptive_levels(env: &Envelope, window_s: f64, floor: f32, peak: f32) -> Vec<KeyEvent> {
+    let mut ev = detect_levels(env, floor, peak);
     let n = env.values.len();
     if n == 0 || window_s <= 0.0 || ev.len() < 3 {
         return ev;
     }
     let dt = 1.0 / env.rate_hz as f64;
-    let (floor, peak) = floor_peak(&env.values);
     let gspan = peak - floor;
     if gspan <= 0.0 {
         return ev;
@@ -99,8 +116,12 @@ pub fn detect_adaptive(env: &Envelope, window_s: f64) -> Vec<KeyEvent> {
                 (c, (med - floor).clamp(0.35 * gspan, gspan))
             })
             .collect();
-        let span_at = |i: usize| -> f32 {
-            let j = levels.partition_point(|&(c, _)| c <= i);
+        // levels[j - 1].0 <= i < levels[j].0; j only grows with i
+        let mut j = 0usize;
+        let mut span_at = |i: usize| -> f32 {
+            while j < levels.len() && levels[j].0 <= i {
+                j += 1;
+            }
             if j == 0 {
                 return levels[0].1;
             }
@@ -129,23 +150,79 @@ pub fn detect_adaptive(env: &Envelope, window_s: f64) -> Vec<KeyEvent> {
 }
 
 /// Remove runs shorter than `min_s`, shortest first, by joining them with
-/// their neighbours. Keeps events contiguous.
+/// their neighbours. Keeps events contiguous. Ties go to the earlier run.
+/// A heap over a linked list: O(n log n) (a rescan per merge was quadratic
+/// in noise, where most runs are glitches).
 pub fn merge_glitches(events: &[KeyEvent], min_s: f64) -> Vec<KeyEvent> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let n = events.len();
+    if n <= 1 {
+        return events.to_vec();
+    }
     let mut ev = events.to_vec();
-    while let Some((i, _)) = ev.iter().enumerate().filter(|(_, e)| e.dur_s < min_s).min_by(|a, b| a.1.dur_s.total_cmp(&b.1.dur_s)) {
-        if ev.len() == 1 {
-            break;
-        }
-        if i == 0 || i == ev.len() - 1 {
-            // edge glitch: absorb into its only neighbour
-            let j = if i == 0 { 1 } else { i - 1 };
-            let (a, b) = (i.min(j), i.max(j));
-            let merged = KeyEvent { on: ev[j].on, start_s: ev[a].start_s, dur_s: ev[a].dur_s + ev[b].dur_s };
-            ev.splice(a..=b, [merged]);
-        } else {
-            let merged = KeyEvent { on: ev[i - 1].on, start_s: ev[i - 1].start_s, dur_s: ev[i - 1].dur_s + ev[i].dur_s + ev[i + 1].dur_s };
-            ev.splice(i - 1..=i + 1, [merged]);
+    let mut alive = vec![true; n];
+    let mut prev: Vec<usize> = (0..n).map(|i| i.wrapping_sub(1)).collect();
+    let mut next: Vec<usize> = (1..=n).collect();
+    let mut count = n;
+    #[derive(PartialEq)]
+    struct K(f64, usize);
+    impl Eq for K {}
+    impl Ord for K {
+        fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+            self.0.total_cmp(&o.0).then(self.1.cmp(&o.1))
         }
     }
-    ev
+    impl PartialOrd for K {
+        fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(o))
+        }
+    }
+    let mut heap: BinaryHeap<Reverse<K>> = ev.iter().enumerate().filter(|(_, e)| e.dur_s < min_s).map(|(i, e)| Reverse(K(e.dur_s, i))).collect();
+    let none = usize::MAX;
+    while let Some(Reverse(K(d, i))) = heap.pop() {
+        if !alive[i] || ev[i].dur_s != d {
+            continue; // stale entry
+        }
+        if count == 1 {
+            break;
+        }
+        let (p, q) = (prev[i], if next[i] < n { next[i] } else { none });
+        // the run that survives (keeps its polarity and start) and the ones absorbed
+        let (keep, gone): (usize, Vec<usize>) = if p == none || p >= n {
+            (q, vec![i]) // first run: absorbed into the next
+        } else if q == none {
+            (p, vec![i]) // last run: absorbed into the previous
+        } else {
+            (p, vec![i, q])
+        };
+        let first_start = ev[keep].start_s.min(ev[i].start_s);
+        let mut dur = ev[keep].dur_s;
+        for &g in &gone {
+            dur += ev[g].dur_s;
+        }
+        ev[keep] = KeyEvent { on: ev[keep].on, start_s: first_start, dur_s: dur };
+        for &g in &gone {
+            alive[g] = false;
+            count -= 1;
+            // unlink g
+            let (gp, gn) = (prev[g], next[g]);
+            if gp < n {
+                next[gp] = gn;
+            }
+            if gn < n {
+                prev[gn] = gp;
+            }
+        }
+        if dur < min_s {
+            heap.push(Reverse(K(dur, keep)));
+        }
+    }
+    let mut out = Vec::with_capacity(count);
+    let mut i = (0..n).find(|&i| alive[i]).unwrap_or(n);
+    while i < n {
+        out.push(ev[i]);
+        i = next[i];
+    }
+    out
 }

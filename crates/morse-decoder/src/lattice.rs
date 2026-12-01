@@ -265,12 +265,26 @@ fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
 /// 3 dB and above, and on real contest traffic, where word gaps are often
 /// 5-6 units, it merged call signs with their neighbours.
 pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&Prior>, cfg: LatticeConfig, closed: bool) -> Vec<Token> {
+    let model = DurationModel::fit(events, est);
+    decode_lattice_nbest(events, &model, prior, cfg, closed, 1).into_iter().next().map_or(vec![], |h| h.tokens)
+}
+
+/// One reading of the events with its score (log-likelihood plus prior).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hyp {
+    pub score: f64,
+    pub tokens: Vec<Token>,
+}
+
+/// The `n` best distinct end states of the beam, best first, read with a
+/// given duration model (a streaming tail reuses the model of the last
+/// full analysis). Empty when there is no mark.
+pub fn decode_lattice_nbest(events: &[KeyEvent], model: &DurationModel, prior: Option<&Prior>, cfg: LatticeConfig, closed: bool, n: usize) -> Vec<Hyp> {
     let first = events.iter().position(|e| e.on).unwrap_or(events.len());
     let last = events.iter().rposition(|e| e.on).map_or(first, |i| i + 1);
     if first >= last {
         return vec![];
     }
-    let model = DurationModel::fit(events, est);
     let mut search = Search { nodes: Vec::new(), prior, cfg };
     let mut states = vec![State { score: 0.0, ctx: (0, 0), group: String::new(), gstart: 0.0, gend: 0.0, last: NONE, chars: false }];
     for e in &events[first..last] {
@@ -334,14 +348,20 @@ pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&
             search.flush(s);
         }
     }
-    // the first of equal best scores, in keep_best's deterministic order
-    let best = states.into_iter().reduce(|a, b| if b.score > a.score { b } else { a }).expect("non-empty beam");
-    let mut out = Vec::new();
-    let mut i = best.last;
-    while i != NONE {
-        out.push(search.nodes[i].tok.clone());
-        i = search.nodes[i].prev;
-    }
-    out.reverse();
-    out
+    // best first; the stable sort keeps keep_best's deterministic order among ties
+    states.sort_by(|a, b| b.score.total_cmp(&a.score));
+    states
+        .iter()
+        .take(n.max(1))
+        .map(|st| {
+            let mut out = Vec::new();
+            let mut i = st.last;
+            while i != NONE {
+                out.push(search.nodes[i].tok.clone());
+                i = search.nodes[i].prev;
+            }
+            out.reverse();
+            Hyp { score: st.score, tokens: out }
+        })
+        .collect()
 }
