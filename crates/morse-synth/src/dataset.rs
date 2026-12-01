@@ -28,6 +28,21 @@ pub struct Matrix {
     pub video: VideoParams,
     pub sr: u32,
     pub lead_s: f32,
+    /// Channel conditions (fading, QRM, drift, impulses). Each audio cell
+    /// is generated once per condition, tagged `cond=<name>`; empty: the
+    /// single `channel` above, untagged.
+    pub conditions: Vec<Condition>,
+}
+
+/// A named channel condition of a matrix.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Condition {
+    pub name: String,
+    /// Channel impairments; `snr_db` and `seed` come from the cell.
+    pub channel: ChannelParams,
+    /// Linear carrier drift of the wanted signal.
+    pub drift_hz_per_s: f32,
 }
 
 impl Default for Matrix {
@@ -47,6 +62,7 @@ impl Default for Matrix {
             video: VideoParams { noise_std: 2.0, ..VideoParams::default() },
             sr: 8000,
             lead_s: 0.5,
+            conditions: vec![],
         }
     }
 }
@@ -115,19 +131,39 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
         for &wpm in &m.wpm {
             for &snr in &m.snr_db {
                 for &jit in &m.jitter {
-                    let seed: u64 = rng.gen();
                     let snr_tag = snr.map(|s| format!("{s}")).unwrap_or("clean".into());
-                    out.push(CaseSpec {
-                        id: format!("a-w{}-s{}-j{}-r{r}", fmt_num(wpm), snr.map(fmt_num).unwrap_or("clean".into()), fmt_num(jit)),
-                        tags: vec!["kind=audio".into(), format!("wpm={wpm}"), format!("snr={snr_tag}"), format!("jitter={jit}")],
-                        text: pick_text(&words, m.words_per_case, &mut rng),
-                        timing: TimingParams { wpm, jitter: jit, seed, ..Default::default() },
-                        tone: m.tone,
-                        channel: ChannelParams { snr_db: snr, seed: seed ^ 0x9e37_79b9, ..m.channel.clone() },
-                        video: None,
-                        sr: m.sr,
-                        lead_s: m.lead_s,
-                    });
+                    let base_id = format!("a-w{}-s{}-j{}", fmt_num(wpm), snr.map(fmt_num).unwrap_or("clean".into()), fmt_num(jit));
+                    let tags = vec!["kind=audio".into(), format!("wpm={wpm}"), format!("snr={snr_tag}"), format!("jitter={jit}")];
+                    if m.conditions.is_empty() {
+                        let seed: u64 = rng.gen();
+                        out.push(CaseSpec {
+                            id: format!("{base_id}-r{r}"),
+                            tags: tags.clone(),
+                            text: pick_text(&words, m.words_per_case, &mut rng),
+                            timing: TimingParams { wpm, jitter: jit, seed, ..Default::default() },
+                            tone: m.tone,
+                            channel: ChannelParams { snr_db: snr, seed: seed ^ 0x9e37_79b9, ..m.channel.clone() },
+                            video: None,
+                            sr: m.sr,
+                            lead_s: m.lead_s,
+                        });
+                    }
+                    for c in &m.conditions {
+                        let seed: u64 = rng.gen();
+                        let mut tags = tags.clone();
+                        tags.push(format!("cond={}", c.name));
+                        out.push(CaseSpec {
+                            id: format!("{base_id}-c{}-r{r}", c.name),
+                            tags,
+                            text: pick_text(&words, m.words_per_case, &mut rng),
+                            timing: TimingParams { wpm, jitter: jit, seed, ..Default::default() },
+                            tone: ToneParams { drift_hz_per_s: c.drift_hz_per_s, ..m.tone },
+                            channel: ChannelParams { snr_db: snr, seed: seed ^ 0x9e37_79b9, ..c.channel.clone() },
+                            video: None,
+                            sr: m.sr,
+                            lead_s: m.lead_s,
+                        });
+                    }
                 }
             }
             for &fps in &m.video_fps {

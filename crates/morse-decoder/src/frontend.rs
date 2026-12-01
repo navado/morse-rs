@@ -135,6 +135,24 @@ impl CarrierSearch {
         out.into_iter().map(|(_, c)| c).collect()
     }
 
+    /// Level of the average spectrum at `freq_hz` (nearest bin) over the
+    /// median, dB; `None` before the first frame.
+    pub fn level_db_at(&self, freq_hz: f32) -> Option<f32> {
+        if self.frames == 0 {
+            return None;
+        }
+        let (n, acc) = (self.n, &self.acc);
+        let bin_hz = self.sr as f64 / n as f64;
+        let lo = ((MIN_CARRIER_HZ as f64 / bin_hz).ceil() as usize).max(1);
+        let hi = ((0.45 * self.sr as f64 / bin_hz) as usize).min(n / 2 - 2);
+        let mut sorted = acc[lo..=hi].to_vec();
+        let m = sorted.len() / 2;
+        let floor = *sorted.select_nth_unstable_by(m, |a, b| a.total_cmp(b)).1;
+        let k = ((freq_hz as f64 / bin_hz).round() as usize).clamp(1, n / 2 - 2);
+        let p = acc[k - 1].max(acc[k]).max(acc[k + 1]);
+        (floor > 0.0).then(|| (10.0 * (p / floor).log10()) as f32)
+    }
+
     /// Frames folded in so far.
     pub fn frames(&self) -> usize {
         self.frames
@@ -223,6 +241,12 @@ impl Mixer {
     /// Output rate for this sample rate.
     pub fn rate_hz(sr: u32) -> f64 {
         sr as f64 / block_len(sr) as f64
+    }
+
+    /// Retune to `freq_hz` from the next sample on (phase continuous).
+    pub fn set_freq(&mut self, sr: u32, freq_hz: f32) {
+        let w = 2.0 * PI * freq_hz as f64 / sr.max(1) as f64;
+        self.rot = Complex::new(w.cos(), -w.sin());
     }
 
     pub fn push(&mut self, samples: &[f32], out: &mut Vec<Complex<f32>>) {
@@ -400,11 +424,15 @@ pub fn track_carrier(bb: &Baseband) -> Option<FreqTrack> {
     })?;
     let mut est = vec![f64::NAN; frames];
     let mut seen = vec![false; frames];
-    let step = |f: usize, prev: f64| -> Option<f64> {
+    // peak near `prev` (search half-width `reach_hz`), if it stands out
+    let step = |f: usize, prev: f64, reach_hz: f64| -> Option<f64> {
         let p = &power[f];
         let c = prev / bin_hz + r;
-        let lo = ((c - TRACK_SEARCH_HZ / bin_hz).floor().max(1.0)) as usize;
-        let hi = ((c + TRACK_SEARCH_HZ / bin_hz).ceil() as usize).min(p.len() - 2);
+        let lo = ((c - reach_hz / bin_hz).floor().max(1.0)) as usize;
+        let hi = ((c + reach_hz / bin_hz).ceil().max(1.0) as usize).min(p.len() - 2);
+        if lo > hi {
+            return None;
+        }
         let k = (lo..=hi).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
         if p[k] < 10.0 * floor[f] || p[k] < p[k - 1] || p[k] < p[k + 1] {
             return None;
@@ -412,28 +440,38 @@ pub fn track_carrier(bb: &Baseband) -> Option<FreqTrack> {
         let (a, b, cc) = (p[k - 1].max(1e-30).ln(), p[k].max(1e-30).ln(), p[k + 1].max(1e-30).ln());
         let d = a - 2.0 * b + cc;
         let delta = if d.abs() > 1e-12 { (0.5 * (a - cc) / d).clamp(-0.5, 0.5) } else { 0.0 };
-        let off = (k as f64 + delta - r) * bin_hz;
-        Some(prev + (off - prev).clamp(-TRACK_STEP_HZ, TRACK_STEP_HZ))
+        Some((k as f64 + delta - r) * bin_hz)
     };
-    let start = step(anchor, 0.0)?;
+    let start = step(anchor, 0.0, TRACK_SEARCH_HZ)?;
     est[anchor] = start;
     seen[anchor] = true;
-    let mut prev = start;
-    for f in anchor + 1..frames {
-        if let Some(v) = step(f, prev) {
-            prev = v;
-            seen[f] = true;
+    // follow in one direction; through frames without the carrier (pauses)
+    // the estimate moves on at the recent rate and the search widens
+    let mut follow = |order: &mut dyn Iterator<Item = usize>| {
+        let (mut prev, mut vel, mut unseen) = (start, 0.0f64, 0usize);
+        for f in order {
+            let guess = prev + vel * (unseen + 1) as f64;
+            let reach = (TRACK_SEARCH_HZ + 0.5 * unseen as f64).min(3.0 * TRACK_SEARCH_HZ);
+            match step(f, guess, reach) {
+                Some(off) => {
+                    let lim = TRACK_STEP_HZ * (unseen + 1) as f64;
+                    let v = prev + (off - prev).clamp(-lim, lim);
+                    let rate = (v - prev) / (unseen + 1) as f64;
+                    vel = 0.9 * vel + 0.1 * rate;
+                    prev = v;
+                    unseen = 0;
+                    seen[f] = true;
+                    est[f] = v;
+                }
+                None => {
+                    unseen += 1;
+                    est[f] = prev + vel * unseen as f64;
+                }
+            }
         }
-        est[f] = prev;
-    }
-    prev = start;
-    for f in (0..anchor).rev() {
-        if let Some(v) = step(f, prev) {
-            prev = v;
-            seen[f] = true;
-        }
-        est[f] = prev;
-    }
+    };
+    follow(&mut (anchor + 1..frames));
+    follow(&mut (0..anchor).rev());
     // smooth over about 2 s (centred moving average)
     let half = 8usize;
     let sm: Vec<f32> = (0..frames)
@@ -475,12 +513,55 @@ pub fn retune(bb: &Baseband, track: &FreqTrack) -> Baseband {
 /// fixed mix (the frame estimates wobble by a fraction of a hertz).
 pub const MIN_DRIFT_HZ: f32 = 2.0;
 
+/// A track seen in fewer frames than this is mostly extrapolated through
+/// noise and is not followed.
+pub const MIN_TRACK_SEEN: f32 = 0.25;
+
 /// Baseband of the carrier at `freq_hz`, following its drift when the
-/// track moves by at least `MIN_DRIFT_HZ`. Returns the track when used.
+/// track moves by at least `MIN_DRIFT_HZ` and was seen in at least
+/// `MIN_TRACK_SEEN` of its frames. Returns the track when used.
 pub fn baseband_tracked(pcm: &Pcm, freq_hz: f32) -> (Baseband, Option<FreqTrack>) {
     let bb = baseband(pcm, freq_hz);
     match track_carrier(&bb) {
-        Some(t) if t.span_hz() >= MIN_DRIFT_HZ => (retune(&bb, &t), Some(t)),
+        Some(t) if t.span_hz() >= MIN_DRIFT_HZ && t.seen >= MIN_TRACK_SEEN => (retune(&bb, &t), Some(t)),
         _ => (bb, None),
     }
+}
+
+/// Offset of the carrier from the mixing frequency over the last second of
+/// a baseband (Hann, about 1 Hz bins, peak within 10 Hz of the mix), when
+/// it stands 10 dB over the median of the spectrum. A stream re-centres its
+/// mixer on it, so a drifting carrier stays inside the narrow filter.
+pub fn carrier_offset(values: &[Complex<f32>], rate_hz: f64) -> Option<f32> {
+    let n = TRACK_FFT;
+    let len = (rate_hz as usize).min(n).min(values.len());
+    if len < n / 2 {
+        return None;
+    }
+    let s = &values[values.len() - len..];
+    let mut buf: Vec<Complex<f64>> = s
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let w = 0.5 - 0.5 * (2.0 * PI * i as f64 / len as f64).cos();
+            Complex::new(v.re as f64 * w, v.im as f64 * w)
+        })
+        .collect();
+    buf.resize(n, Complex::new(0.0, 0.0));
+    FftPlanner::<f64>::new().plan_fft_forward(n).process(&mut buf);
+    let p: Vec<f64> = buf.iter().map(|c| c.norm_sqr()).collect();
+    let mut sorted = p.clone();
+    let m = sorted.len() / 2;
+    let med = *sorted.select_nth_unstable_by(m, |a, b| a.total_cmp(b)).1;
+    let bin_hz = rate_hz / n as f64;
+    let reach = (10.0 / bin_hz).ceil() as isize;
+    let at = |k: isize| p[k.rem_euclid(n as isize) as usize];
+    let k = (-reach + 1..reach).max_by(|&a, &b| at(a).total_cmp(&at(b)))?;
+    if at(k) < 10.0 * med || at(k) < at(k - 1) || at(k) < at(k + 1) {
+        return None;
+    }
+    let (a, b, c) = (at(k - 1).max(1e-30).ln(), at(k).max(1e-30).ln(), at(k + 1).max(1e-30).ln());
+    let d = a - 2.0 * b + c;
+    let delta = if d.abs() > 1e-12 { (0.5 * (a - c) / d).clamp(-0.5, 0.5) } else { 0.0 };
+    Some(((k as f64 + delta) * bin_hz) as f32)
 }

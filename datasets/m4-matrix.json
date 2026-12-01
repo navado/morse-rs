@@ -1,0 +1,23 @@
+{
+  "name": "m4",
+  "seed": 20261201,
+  "corpus": "corpus/en.txt",
+  "words_per_case": [6, 12],
+  "repeats": 1,
+  "wpm": [5, 12, 20, 30],
+  "snr_db": [12, 6, 0],
+  "jitter": [0.0, 0.15],
+  "sr": 8000,
+  "lead_s": 0.5,
+  "conditions": [
+    { "name": "qsb", "channel": { "fading_depth": 0.8, "fading_hz": 0.3 } },
+    { "name": "qrm", "channel": { "qrm": [
+        { "freq_hz": 850, "rel_db": -3, "wpm": 26, "text": "CQ TEST DL5XYZ DL5XYZ TEST 5NN 14 TU CQ TEST DL5XYZ DL5XYZ TEST 5NN 14 TU" },
+        { "freq_hz": 450, "rel_db": -6, "wpm": 32, "text": "TU 5NN 28 OH2ABC TEST OH2ABC 5NN 28 TU QRZ TEST OH2ABC TEST" },
+        { "freq_hz": 800, "rel_db": -10, "wpm": 18, "text": "QRL QRL DE G4ABC G4ABC K QRL QRL DE G4ABC G4ABC K" } ] } },
+    { "name": "drift", "drift_hz_per_s": 1.5 },
+    { "name": "impulses", "channel": { "impulse_rate_hz": 2.0 } },
+    { "name": "mixed", "channel": { "fading_depth": 0.6, "fading_hz": 0.2, "impulse_rate_hz": 1.0, "qrm": [
+        { "freq_hz": 900, "rel_db": -6, "wpm": 24, "text": "CQ CQ DE SP9ABC SP9ABC K CQ CQ DE SP9ABC SP9ABC K" } ] }, "drift_hz_per_s": 0.5 }
+  ]
+}

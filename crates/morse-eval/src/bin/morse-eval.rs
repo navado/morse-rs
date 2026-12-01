@@ -23,11 +23,18 @@ struct Args {
     /// m2 / m3-stream: read elements with fixed thresholds instead of the lattice.
     #[arg(long)]
     no_lattice: bool,
+    /// Decoder settings as JSON over the defaults, e.g. `{"soft_auto": false}`.
+    #[arg(long)]
+    config: Option<String>,
 }
 
 fn main() -> Result<()> {
     let a = Args::parse();
-    let cfg = morse_decoder::DecoderConfig { lattice: !a.no_lattice, ..Default::default() };
+    let mut cfg: morse_decoder::DecoderConfig = match &a.config {
+        Some(j) => serde_json::from_str(j)?,
+        None => Default::default(),
+    };
+    cfg.lattice &= !a.no_lattice;
     let dec: Box<dyn Decoder> = match a.decoder.as_str() {
         "oracle" => Box::new(OracleDecoder),
         "m2" => Box::new(M2Decoder(cfg)),

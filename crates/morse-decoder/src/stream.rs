@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontend::{envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
+use crate::frontend::{carrier_offset, envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
 use crate::detector::{event_evidence, soft_levels, soft_window_s, SoftLevels};
 use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{tokens, Token};
@@ -26,6 +26,10 @@ use crate::types::{DecoderConfig, Status};
 const COLD_CHECK_EVERY: u64 = 3;
 /// For this long after a lock every full analysis also runs a cold search.
 const YOUNG_S: f64 = 20.0;
+/// A lock younger than this may switch to a stronger carrier, seconds.
+const SWITCH_WINDOW_S: f64 = 10.0;
+/// How much stronger, dB.
+const SWITCH_DB: f32 = 3.0;
 const AGREE_HYPS: usize = 4;
 /// Only hypotheses within this many nats of the best must agree.
 const AGREE_NATS: f64 = 6.0;
@@ -118,6 +122,11 @@ struct Locked {
     full_t: f64,
     /// Full analyses so far.
     fulls: u64,
+    /// Another carrier may still take over (no final yet, young lock).
+    switchable: bool,
+    /// Current mixing frequency (follows drift) and when it last moved.
+    freq: f32,
+    retune_t: f64,
     /// Stream time of the lock.
     lock_t: f64,
     /// The last two full analyses agreed on the speed.
@@ -251,7 +260,12 @@ impl StreamDecoder {
         self.n += s.len() as u64;
         self.since_reset += s.len() as u64;
         match &mut self.locked {
-            Some(l) => l.mixer.push(s, &mut l.bb.values),
+            Some(l) => {
+                l.mixer.push(s, &mut l.bb.values);
+                if l.switchable {
+                    self.search.push(s);
+                }
+            }
             None if self.pin.is_none() => self.search.push(s),
             None => {}
         }
@@ -274,6 +288,9 @@ impl StreamDecoder {
             return;
         }
         self.update(false);
+        if self.maybe_switch() {
+            return;
+        }
         let l = self.locked.as_ref().expect("locked");
         if self.now() - l.active_t > self.cfg.reset_silence_s {
             self.update(true);
@@ -281,6 +298,39 @@ impl StreamDecoder {
             return;
         }
         self.trim();
+    }
+
+    /// Early in a lock, before anything is final, a carrier that has become
+    /// clearly stronger than the locked one (3 dB in the running spectrum,
+    /// another channel) takes over: the first carrier heard is not always
+    /// the wanted one (a fading station next to steady QRM). The recent raw
+    /// audio is re-decoded on the new carrier; shown partials are retracted.
+    fn maybe_switch(&mut self) -> bool {
+        let now = self.now();
+        let min_peak = self.cfg.decoder.min_peak_db;
+        let Some(l) = self.locked.as_mut() else {
+            return false;
+        };
+        if !l.switchable {
+            return false;
+        }
+        if now - l.lock_t > SWITCH_WINDOW_S {
+            l.switchable = false;
+            return false;
+        }
+        let Some(c) = self.search.current(min_peak).filter(|c| c.present()) else {
+            return false;
+        };
+        let ours = self.search.level_db_at(l.freq).unwrap_or(f32::NEG_INFINITY);
+        if (c.freq_hz - l.freq).abs() < crate::channels::MIN_CHANNEL_SPACING_HZ || c.peak_db < ours + SWITCH_DB {
+            return false;
+        }
+        for seg in self.shown.drain(..) {
+            self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
+        }
+        self.locked = None;
+        self.try_lock(true);
+        self.locked.is_none()
     }
 
     fn try_lock(&mut self, at_end: bool) {
@@ -309,6 +359,9 @@ impl StreamDecoder {
             full: None,
             full_t: f64::NEG_INFINITY,
             fulls: 0,
+            freq: c.freq_hz,
+            switchable: self.pin.is_none(),
+            retune_t: self.now(),
             lock_t: self.now(),
             stable: false,
             env: Vec::new(),
@@ -351,6 +404,15 @@ impl StreamDecoder {
         if confident {
             if let Some(e) = a.events.iter().rev().find(|e| e.on) {
                 l.active_t = l.active_t.max(e.start_s + e.dur_s);
+            }
+        }
+        if cfg.decoder.track_drift && self.pin.is_none() && now - l.retune_t >= 1.0 {
+            // follow drift: re-centre the mixer on the carrier of the last
+            // second (all of it mixed since the previous re-centring)
+            if let Some(off) = carrier_offset(&l.bb.values, l.bb.rate_hz).filter(|o| o.abs() >= 1.0) {
+                l.freq += off.clamp(-10.0, 10.0);
+                l.mixer.set_freq(self.sr, l.freq);
+                l.retune_t = now;
             }
         }
         let model = DurationModel::fit(&a.events, &a.est);
@@ -405,7 +467,7 @@ impl StreamDecoder {
             return;
         };
         let full = l.full.clone().expect("full analysis");
-        let (status, carrier_hz, snr_db, wpm) = (if full.confident { Status::Ok } else { Status::LowConfidence }, l.carrier.freq_hz, l.carrier.peak_db, est.wpm);
+        let (status, carrier_hz, snr_db, wpm) = (if full.confident { Status::Ok } else { Status::LowConfidence }, l.freq, l.carrier.peak_db, est.wpm);
         if !full.confident {
             self.meta(status, Some(carrier_hz), Some(wpm), Some(snr_db));
             if closed {
@@ -496,6 +558,11 @@ impl StreamDecoder {
             }
             while upto < self.shown.len() && self.shown[upto].tok.start_s < now - self.cfg.max_partial_s {
                 upto += 1;
+            }
+        }
+        if upto > 0 {
+            if let Some(l) = self.locked.as_mut() {
+                l.switchable = false;
             }
         }
         for seg in self.shown.drain(..upto) {
