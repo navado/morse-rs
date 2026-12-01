@@ -198,3 +198,101 @@ test("legacy exports used by web/light and web/band-live", async () => {
   W.md_scan_drop(sc);
   W.md_free(p, x.length);
 });
+
+// Clean 700 Hz keying of Russian text (ITU Cyrillic codes), 20 WPM.
+const RU_TEXT = "МЫ ВЫШЛИ ИЗ ДОМА РАНО УТРОМ И ПОШЛИ К РЕКЕ";
+const RU_CODES = { А: ".-", В: ".--", Д: "-..", Е: ".", З: "--..", И: "..", К: "-.-", Л: ".-..", М: "--", Н: "-.", О: "---", П: ".--.", Р: ".-.", Т: "-", У: "..-", Ш: "----", Ы: "-.--" };
+function renderRu(sr = 8000, wpm = 20) {
+  const u = Math.round((1.2 / wpm) * sr);
+  const key = [...new Array(sr / 2).fill(0)];
+  for (const w of RU_TEXT.split(" ")) {
+    for (const ch of w) {
+      for (const el of RU_CODES[ch]) key.push(...new Array(el === "." ? u : 3 * u).fill(1), ...new Array(u).fill(0));
+      key.push(...new Array(2 * u).fill(0));
+    }
+    key.push(...new Array(4 * u).fill(0));
+  }
+  key.push(...new Array(sr / 2).fill(0));
+  return Float32Array.from(key, (k, i) => 0.5 * k * Math.sin((2 * Math.PI * 700 * i) / sr));
+}
+
+test("loadPack: decode Russian after loading ru", () => {
+  const ru = readFileSync(join(root, "packs", "ru.mpk"));
+  const info = md.loadPack(ru);
+  assert.equal(info.id, "ru");
+  assert.equal(info.lang, "ru");
+  assert.deepEqual(md.loadPack(new Uint8Array(ru)), info); // again: same pack, no new memory
+  assert.equal(md.decodePcm(renderRu(), 8000, { packs: ["ru"] }).text, RU_TEXT);
+  assert.throws(() => md.loadPack(new Uint8Array(37)), (e) => e instanceof MorseError && /invalid pack/.test(e.message));
+  assert.throws(() => md.loadPack("ru.mpk"), MorseError);
+});
+
+test("ranges are checked before the native call", () => {
+  for (const sr of [0, -1, 1, 999, 384001, 4e9, NaN, 44100.7]) {
+    assert.throws(() => md.stream(sr), (e) => e instanceof MorseError && /sample rate/.test(e.message), String(sr));
+    assert.throws(() => md.decodePcm(new Float32Array(10), sr), MorseError);
+  }
+  assert.throws(() => md.stream(8000, { analysis_hop_s: 0 }), /out of range/);
+  assert.throws(() => md.stream(8000, { history_s: 1e300 }), /out of range/);
+  assert.throws(() => md.stream(8000, { pin_hz: 1e9 }), /pin_hz/);
+  assert.throws(() => md.stream(8000, { pin_hz: -700 }), /pin_hz/);
+  assert.throws(() => md.decodePcm(new Float32Array(10), 8000, { lm_weight: NaN }), /finite/);
+  assert.throws(() => md.resume({ version: 1 }, 8000), /sample rate/);
+});
+
+test("a failed allocation leaves the decoder usable; a trap kills it", async () => {
+  const m = await MorseDecoder.load(pathToFileURL(wasmPath()));
+  const f = fx[0];
+  const x = samples(f);
+  assert.equal(m.decodePcm(x, f.sr).text, TEXT);
+  const s = m.stream(f.sr);
+  s.push(x.subarray(0, 8000));
+  const buf = m._buf;
+  assert.throws(() => m.decodePcm({ length: 2 ** 29 }, 8000), /too many/);
+  assert.equal(m.raw.md_alloc(2 ** 30), 0); // 4 GiB: null, no trap
+  assert.equal(m._buf, buf);
+  assert.equal(m.decodePcm(x, f.sr).text, TEXT);
+  for (let i = 8000; i < x.length; i += 800) s.push(x.subarray(i, i + 800));
+  s.flush();
+  assert.equal(s.text, TEXT);
+  // a trap (here: an out-of-bounds read) marks the instance dead
+  assert.throws(() => m.w.md_push(s.h, 0xfffffff0, 1000), (e) => e instanceof MorseError && /trapped/.test(e.message));
+  assert.ok(m.dead);
+  assert.throws(() => m.decodePcm(x, f.sr), /unusable/);
+  s.close(); // no call into the dead instance
+});
+
+test("legacy exports report errors instead of trapping", async () => {
+  const W = (await WebAssembly.instantiate(readFileSync(wasmPath()), {})).instance.exports;
+  const td = new TextDecoder();
+  const glob = (n) => td.decode(new Uint8Array(W.memory.buffer, W.md_global_ptr(), n));
+  const err = () => glob(W.md_last_error());
+  assert.equal(W.md_new(0), 0);
+  assert.match(err(), /sample rate/);
+  assert.equal(W.md_new_pinned(8000, 1e9, 0, 0), 0);
+  assert.match(err(), /freq_hz/);
+  assert.equal(W.md_new_pinned(8000, 700, 1e-30, 0), 0);
+  assert.match(err(), /analysis_hop_s/);
+  const p = W.md_alloc(8000);
+  const r = JSON.parse(glob(W.md_decode(p, 8000, 0)));
+  assert.equal(r.status, "no_signal");
+  assert.match(r.error, /sample rate/);
+  assert.equal(JSON.parse(glob(W.md_redecode(p, 8000, 0, 0, 0))).ok, false);
+  const h = W.md_new(8000);
+  assert.ok(h);
+  assert.equal(W.md_last_error(), 0);
+  W.md_push(h, p, 8000);
+  const n = W.md_poll(h);
+  assert.equal(W.md_out_len(h), n);
+  W.md_drop(h);
+  W.md_free(p, 8000);
+  const b = W.md_alloc_u8(4);
+  new Uint8Array(W.memory.buffer, b, 4).set([0xff, 0xfe, 0x41, 0x42]);
+  assert.equal(W.md_set_packs(b, 4), -2);
+  assert.match(err(), /UTF-8/);
+  W.md_free_u8(b, 4);
+  assert.equal(W.md_pack_load(W.md_alloc_u8(37), 37), -1);
+  assert.match(err(), /invalid pack/);
+  assert.equal(W.md_alloc(2 ** 30), 0);
+  assert.equal(W.md_abi_version(), 1);
+});

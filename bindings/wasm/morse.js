@@ -5,8 +5,18 @@
 //   md.decodePcm(float32, 8000).text;
 //   const s = md.stream(48000, { beam: 16 });
 //   s.push(chunk);  s.text;  s.flush();  s.close();
+//   md.loadPack(await (await fetch("packs/ru.mpk")).arrayBuffer());  // then { packs: ["en", "ru"] }
 //
 // Talks to the C-style exports of crates/morse-wasm (md_*); no wasm-bindgen.
+// A WebAssembly trap (a bug in the decoder, or memory exhausted inside it)
+// leaves the instance in an unknown state: the wrapper then marks it dead
+// and every later call throws a MorseError; load a new MorseDecoder.
+
+/** Supported sample rates, Hz. */
+export const MIN_SAMPLE_RATE = 1000;
+export const MAX_SAMPLE_RATE = 384000;
+/** Largest number of samples passed in one call (1 GiB of float32). */
+const MAX_SAMPLES = 2 ** 28;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -37,13 +47,43 @@ export class MorseError extends Error {
 export class MorseDecoder {
   /** @param {WebAssembly.Instance} instance */
   constructor(instance) {
-    this.w = instance.exports;
+    /** Raw exports (no trap handling). */
+    this.raw = instance.exports;
     for (const k of ["md_new_cfg", "md_decode_cfg", "md_text", "md_alloc_bytes"]) {
-      if (typeof this.w[k] !== "function") throw new MorseError(`morse.wasm is too old: no ${k} export`);
+      if (typeof this.raw[k] !== "function") throw new MorseError(`morse.wasm is too old: no ${k} export`);
+    }
+    /** Why the instance died (a trap), or null while it is usable. */
+    this.dead = null;
+    // Exports wrapped so that a trap marks the instance dead.
+    this.w = {};
+    for (const [k, v] of Object.entries(this.raw)) {
+      this.w[k] = typeof v === "function" ? (...a) => this._call(k, v, a) : v;
     }
     this._buf = 0; // f32 scratch buffer in wasm memory
     this._bufN = 0;
   }
+
+  _call(name, f, args) {
+    if (this.dead) throw new MorseError(`morse.wasm instance is unusable after an earlier trap (${this.dead}); load a new MorseDecoder`);
+    try {
+      return f(...args);
+    } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) {
+        this.dead = `${name}: ${e.message}`;
+        throw new MorseError(`morse.wasm trapped in ${name} (${e.message}); this instance is now unusable, load a new MorseDecoder`);
+      }
+      throw e;
+    }
+  }
+
+  /** A sample rate checked for the native side (whole Hz, supported range). */
+  _rate(sr) {
+    if (!Number.isInteger(sr) || sr < MIN_SAMPLE_RATE || sr > MAX_SAMPLE_RATE) {
+      throw new MorseError(`sample rate ${sr} Hz is out of range (${MIN_SAMPLE_RATE}..=${MAX_SAMPLE_RATE} Hz, whole numbers)`);
+    }
+    return sr;
+  }
+
 
   /** Load and instantiate morse.wasm (URL, path, bytes, Response or Module). */
   static async load(source) {
@@ -62,32 +102,74 @@ export class MorseDecoder {
 
   /** Copy samples into the scratch buffer; returns its pointer. */
   _put(samples) {
+    if (samples == null || typeof samples !== "object" || typeof samples.length !== "number") {
+      throw new MorseError("samples must be a Float32Array or an array of numbers");
+    }
+    if (samples.length > MAX_SAMPLES) throw new MorseError(`${samples.length} samples in one call is too many (at most ${MAX_SAMPLES}); pass shorter chunks`);
     const x = samples instanceof Float32Array ? samples : Float32Array.from(samples);
     if (x.length > this._bufN) {
+      // allocate first: on failure the old buffer stays valid
+      const n = Math.max(x.length, 4096);
+      const p = this.w.md_alloc(n);
+      if (!p) throw new MorseError(`cannot allocate ${n} samples in wasm memory`);
       if (this._buf) this.w.md_free(this._buf, this._bufN);
-      this._bufN = Math.max(x.length, 4096);
-      this._buf = this.w.md_alloc(this._bufN);
+      this._buf = p;
+      this._bufN = n;
     }
     new Float32Array(this.w.memory.buffer, this._buf, x.length).set(x);
     return [this._buf, x.length];
   }
 
-  /** Run `f(ptr, len)` with the config JSON in wasm memory. */
-  _withConfig(config, f) {
-    if (config == null || Object.keys(config).length === 0) return f(0, 0);
-    return this._withText(JSON.stringify(config), f);
-  }
-
-  /** Run `f(ptr, len)` with a string (UTF-8) in wasm memory. */
-  _withText(s, f) {
-    const b = enc.encode(s);
+  /** Copy bytes into wasm memory, run `f(ptr, len)`, free them. */
+  _withBytes(b, f) {
     const p = this.w.md_alloc_bytes(b.length);
+    if (!p && b.length) throw new MorseError(`cannot allocate ${b.length} bytes in wasm memory`);
     new Uint8Array(this.w.memory.buffer, p, b.length).set(b);
     try {
       return f(p, b.length);
     } finally {
-      this.w.md_free_bytes(p, b.length);
+      if (!this.dead) this.w.md_free_bytes(p, b.length);
     }
+  }
+
+  /** Run `f(ptr, len)` with the config JSON in wasm memory. */
+  _withConfig(config, f) {
+    if (config == null || Object.keys(config).length === 0) return f(0, 0);
+    return this._withText(this._json("config", config), f);
+  }
+
+  /** Run `f(ptr, len)` with a string (UTF-8) in wasm memory. */
+  _withText(s, f) {
+    return this._withBytes(enc.encode(s), f);
+  }
+
+  /** JSON of a config, priors or snapshot object (NaN and Infinity rejected). */
+  _json(what, v) {
+    let s;
+    try {
+      s = JSON.stringify(v, (k, x) => {
+        if (typeof x === "number" && !Number.isFinite(x)) throw new MorseError(`${what}: \`${k}\` must be a finite number, not ${x}`);
+        return x;
+      });
+    } catch (e) {
+      throw e instanceof MorseError ? e : new MorseError(`${what} is not serialisable: ${e.message}`);
+    }
+    return s;
+  }
+
+  /**
+   * Load a language pack (`.mpk` bytes, e.g. fetched from the repository's
+   * `packs/`; only `en` is built in). Returns `{id, name, lang, table}`;
+   * name the id in a config's `packs`. Loading the same pack again is free.
+   * @param {ArrayBuffer|ArrayBufferView} bytes
+   */
+  loadPack(bytes) {
+    this._need("md_load_pack");
+    const b = bytes instanceof Uint8Array ? bytes : ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : null;
+    if (!b) throw new MorseError("loadPack needs an ArrayBuffer or a typed array");
+    const r = this._withBytes(b, (p, n) => this.w.md_load_pack(p, n));
+    if (r < 0) throw new MorseError(this._global(-r));
+    return JSON.parse(this._global(r));
   }
 
   /** Library version, e.g. "0.1.0". */
@@ -108,7 +190,8 @@ export class MorseDecoder {
    */
   decodePcm(samples, sampleRate, config) {
     const [ptr, n] = this._put(samples);
-    const r = this._withConfig(config, (cp, cl) => this.w.md_decode_cfg(ptr, n, sampleRate >>> 0, cp, cl));
+    const sr = this._rate(sampleRate);
+    const r = this._withConfig(config, (cp, cl) => this.w.md_decode_cfg(ptr, n, sr, cp, cl));
     if (r < 0) throw new MorseError(this._global(-r));
     return JSON.parse(this._global(r));
   }
@@ -119,15 +202,16 @@ export class MorseDecoder {
    * @param {object} [config] settings; `pin_hz` fixes the carrier
    */
   stream(sampleRate, config, priors) {
+    const sr = this._rate(sampleRate);
     const h = priors == null
-      ? this._withConfig(config, (cp, cl) => this.w.md_new_cfg(sampleRate >>> 0, cp, cl))
-      : (this._need("md_new_priors"), this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(priors), (pp, pl) => this.w.md_new_priors(sampleRate >>> 0, cp, cl, pp, pl))));
+      ? this._withConfig(config, (cp, cl) => this.w.md_new_cfg(sr, cp, cl))
+      : (this._need("md_new_priors"), this._withConfig(config, (cp, cl) => this._withText(this._json("priors", priors), (pp, pl) => this.w.md_new_priors(sr, cp, cl, pp, pl))));
     if (!h) throw new MorseError(this._global(this.w.md_global_len()));
-    return new MorseStream(this, h, sampleRate);
+    return new MorseStream(this, h, sr);
   }
 
   _need(k) {
-    if (typeof this.w[k] !== "function") throw new MorseError(`morse.wasm is too old: no ${k} export`);
+    if (typeof this.raw[k] !== "function") throw new MorseError(`morse.wasm is too old: no ${k} export`);
   }
 
   /**
@@ -136,8 +220,9 @@ export class MorseDecoder {
    */
   decodePcmWithPriors(samples, sampleRate, config, priors) {
     this._need("md_decode_priors");
+    const sr = this._rate(sampleRate);
     const [ptr, n] = this._put(samples);
-    const r = this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(priors ?? {}), (pp, pl) => this.w.md_decode_priors(ptr, n, sampleRate >>> 0, cp, cl, pp, pl)));
+    const r = this._withConfig(config, (cp, cl) => this._withText(this._json("priors", priors ?? {}), (pp, pl) => this.w.md_decode_priors(ptr, n, sr, cp, cl, pp, pl)));
     if (r < 0) throw new MorseError(this._global(-r));
     return JSON.parse(this._global(r));
   }
@@ -151,16 +236,29 @@ export class MorseDecoder {
    */
   resume(sampleRate, snapshot, { config, elapsedS, halfLifeS } = {}) {
     this._need("md_resume");
-    const snap = typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot;
+    const sr = this._rate(sampleRate);
+    if (typeof snapshot === "number") throw new MorseError("resume(sampleRate, snapshot): the sample rate comes first");
+    let snap = snapshot;
+    if (typeof snapshot === "string") {
+      try {
+        snap = JSON.parse(snapshot);
+      } catch (e) {
+        throw new MorseError(`snapshot is not valid JSON: ${e.message}`);
+      }
+    }
     const created = snap?.header?.created_unix_ms;
     const el = elapsedS ?? (created ? Math.max(0, (Date.now() - created) / 1000) : -1);
-    const h = this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(snap), (sp, sl) => this.w.md_resume(sampleRate >>> 0, cp, cl, sp, sl, el, halfLifeS ?? 0)));
+    const h = this._withConfig(config, (cp, cl) => this._withText(this._json("snapshot", snap), (sp, sl) => this.w.md_resume(sr, cp, cl, sp, sl, el, halfLifeS ?? 0)));
     if (!h) throw new MorseError(this._global(this.w.md_global_len()));
-    return new MorseStream(this, h, sampleRate);
+    return new MorseStream(this, h, sr);
   }
 }
 
-const registry = typeof FinalizationRegistry !== "undefined" ? new FinalizationRegistry(({ w, h }) => w.md_drop(h)) : null;
+const registry = typeof FinalizationRegistry !== "undefined"
+  ? new FinalizationRegistry(({ md, h }) => {
+      if (!md.dead) md.raw.md_drop(h);
+    })
+  : null;
 
 export class MorseStream {
   constructor(md, h, sampleRate) {
@@ -170,7 +268,7 @@ export class MorseStream {
     this.finalText = "";
     /** Provisional segments, seg -> text (host contract). */
     this.segments = new Map();
-    registry?.register(this, { w: md.w, h }, this);
+    registry?.register(this, { md, h }, this);
   }
 
   _live() {
@@ -232,8 +330,9 @@ export class MorseStream {
   close() {
     if (this.h) {
       registry?.unregister(this);
-      this.md.w.md_drop(this.h);
+      const h = this.h;
       this.h = 0;
+      if (!this.md.dead) this.md.w.md_drop(h);
     }
   }
 

@@ -1,5 +1,29 @@
 export type Status = "ok" | "no_signal" | "low_confidence";
 
+/** A stretch of the text read with one alphabet (language pack). */
+export interface Segment {
+  /** Pack id, e.g. "ru" ("en": built-in ITU Latin). */
+  alphabet: string;
+  /** Code table id, e.g. "cyrillic-ru". */
+  table: string;
+  text: string;
+  start_s: number;
+  end_s: number;
+}
+
+/** A code token recognised by the active code packs. */
+export interface TokenInfo {
+  text: string;
+  start_s: number;
+  end_s: number;
+  /** Code pack id, e.g. "ham-q". */
+  pack: string;
+  kind: string;
+  meaning: string;
+  /** E.g. the digits of a cut number, or a call sign's country. */
+  value?: string;
+}
+
 export interface DecodeResult {
   text: string;
   /** Code groups as sent, e.g. [".-", "-...", " "]; " " marks a word break. */
@@ -9,13 +33,32 @@ export interface DecodeResult {
   snr_db: number | null;
   timing_misfit: number | null;
   status: Status;
+  /** Alphabet per segment (present when not empty, e.g. with several packs). */
+  segments?: Segment[];
+  /** Recognised code tokens (present when not empty, with code packs). */
+  tokens?: TokenInfo[];
 }
+
+/** A loaded language pack. */
+export interface PackInfo {
+  id: string;
+  name: string;
+  /** BCP 47 language tag. */
+  lang: string;
+  /** Code table id. */
+  table: string;
+}
+
+/** Supported sample rates, Hz. */
+export const MIN_SAMPLE_RATE: number;
+export const MAX_SAMPLE_RATE: number;
 
 export type StreamEvent =
   | { kind: "partial"; seg: number; text: string; raw: string; start_s: number; end_s: number }
   | { kind: "revise"; seg: number; text: string; raw: string }
   | { kind: "final"; seg: number; text: string; raw: string }
-  | { kind: "meta"; status: Status; carrier_hz: number | null; wpm: number | null; snr_db: number | null };
+  | { kind: "meta"; status: Status; carrier_hz: number | null; wpm: number | null; snr_db: number | null }
+  | { kind: "code"; token: TokenInfo };
 
 /**
  * Decoder settings. Flat decoder keys (`beam`, `lm_weight`, `channels`, ...),
@@ -49,6 +92,14 @@ export class MorseDecoder {
   /** Load morse.wasm; default: `morse.wasm` next to morse.js. */
   static load(source?: WasmSource): Promise<MorseDecoder>;
   readonly version: string;
+  /** Why the instance died (a WebAssembly trap), or null while usable; once set, every call throws. */
+  readonly dead: string | null;
+  /** Exports wrapped so that a trap marks the instance dead (legacy md_* calls). */
+  readonly w: Record<string, unknown> & { memory: WebAssembly.Memory };
+  /** Raw exports (no trap handling). */
+  readonly raw: WebAssembly.Exports;
+  /** Load a language pack (.mpk bytes); name its id in a config's `packs`. */
+  loadPack(bytes: ArrayBuffer | ArrayBufferView): PackInfo;
   defaultConfig(): Record<string, unknown>;
   decodePcm(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig): DecodeResult;
   decodePcmWithPriors(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig, priors?: MorsePriors): DecodeResult;

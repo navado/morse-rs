@@ -856,6 +856,7 @@ version = "0.1.0"
 dependencies = [
  "morse-bind",
  "morse-decoder",
+ "serde",
  "serde_json",
 ]
 

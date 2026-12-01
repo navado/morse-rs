@@ -29,8 +29,37 @@ scripts/build-bindings.sh --test            # or: ... --test c python wasm uniff
 
 Pass any of these back, flat (`{"beam": 16}`) or nested
 (`{"decoder": {"beam": 16}}`). Stream decoders also take `pin_hz` (fix the
-carrier, as in a band view). Unknown keys are errors. Batch decoding ignores
-the stream-only keys.
+carrier, as in a band view). Unknown keys are errors, and so are
+out-of-range values: every numeric setting has a range
+(`DecoderConfig::validate`, `StreamConfig::validate`), sample rates must be
+1000..=384000 Hz, and `pin_hz` / a prior `carrier_hz` must lie between 0
+and the Nyquist frequency. Batch decoding ignores the stream-only keys.
+
+## Language packs
+
+Only `en` (ITU Latin with the English + ham prior) is built into the
+bindings; the CLI also bundles the files of `packs/`. To keep the libraries
+and `morse.wasm` small, hosts load the `.mpk` files they need (from
+`packs/`, shipped as app resources or fetched): C `morse_pack_load` /
+`morse_pack_load_file`, Python `morse_rs.load_pack(bytes | path)`, UniFFI
+`loadPack(bytes)`, JS `md.loadPack(bytes)`. Then name the id in `packs`
+(`{"packs": ["en", "ru"]}`). Loading the same pack again is free.
+
+## Argument order
+
+The sample rate comes first everywhere: `stream(sr, ...)`,
+`resume(sr, snapshot, ...)` (C `morse_stream_resume(sample_rate, config,
+snapshot, half_life)`, UniFFI `StreamDecoder.resume(sampleRate, configJson,
+snapshotJson, halfLifeS)`, Python `StreamDecoder.resume(sr, snapshot)`, JS
+`md.resume(sampleRate, snapshot)`).
+
+## Panics
+
+The C, Python and UniFFI layers catch panics and report them as errors (a
+C or Python stream that panicked is poisoned). That needs unwinding: build
+native libraries with `release` or `mobile`, never `lite` (WebAssembly
+only, panics abort). In WebAssembly a panic is a trap; `morse.js` then
+marks the instance dead and throws on every later call.
 
 ## Tests
 

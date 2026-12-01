@@ -4,10 +4,17 @@
 //! it and passes the pointer. Text results (JSON, UTF-8) are kept inside the
 //! handle (or a global for batch) and read via `md_out_ptr` / `md_out_len`
 //! until the next call on the same handle.
+//!
+//! Errors: the legacy exports (`md_new`, `md_decode`, `md_pack_load`, ...)
+//! keep their signatures; on bad input (a sample rate outside
+//! 1000..=384000 Hz, a carrier above Nyquist, invalid UTF-8, a corrupt
+//! pack) they return null / -1 / an empty result instead of trapping, and
+//! `md_last_error` puts the reason in the global output. Allocations that
+//! cannot be satisfied return null instead of trapping.
 
 use std::cell::RefCell;
 
-use morse_decoder::{decode_pcm, register_pack, ActivePacks, CarrierSearch, DecoderConfig, Pack, Pcm, StreamConfig, StreamDecoder};
+use morse_decoder::{check_carrier, check_sample_rate, decode_pcm, ActivePacks, CarrierSearch, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
 
 pub struct Handle {
     dec: StreamDecoder,
@@ -16,6 +23,8 @@ pub struct Handle {
 
 thread_local! {
     static OUT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Reason of the last failed call (`md_last_error`).
+    static LAST_ERR: RefCell<String> = const { RefCell::new(String::new()) };
     /// Packs active for decoders created from now on (`md_set_packs`).
     static PACKS: RefCell<ActivePacks> = RefCell::new(ActivePacks::default());
 }
@@ -28,13 +37,48 @@ fn stream_config() -> StreamConfig {
     StreamConfig { decoder: decoder_config(), ..Default::default() }
 }
 
-/// Allocate `n` bytes (zeroed), e.g. for a pack file. Free with `md_free_u8`.
+/// Record a failure for `md_last_error`; returns `r` for chaining.
+fn fail<T>(msg: impl Into<String>, r: T) -> T {
+    LAST_ERR.with(|e| *e.borrow_mut() = msg.into());
+    r
+}
+
+fn ok() {
+    LAST_ERR.with(|e| e.borrow_mut().clear());
+}
+
+/// A zeroed buffer of `n` items leaked to the host, or null when memory
+/// cannot grow that far (instead of a trap).
+fn alloc_zeroed<T: Copy + Default>(n: usize) -> *mut T {
+    let mut v: Vec<T> = Vec::new();
+    if v.try_reserve_exact(n).is_err() {
+        return fail(format!("cannot allocate {n} items"), std::ptr::null_mut());
+    }
+    v.resize(n, T::default());
+    let mut v = std::mem::ManuallyDrop::new(v);
+    debug_assert_eq!(v.capacity(), n);
+    v.as_mut_ptr()
+}
+
+/// Why the last call that can fail failed, into the global output
+/// (`md_global_ptr`); returns its length. Such calls clear it when they
+/// succeed, so 0 means the last one succeeded.
+#[no_mangle]
+pub extern "C" fn md_last_error() -> usize {
+    set_out(LAST_ERR.with(|e| e.borrow().clone()))
+}
+
+/// Version of the exports' interface (`morse_bind::ABI_VERSION`).
+#[no_mangle]
+pub extern "C" fn md_abi_version() -> u32 {
+    morse_bind::ABI_VERSION
+}
+
+/// Allocate `n` bytes (zeroed), e.g. for a pack file. Free with
+/// `md_free_u8`. Null when memory cannot grow that far.
 #[no_mangle]
 pub extern "C" fn md_alloc_u8(n: usize) -> *mut u8 {
-    let mut v = vec![0u8; n];
-    let p = v.as_mut_ptr();
-    std::mem::forget(v);
-    p
+    alloc_zeroed(n)
 }
 
 /// # Safety
@@ -47,36 +91,78 @@ pub unsafe extern "C" fn md_free_u8(ptr: *mut u8, n: usize) {
 }
 
 /// Load a language pack (`.mpk` bytes). Returns its registry index, or -1
-/// if the bytes are not a valid pack. The pack's id can then be named in
-/// `md_set_packs`.
+/// if the bytes are not a valid pack (reason: `md_last_error`). The pack's
+/// id can then be named in `md_set_packs`. Loading the same pack again
+/// returns the same index and takes no memory.
 /// # Safety
 /// `ptr` points to `n` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn md_pack_load(ptr: *const u8, n: usize) -> i32 {
     if ptr.is_null() {
-        return -1;
+        return fail("pack bytes are null", -1);
     }
-    match Pack::from_bytes(std::slice::from_raw_parts(ptr, n)) {
-        Ok(p) => register_pack(p) as i32,
-        Err(_) => -1,
+    let b = std::slice::from_raw_parts(ptr, n);
+    match morse_bind::load_pack(b).and_then(|p| morse_decoder::find_pack(&p.id).ok_or_else(|| "pack not registered".to_string())) {
+        Ok(i) => {
+            ok();
+            i as i32
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// Load a language pack (`.mpk` bytes): its info JSON
+/// `{"id","name","lang","table"}` goes to the global output, and the
+/// length is returned (> 0); or minus the length of an error message there.
+/// # Safety
+/// `ptr` points to `n` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_load_pack(ptr: *const u8, n: usize) -> isize {
+    if ptr.is_null() {
+        return -(set_out(fail("pack bytes are null", "pack bytes are null".to_string())) as isize);
+    }
+    match morse_bind::load_pack(std::slice::from_raw_parts(ptr, n)) {
+        Ok(p) => {
+            ok();
+            set_out(morse_bind::to_json(&p)) as isize
+        }
+        Err(e) => -(set_out(fail(e.clone(), e)) as isize),
     }
 }
 
 /// Set the active packs for later `md_decode` calls and new handles:
 /// comma-separated ids (UTF-8, e.g. `en,ru`); empty restores the default
-/// (built-in ITU Latin + English). Returns 0, or -1 if an id is not loaded.
+/// (built-in ITU Latin + English). Returns 0, -1 if an id is not loaded,
+/// -2 if the bytes are not UTF-8 (the active packs then stay as they were;
+/// reason: `md_last_error`).
 /// # Safety
 /// `ptr` points to `n` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn md_set_packs(ptr: *const u8, n: usize) -> i32 {
-    let s = if ptr.is_null() { "" } else { std::str::from_utf8(std::slice::from_raw_parts(ptr, n)).unwrap_or("") };
+    let s = if ptr.is_null() {
+        ""
+    } else {
+        match std::str::from_utf8(std::slice::from_raw_parts(ptr, n)) {
+            Ok(s) => s,
+            Err(_) => return fail("pack list is not valid UTF-8", -2),
+        }
+    };
     let ids: Vec<&str> = s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
     match ActivePacks::from_ids(&ids) {
         Ok(a) => {
             PACKS.with(|p| *p.borrow_mut() = a);
+            ok();
             0
         }
-        Err(_) => -1,
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// `Err` (recorded for `md_last_error`) unless `sr` is supported.
+fn rate_ok(sr: u32) -> bool {
+    match check_sample_rate(sr) {
+        Ok(()) => true,
+        Err(e) => fail(e, false),
     }
 }
 
@@ -87,13 +173,11 @@ fn set_out(s: String) -> usize {
     })
 }
 
-/// Allocate `n` f32 samples (zeroed). Free with `md_free(ptr, n)`.
+/// Allocate `n` f32 samples (zeroed). Free with `md_free(ptr, n)`. Null
+/// when memory cannot grow that far.
 #[no_mangle]
 pub extern "C" fn md_alloc(n: usize) -> *mut f32 {
-    let mut v = vec![0.0f32; n];
-    let p = v.as_mut_ptr();
-    std::mem::forget(v);
-    p
+    alloc_zeroed(n)
 }
 
 /// # Safety
@@ -105,8 +189,14 @@ pub unsafe extern "C" fn md_free(ptr: *mut f32, n: usize) {
     }
 }
 
+/// Stream decoder with the default settings and the active packs. Null
+/// for a sample rate outside 1000..=384000 Hz (`md_last_error`).
 #[no_mangle]
 pub extern "C" fn md_new(sr: u32) -> *mut Handle {
+    if !rate_ok(sr) {
+        return std::ptr::null_mut();
+    }
+    ok();
     Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, stream_config()), out: String::new() }))
 }
 
@@ -114,8 +204,16 @@ pub extern "C" fn md_new(sr: u32) -> *mut Handle {
 /// `hop_s` is the analysis interval and `history_s` the re-decoded window;
 /// 0 keeps the defaults (0.05 s, 30 s). Analysis cost grows with both
 /// `history_s / hop_s`, so a band view with many channels shortens them.
+/// Null when the rate, the carrier (0 < f < Nyquist) or the times are out
+/// of range (`md_last_error`).
 #[no_mangle]
 pub extern "C" fn md_new_pinned(sr: u32, freq_hz: f32, hop_s: f32, history_s: f32) -> *mut Handle {
+    if !rate_ok(sr) {
+        return std::ptr::null_mut();
+    }
+    if let Err(e) = check_carrier("freq_hz", freq_hz, sr) {
+        return fail(e, std::ptr::null_mut());
+    }
     let mut cfg = stream_config();
     if hop_s > 0.0 {
         cfg.analysis_hop_s = hop_s as f64;
@@ -123,6 +221,10 @@ pub extern "C" fn md_new_pinned(sr: u32, freq_hz: f32, hop_s: f32, history_s: f3
     if history_s > 0.0 {
         cfg.history_s = history_s as f64;
     }
+    if let Err(e) = cfg.validate() {
+        return fail(e, std::ptr::null_mut());
+    }
+    ok();
     Box::into_raw(Box::new(Handle { dec: StreamDecoder::pinned(sr, cfg, freq_hz), out: String::new() }))
 }
 
@@ -173,14 +275,37 @@ pub unsafe extern "C" fn md_out_ptr(h: *const Handle) -> *const u8 {
 }
 
 /// Batch-decode `n` samples at `sr`; the `DecodeResult` JSON goes to the
-/// global output (`md_global_ptr`). Returns its byte length.
+/// global output (`md_global_ptr`). Returns its byte length. A sample rate
+/// outside 1000..=384000 Hz gives an empty `no_signal` result with an
+/// `"error"` field (and `md_last_error`).
 /// # Safety
 /// `ptr` points to `n` readable f32.
 #[no_mangle]
 pub unsafe extern "C" fn md_decode(ptr: *const f32, n: usize, sr: u32) -> usize {
+    if !rate_ok(sr) {
+        return set_out(error_json(&morse_decoder::DecodeResult::no_signal(None)));
+    }
+    ok();
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     let r = decode_pcm(&Pcm { sr, samples }, &decoder_config());
     set_out(serde_json::to_string(&r).unwrap_or_default())
+}
+
+/// `v` as JSON with the last error added as `"error"`.
+fn error_json<T: serde::Serialize>(v: &T) -> String {
+    let mut j = serde_json::to_value(v).unwrap_or(serde_json::Value::Null);
+    if let Some(o) = j.as_object_mut() {
+        o.insert("error".into(), LAST_ERR.with(|e| e.borrow().clone()).into());
+    }
+    j.to_string()
+}
+
+/// Length of the handle's last output (`md_out_ptr`).
+/// # Safety
+/// `h` from `md_new` (or another constructor), not dropped.
+#[no_mangle]
+pub unsafe extern "C" fn md_out_len(h: *const Handle) -> usize {
+    h.as_ref().map_or(0, |h| h.out.len())
 }
 
 #[no_mangle]
@@ -243,9 +368,12 @@ unsafe fn cfg_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, Str
 #[no_mangle]
 pub unsafe extern "C" fn md_new_cfg(sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> *mut Handle {
     match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::new_stream(sr, c)) {
-        Ok(dec) => Box::into_raw(Box::new(Handle { dec, out: String::new() })),
+        Ok(dec) => {
+            ok();
+            Box::into_raw(Box::new(Handle { dec, out: String::new() }))
+        }
         Err(e) => {
-            set_out(e);
+            set_out(fail(e.clone(), e));
             std::ptr::null_mut()
         }
     }
@@ -259,8 +387,11 @@ pub unsafe extern "C" fn md_new_cfg(sr: u32, cfg_ptr: *const u8, cfg_len: usize)
 pub unsafe extern "C" fn md_decode_cfg(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> isize {
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_samples(samples, sr, c)) {
-        Ok(r) => set_out(morse_bind::to_json(&r)) as isize,
-        Err(e) => -(set_out(e) as isize),
+        Ok(r) => {
+            ok();
+            set_out(morse_bind::to_json(&r)) as isize
+        }
+        Err(e) => -(set_out(fail(e.clone(), e)) as isize),
     }
 }
 
@@ -278,9 +409,12 @@ pub unsafe extern "C" fn md_text(h: *mut Handle) -> usize {
 
 fn handle_or_error(r: Result<StreamDecoder, String>) -> *mut Handle {
     match r {
-        Ok(dec) => Box::into_raw(Box::new(Handle { dec, out: String::new() })),
+        Ok(dec) => {
+            ok();
+            Box::into_raw(Box::new(Handle { dec, out: String::new() }))
+        }
         Err(e) => {
-            set_out(e);
+            set_out(fail(e.clone(), e));
             std::ptr::null_mut()
         }
     }
@@ -331,8 +465,11 @@ pub unsafe extern "C" fn md_snapshot(h: *mut Handle, include_text: i32, now_ms: 
 pub unsafe extern "C" fn md_decode_priors(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize, pri_ptr: *const u8, pri_len: usize) -> isize {
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_samples_with_priors(samples, sr, c, cfg_str(pri_ptr, pri_len)?)) {
-        Ok(r) => set_out(morse_bind::to_json(&r)) as isize,
-        Err(e) => -(set_out(e) as isize),
+        Ok(r) => {
+            ok();
+            set_out(morse_bind::to_json(&r)) as isize
+        }
+        Err(e) => -(set_out(fail(e.clone(), e)) as isize),
     }
 }
 
@@ -343,8 +480,13 @@ pub struct Scanner {
 }
 
 /// `forget_s`: time constant of the averaged spectrum (a few seconds).
+/// Null for a sample rate outside 1000..=384000 Hz (`md_last_error`).
 #[no_mangle]
 pub extern "C" fn md_scan_new(sr: u32, forget_s: f32) -> *mut Scanner {
+    if !rate_ok(sr) {
+        return std::ptr::null_mut();
+    }
+    ok();
     Box::into_raw(Box::new(Scanner { search: CarrierSearch::new(sr.max(1), Some(forget_s.max(0.1) as f64)), out: String::new() }))
 }
 
@@ -400,10 +542,14 @@ pub unsafe extern "C" fn md_scan_out_ptr(h: *const Scanner) -> *const u8 {
 #[no_mangle]
 pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize {
     use morse_decoder::{analyse, baseband, classify, elements_to_text, find_carrier_with};
+    let none = r#"{"carrier_hz":null,"wpm":null,"text":"","spans":[]}"#.to_string();
+    if !rate_ok(sr) {
+        return set_out(error_json(&serde_json::from_str::<serde_json::Value>(&none).unwrap_or_default()));
+    }
+    ok();
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     let pcm = Pcm { sr: sr.max(1), samples };
     let cfg = DecoderConfig::default();
-    let none = r#"{"carrier_hz":null,"wpm":null,"text":"","spans":[]}"#.to_string();
     let Some(c) = find_carrier_with(&pcm, cfg.min_peak_db).filter(|c| c.present()) else { return set_out(none) };
     let Some(a) = analyse(&baseband(&pcm, c.freq_hz), &cfg, None, false) else { return set_out(none) };
     let (text, _) = elements_to_text(&classify(&a.events, &a.est));
@@ -424,9 +570,13 @@ pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize 
 /// `ptr` points to `n` readable f32.
 #[no_mangle]
 pub unsafe extern "C" fn md_redecode(ptr: *const f32, n: usize, sr: u32, t0: f64, hint_hz: f32) -> usize {
+    if !rate_ok(sr) {
+        return set_out(error_json(&serde_json::json!({"ok": false, "tokens": []})));
+    }
+    ok();
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     let pcm = Pcm { sr: sr.max(1), samples };
-    let hint = (hint_hz > 0.0).then_some(hint_hz);
+    let hint = (hint_hz > 0.0 && hint_hz < sr as f32 / 2.0).then_some(hint_hz);
     let v = match morse_decoder::live::redecode_window(&pcm, t0, hint, &decoder_config()) {
         Some(r) => serde_json::json!({
             "ok": true, "carrier_hz": r.carrier_hz, "wpm": r.wpm, "misfit": r.misfit,
@@ -445,11 +595,16 @@ pub unsafe extern "C" fn md_redecode(ptr: *const f32, n: usize, sr: u32, t0: f64
 #[no_mangle]
 pub unsafe extern "C" fn md_video_find(ptr: *const u8, w: usize, h: usize, frames: usize, fps: f32) -> usize {
     use morse_decoder::{decode_frames, VideoConfig};
-    let fsz = w * h;
+    let none = r#"{"status":"no_signal","text":"","wpm":null,"roi":null,"polarity":null}"#;
+    let Some((fsz, total)) = w.checked_mul(h).and_then(|f| Some((f, f.checked_mul(frames)?))) else {
+        fail("frame size overflows", ());
+        return set_out(error_json(&serde_json::from_str::<serde_json::Value>(none).unwrap_or_default()));
+    };
     if ptr.is_null() || fsz == 0 || frames == 0 {
-        return set_out(r#"{"status":"no_signal","text":"","wpm":null,"roi":null,"polarity":null}"#.into());
+        return set_out(none.into());
     }
-    let data = std::slice::from_raw_parts(ptr, fsz * frames);
+    ok();
+    let data = std::slice::from_raw_parts(ptr, total);
     let vcfg = VideoConfig { grid_w: w, ..Default::default() };
     let d = decode_frames(data.chunks_exact(fsz), w, h, fps.max(1.0), &decoder_config(), &vcfg);
     let v = serde_json::json!({ "status": d.result.status, "text": d.result.text, "wpm": d.result.wpm, "roi": d.video.roi, "polarity": d.video.polarity });
