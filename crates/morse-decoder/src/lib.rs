@@ -32,6 +32,8 @@ pub use pipeline::{
     non_morse_verdict, read_hyp, read_tokens, segments, Analysis, DetectorParams,
 };
 
+pub mod neural;
+
 mod american;
 pub use american::{decode_american, read_american};
 mod codes;
