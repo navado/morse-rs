@@ -3,12 +3,17 @@ name = "morse-cli"
 description = "The `morse` command line: decode, stream and listen to Morse audio and video"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# The binary bundles the language packs (packs/LICENSE): 11 of them are
+# CC BY-SA 4.0 and zh.mpk holds Unicode Unihan data.
+license = "MIT AND CC-BY-SA-4.0 AND Unicode-3.0"
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 readme = "../../README.md"
+# build.rs bundles ../../packs, which a crates.io package cannot carry:
+# install from source or the release binaries (CONTRIBUTING.md).
+publish = false
 keywords = ["morse", "cw", "decoder", "cli", "ham-radio"]
 categories = ["command-line-utilities", "multimedia::audio"]
 

@@ -8,6 +8,8 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+# evaluation tools for this repository
+publish = false
 readme = "../../README.md"
 keywords = ["morse", "cw", "evaluation", "cer", "benchmark"]
 categories = ["development-tools::testing", "science"]

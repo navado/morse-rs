@@ -35,6 +35,14 @@ pytest on a built wheel.
 CI (`.github/workflows/ci.yml`) runs all of the above on Linux, macOS and
 Windows. Please keep `cargo fmt --check` and clippy clean.
 
+## Releases
+
+[RELEASING.md](RELEASING.md) has the steps: `scripts/set-owner.sh
+<github-user>` fills in the `OWNER` placeholder in the repository URLs, the
+Release workflow can be dry-run by hand without publishing, and it explains
+why `morse-cli` is not published to crates.io (`publish = false`) and why
+its licence is `MIT AND CC-BY-SA-4.0 AND Unicode-3.0`.
+
 ## Accuracy changes
 
 The decoder is tuned on synthetic data with exact ground truth. The rules

@@ -8,6 +8,8 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 rust-version.workspace = true
+# shipped as morse.wasm (release tarball, bindings/wasm), not as a crate
+publish = false
 readme = "../../README.md"
 keywords = ["morse", "cw", "wasm", "decoder"]
 categories = ["wasm", "multimedia::audio"]
