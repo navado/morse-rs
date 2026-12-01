@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use clap::Parser;
-use morse_eval::{report, run_filtered, Decoder, M2Decoder, OracleDecoder, StreamingDecoder};
+use morse_eval::{report, run_filtered, Decoder, M2Decoder, MediumDecoder, OracleDecoder, StreamingDecoder};
 
 /// Score a decoder on a generated dataset.
 #[derive(Parser)]
@@ -11,7 +11,7 @@ struct Args {
     /// Dataset directory produced by morse-synth.
     #[arg(long)]
     data: PathBuf,
-    /// Decoder to run. Available: oracle, m2.
+    /// Decoder to run. Available: oracle, m2, m3-stream.
     #[arg(long, default_value = "oracle")]
     decoder: String,
     /// Markdown report path; a .json with per-case results is written next to it.
@@ -23,6 +23,10 @@ struct Args {
     /// m2 / m3-stream: read elements with fixed thresholds instead of the lattice.
     #[arg(long)]
     no_lattice: bool,
+    /// m2: keying medium (auto classifies tone or keyboard taps; tone or
+    /// taps forces a front end).
+    #[arg(long, default_value = "auto")]
+    medium: morse_decoder::MediumMode,
 }
 
 fn main() -> Result<()> {
@@ -30,7 +34,8 @@ fn main() -> Result<()> {
     let cfg = morse_decoder::DecoderConfig { lattice: !a.no_lattice, ..Default::default() };
     let dec: Box<dyn Decoder> = match a.decoder.as_str() {
         "oracle" => Box::new(OracleDecoder),
-        "m2" => Box::new(M2Decoder(cfg)),
+        "m2" if a.medium == morse_decoder::MediumMode::Auto => Box::new(M2Decoder(cfg)),
+        "m2" => Box::new(MediumDecoder(cfg, a.medium)),
         "m3-stream" => Box::new(StreamingDecoder(morse_decoder::StreamConfig { decoder: cfg, ..Default::default() })),
         other => bail!("unknown decoder {other:?}; available: oracle, m2, m3-stream"),
     };
