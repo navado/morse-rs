@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use morse_decoder::{decode_american, read_wav, register_pack, registered_packs, ActivePacks, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder};
+use morse_decoder::{now_unix_ms, Priors, SessionState, SnapshotOptions, DEFAULT_HALF_LIFE_S};
 
 #[path = "../cli/media.rs"]
 mod media;
@@ -60,6 +61,57 @@ impl PackArgs {
     }
 }
 
+/// Session state options of `stream`: snapshot, resume, manual priors.
+#[derive(clap::Args)]
+struct SessionArgs {
+    /// Write the decoder's learned state (carrier, speed, levels,
+    /// alphabets; no audio) to this JSON file at the end.
+    #[arg(long)]
+    snapshot: Option<PathBuf>,
+    /// Leave the last decoded characters out of `--snapshot`.
+    #[arg(long)]
+    no_text_context: bool,
+    /// Start from a snapshot (JSON, or the binary form) instead of cold.
+    #[arg(long)]
+    resume: Option<PathBuf>,
+    /// Half-life of the snapshot's beliefs, seconds (default 600).
+    #[arg(long)]
+    half_life: Option<f64>,
+    /// Manual prior: speed, WPM (overrides the snapshot's).
+    #[arg(long)]
+    wpm: Option<f32>,
+    /// Manual prior: carrier frequency, Hz (overrides the snapshot's).
+    #[arg(long)]
+    carrier: Option<f32>,
+    /// Manual prior: alphabet (pack id, table id or script, e.g. `cyrillic`).
+    #[arg(long)]
+    alphabet: Option<String>,
+}
+
+impl SessionArgs {
+    fn priors(&self) -> Result<Priors> {
+        let mut p = match &self.resume {
+            Some(f) => {
+                let s = SessionState::from_bytes(&std::fs::read(f)?).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+                let el = s.elapsed_s(now_unix_ms()).unwrap_or(0.0);
+                let p = Priors::from_session(&s, el, self.half_life.unwrap_or(DEFAULT_HALF_LIFE_S));
+                eprintln!("resume: {:.0} s old, weight {:.2}, carrier {:?} Hz, {:?} WPM", el, p.weight, p.carrier_hz, p.wpm);
+                p
+            }
+            None => Priors::default(),
+        };
+        if self.wpm.is_some() || self.carrier.is_some() {
+            // a manual value is a fresh, full-strength belief
+            p.weight = 1.0;
+        }
+        p.wpm = self.wpm.or(p.wpm);
+        p.carrier_hz = self.carrier.or(p.carrier_hz);
+        p.alphabet = self.alphabet.clone().or(p.alphabet);
+        p.pack_ids().map_err(|e| anyhow::anyhow!("{e} (see `morse packs list`)"))?;
+        Ok(p)
+    }
+}
+
 /// Morse decoder.
 #[derive(Parser)]
 #[command(version)]
@@ -99,6 +151,8 @@ enum Cmd {
         chunk_ms: u32,
         #[command(flatten)]
         packs: PackArgs,
+        #[command(flatten)]
+        session: SessionArgs,
     },
     /// Language packs.
     Packs {
@@ -151,10 +205,11 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Stream { file, chunk_ms, packs } => {
+        Cmd::Stream { file, chunk_ms, packs, session } => {
             let cfg = packs.config()?;
+            let priors = session.priors()?;
             let pcm = read_wav(&file)?;
-            let mut d = StreamDecoder::new(pcm.sr, StreamConfig { decoder: cfg, ..Default::default() });
+            let mut d = StreamDecoder::with_priors(pcm.sr, StreamConfig { decoder: cfg, ..Default::default() }, &priors);
             let chunk = ((pcm.sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
             let mut out = std::io::stdout().lock();
             let mut emit = |t: f64, evs: Vec<morse_decoder::StreamEvent>| -> Result<()> {
@@ -173,6 +228,10 @@ fn main() -> Result<()> {
             }
             emit(n as f64 / pcm.sr as f64, d.flush())?;
             eprintln!("{}", d.final_text());
+            if let Some(path) = &session.snapshot {
+                let s = d.snapshot_with(SnapshotOptions { text_context: !session.no_text_context, ..Default::default() });
+                std::fs::write(path, s.to_json_pretty() + "\n")?;
+            }
         }
     }
     Ok(())
