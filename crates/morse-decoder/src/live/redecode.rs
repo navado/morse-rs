@@ -33,7 +33,7 @@ pub fn redecode_window(pcm: &Pcm, t0: f64, hint_hz: Option<f32>, cfg: &DecoderCo
     };
     let bb = if cfg.track_drift { baseband_tracked(pcm, carrier).0 } else { baseband(pcm, carrier) };
     let a = analyse(&bb, cfg, None, true)?;
-    if a.misfit > cfg.max_misfit || (cfg.non_morse_gate && non_morse(&a)) {
+    if a.misfit > cfg.max_misfit || (cfg.non_morse_gate && non_morse(&a)) || crate::pipeline::speed_out_of_range(&bb, &a).is_some() {
         return None;
     }
     let cut = a.events.first().filter(|e| e.on).map(|e| e.start_s);

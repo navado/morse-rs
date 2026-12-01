@@ -36,7 +36,10 @@ fn load_avg() -> String {
 }
 
 fn main() {
-    let minutes: f64 = std::env::args().skip_while(|a| a != "--minutes").nth(1).and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    let arg = |k: &str| std::env::args().skip_while(|a| a != k).nth(1);
+    let minutes: f64 = arg("--minutes").and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    // `--only QSB`: conditions whose name contains this
+    let only = arg("--only");
     let text = "CQ TEST DE SM5XYZ SM5XYZ K THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 5NN 14 TU";
     println!("load: {}", load_avg());
     let qsb = ChannelParams { snr_db: Some(12.0), fading_depth: 0.82, fading_hz: 0.5, ..Default::default() };
@@ -61,7 +64,7 @@ fn main() {
     ];
     let (mut audio, mut cpu, mut wall) = (0.0, 0.0, 0.0);
     println!("| condition | audio s | CPU x real time | wall x real time | CER stream % | CER batch % |\n|---|---|---|---|---|---|");
-    for (name, wpm, ch, clip_s, clips) in conds {
+    for (name, wpm, ch, clip_s, clips) in conds.into_iter().filter(|c| only.as_ref().is_none_or(|o| c.0.contains(o.as_str()))) {
         let (mut dur, mut ce, mut el, mut cs, mut cb) = (0.0, 0.0, 0.0, 0.0, 0.0);
         for k in 0..clips {
             // about clip_s seconds of words (PARIS: 50 units per 5 characters and a space)
@@ -84,7 +87,7 @@ fn main() {
             d.flush();
             el += t0.elapsed().as_secs_f64();
             ce += cpu_s().zip(c0).map_or(f64::NAN, |(a, b)| a - b);
-            let batch = decode_pcm(&pcm, &DecoderConfig::default()).text;
+            let batch = if std::env::var_os("STREAM_ONLY").is_some() { String::new() } else { decode_pcm(&pcm, &DecoderConfig::default()).text };
             cs += morse_decoder_cer(t.trim(), d.final_text().trim()) / clips as f64;
             cb += morse_decoder_cer(t.trim(), &batch) / clips as f64;
             dur += pcm.duration_s();

@@ -404,7 +404,37 @@ pub fn detect_soft(env: &Envelope, est: Option<&TimingEstimate>) -> Vec<KeyEvent
 }
 
 /// Amplitude where P(key down) = 0.5 for noise `sigma` and mark `a`.
+/// The balance point scales with `sigma` at a given `a / sigma`, so it is
+/// read from a table of that ratio (log-spaced, interpolated; relative
+/// error under 1e-5) and solved directly only outside its range.
 fn balance_amplitude(sigma: f64, a: f64) -> f64 {
+    use std::sync::OnceLock;
+    const N: usize = 8192;
+    const LO: f64 = -4.6; // ln 0.01
+    const HI: f64 = 20.0; // ln 4.9e8
+    static TABLE: OnceLock<Vec<f64>> = OnceLock::new();
+    if !(sigma > 0.0 && a > 0.0 && sigma.is_finite() && a.is_finite()) {
+        return balance_exact(sigma, a);
+    }
+    let x = (a / sigma).ln();
+    if x >= HI {
+        // asymptote of the balance at a huge mark-to-noise ratio (a noise
+        // floor of digital silence): rho = alpha / 2 + (ln(pi alpha^2) / 2 - prior) / alpha
+        let al = a / sigma;
+        let prior = (SOFT_PRIOR_ON / (1.0 - SOFT_PRIOR_ON)).ln();
+        return sigma * (0.5 * al + (0.5 * (std::f64::consts::PI * al * al).ln() - prior) / al);
+    }
+    if x < LO {
+        return balance_exact(sigma, a);
+    }
+    let t = TABLE.get_or_init(|| (0..N).map(|i| balance_exact(1.0, (LO + (HI - LO) * i as f64 / (N - 1) as f64).exp())).collect());
+    let p = (x - LO) / (HI - LO) * (N - 1) as f64;
+    let i = (p.floor() as usize).min(N - 2);
+    let f = p - i as f64;
+    sigma * (t[i] + (t[i + 1] - t[i]) * f)
+}
+
+fn balance_exact(sigma: f64, a: f64) -> f64 {
     let prior = (SOFT_PRIOR_ON / (1.0 - SOFT_PRIOR_ON)).ln();
     let s2 = sigma * sigma;
     let f = |r: f64| -a * a / (2.0 * s2) + ln_i0(r * a / s2) + prior;
@@ -427,12 +457,13 @@ fn balance_amplitude(sigma: f64, a: f64) -> f64 {
 }
 
 pub(crate) fn events_soft(env: &Envelope, lv: &SoftLevels) -> Vec<KeyEvent> {
-    let n = env.values.len();
-    if n == 0 {
-        return vec![];
-    }
-    let thr: Vec<(f32, f32)> = lv
-        .sigma
+    events_soft_thr(env, &soft_thresholds(lv), lv.block, 0)
+}
+
+/// On and off thresholds per level block of the soft detector (see
+/// `events_soft`); a stream computes them once per full analysis.
+pub(crate) fn soft_thresholds(lv: &SoftLevels) -> Vec<(f32, f32)> {
+    lv.sigma
         .iter()
         .zip(&lv.mark)
         .map(|(&s, &a)| {
@@ -440,9 +471,19 @@ pub(crate) fn events_soft(env: &Envelope, lv: &SoftLevels) -> Vec<KeyEvent> {
             let floor = 0.668 * s;
             (on, floor + 0.7 * (on - floor).max(0.0))
         })
-        .collect();
+        .collect()
+}
+
+/// `events_soft` with thresholds per block of `block` samples; sample 0 of
+/// `env` is sample `offset` of the blocks' time line (blocks before the
+/// first or after the last are held).
+pub(crate) fn events_soft_thr(env: &Envelope, thr: &[(f32, f32)], block: usize, offset: i64) -> Vec<KeyEvent> {
+    let n = env.values.len();
+    if n == 0 || thr.is_empty() {
+        return vec![];
+    }
     let dt = 1.0 / env.rate_hz as f64;
-    let at = |i: usize| thr[(i / lv.block).min(thr.len() - 1)];
+    let at = |i: usize| thr[(((i as i64 + offset).max(0) as usize) / block).min(thr.len() - 1)];
     let mut out = Vec::new();
     let mut state = env.values[0] >= at(0).0;
     let mut run_start = 0usize;
@@ -509,4 +550,20 @@ pub fn fade_stats(lv: &SoftLevels) -> Option<(f32, f32)> {
     let mut sg = lv.sigma.clone();
     let s = quantile(&mut sg, 0.5);
     Some((20.0 * (p90 / p10.max(1e-12)).log10(), med / s.max(1e-12)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn balance_table_matches_the_solver() {
+        for &s in &[1e-6, 0.01, 1.0, 37.0] {
+            for k in 0..400 {
+                let a = s * (0.02f64 * 1.07f64.powi(k));
+                let (t, e) = (balance_amplitude(s, a), balance_exact(s, a));
+                assert!((t - e).abs() <= 2e-5 * e.max(s), "sigma {s} a {a}: {t} vs {e}");
+            }
+        }
+    }
 }

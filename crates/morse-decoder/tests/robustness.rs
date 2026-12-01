@@ -242,3 +242,13 @@ fn batch_retimes_each_over() {
     let (p, want) = two_overs(15.0, 30.0);
     assert_eq!(stream_text(&p, 160), want);
 }
+
+#[test]
+fn stream_gives_no_text_outside_the_speed_range() {
+    let s = spans("CQ CQ DE DL1ABC DL1ABC K", TimingParams { wpm: 60.0, ..Default::default() });
+    for k in [1.4f64, 2.0] {
+        let fast: Vec<morse_core::KeySpan> = s.iter().map(|x| morse_core::KeySpan { on: x.on, start_s: x.start_s / k, dur_s: x.dur_s / k }).collect();
+        let x = render_audio(&fast, &ToneParams { rise_s: 0.001, ..Default::default() }, &ChannelParams::default(), 8000, 0.5).unwrap();
+        assert_eq!(stream_text(&Pcm { sr: 8000, samples: x }, 160), "", "x{k}");
+    }
+}

@@ -36,8 +36,6 @@ const SWITCH_WINDOW_S: f64 = 10.0;
 const SWITCH_DB: f32 = 3.0;
 /// Full analyses between two non-Morse checks.
 const NON_MORSE_EVERY: u64 = 4;
-/// Marks the batch gate needs (`pipeline::non_morse`), used at the end.
-const BATCH_GATE_MARKS: usize = 20;
 /// A "not Morse" verdict carries over to a new lock on the same carrier
 /// (within `NOT_MORSE_HZ`) for this long after it was last confirmed, so
 /// a silence reset does not start the gate afresh on the same keying.
@@ -224,8 +222,32 @@ struct Full {
     model: DurationModel,
     confident: bool,
     /// Soft detector levels over the history and their start time (with
-    /// `soft_flips`); computed once the envelope cache is refreshed.
+    /// `soft_flips`, or a soft detector); computed once the envelope cache
+    /// is refreshed.
     levels: Option<(SoftLevels, f64)>,
+    /// With a soft detector: its thresholds per level block, so each hop
+    /// reads the tail without recomputing levels (held past their end).
+    thr: Option<Vec<(f32, f32)>>,
+}
+
+impl Full {
+    /// Key events of a stretch `env` of the envelope starting at stream
+    /// time `t0`, with the full analysis's detector. A soft detector reads
+    /// with the thresholds of the full analysis's levels (from the whole
+    /// history) instead of recomputing levels on the stretch.
+    fn events(&self, env: &Envelope, t0: f64) -> Vec<crate::detector::KeyEvent> {
+        match (&self.thr, &self.levels) {
+            (Some(thr), Some((lv, lv_t0))) if self.det.soft => {
+                let offset = ((t0 - lv_t0) * env.rate_hz as f64).round() as i64;
+                let mut ev = crate::detector::merge_glitches(&crate::detector::events_soft_thr(env, thr, lv.block, offset), self.det.glitch_s);
+                for e in &mut ev {
+                    e.start_s += t0;
+                }
+                ev
+            }
+            _ => self.det.events(env, t0),
+        }
+    }
 }
 
 pub struct StreamDecoder {
@@ -516,7 +538,7 @@ impl StreamDecoder {
         let Some(l) = self.locked.as_mut() else {
             return false;
         };
-        let (Some(est), Some(det)) = (l.est, l.full.as_ref().filter(|f| f.confident).map(|f| f.det)) else {
+        let (Some(est), Some(full)) = (l.est, l.full.clone().filter(|f| f.confident)) else {
             return false;
         };
         Self::refresh_envelope(l);
@@ -524,7 +546,7 @@ impl StreamDecoder {
         let rate = l.bb.rate_hz;
         let ts = l.env.len().saturating_sub(((recent + 0.5) * rate) as usize);
         let env = Envelope { rate_hz: rate as f32, values: l.env[ts..].to_vec() };
-        let ev = det.events(&env, l.bb.start_s + ts as f64 / rate);
+        let ev = full.events(&env, l.bb.start_s + ts as f64 / rate);
         ev.last().is_some_and(|e| e.on && e.start_s >= now - recent)
     }
 
@@ -699,15 +721,19 @@ impl StreamDecoder {
         l.est = Some(a.est);
         l.misfit = a.misfit;
         let mut confident = a.misfit <= cfg.decoder.max_misfit && l.marks > 0;
+        // keying outside 5-60 WPM reads as confident garbage (merged marks
+        // at a plausible speed): checked as batch does, where a fine pass
+        // could show it (fast keying merges into a speed of 20 WPM or more)
+        if confident && (a.est.wpm >= 20.0 || a.est.wpm <= morse_core::MIN_WPM * 1.05) && crate::pipeline::speed_out_of_range(&l.bb, &a).is_some() {
+            confident = false;
+        }
         if confident && cfg.decoder.non_morse_gate {
             // the keying's kind does not change quickly: check every few full analyses
             // a "not Morse" verdict sticks for the lock; finals wait for two
             // "Morse" verdicts in a row (the feature is noisy near its threshold)
-            // at the end the gate decides with the marks batch needs (a
-            // short message has no verdict and counts as Morse, as in batch)
-            if l.non_morse != Some(true) && (closed || l.morse_votes < 2 || l.fulls.is_multiple_of(NON_MORSE_EVERY)) {
+            if l.non_morse != Some(true) && (l.morse_votes < 2 || l.fulls.is_multiple_of(NON_MORSE_EVERY)) {
                 a.evidence = evidence_for(&l.bb, &a.events, &a.det, &a.est);
-                match non_morse_verdict(&a, if closed { BATCH_GATE_MARKS } else { STREAM_GATE_MARKS }) {
+                match non_morse_verdict(&a, STREAM_GATE_MARKS) {
                     Some(true) => l.non_morse = Some(true),
                     Some(false) => {
                         l.non_morse = Some(false);
@@ -737,12 +763,16 @@ impl StreamDecoder {
         }
         let model = DurationModel::fit(&a.events, &a.est);
         let belief = confident.then(|| Self::belief_of(l, &a, &model, cfg));
-        l.full = Some(Full { det: a.det, model, confident, levels: None });
-        if cfg.decoder.soft_flips {
+        l.full = Some(Full { det: a.det, model, confident, levels: None, thr: None });
+        if cfg.decoder.soft_flips || a.det.soft {
             Self::refresh_envelope(l);
             let env = Envelope { rate_hz: l.bb.rate_hz as f32, values: l.env.clone() };
             let lv = soft_levels(&env, soft_window_s(Some(&a.est)));
-            l.full.as_mut().expect("just set").levels = Some((lv, l.bb.start_s));
+            let f = l.full.as_mut().expect("just set");
+            if a.det.soft {
+                f.thr = Some(crate::detector::soft_thresholds(&lv));
+            }
+            f.levels = Some((lv, l.bb.start_s));
         }
         if let Some(mut b) = belief {
             // the same station as before: one noisy analysis does not undo
@@ -878,7 +908,7 @@ impl StreamDecoder {
         let ts = if final_t.is_finite() { (((final_t - ctx - l.bb.start_s) * rate).floor().max(0.0) as usize).min(l.env.len()) } else { 0 };
         let env = Envelope { rate_hz: rate as f32, values: l.env[ts..].to_vec() };
         let env_t0 = l.bb.start_s + ts as f64 / rate;
-        let events = full.det.events(&env, env_t0);
+        let events = full.events(&env, env_t0);
         if let Some(e) = events.iter().rev().find(|e| e.on) {
             if e.start_s + e.dur_s < now - 1e-3 || closed {
                 l.active_t = l.active_t.max(e.start_s + e.dur_s);

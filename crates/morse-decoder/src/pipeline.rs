@@ -380,7 +380,9 @@ pub fn speed_out_of_range(bb: &Baseband, a: &Analysis) -> Option<f32> {
     let fine_marks = fine.iter().filter(|e| e.on).count();
     if fine_marks >= 8 && fine_marks as f64 >= 1.3 * marks as f64 {
         if let Some((u, score)) = crate::timing::wide_unit(&fine, 2.0, 250.0) {
-            if 1.2 / u > hi && score < 0.1 && score < a.misfit as f64 {
+            // the fine reading fits Morse well, and not clearly worse than
+            // the analysis (noise read finely fits no speed this well)
+            if 1.2 / u > hi && score < 0.1 && score < a.misfit as f64 + 0.04 {
                 return Some((1.2 / u) as f32);
             }
         }
