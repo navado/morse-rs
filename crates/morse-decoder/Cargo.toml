@@ -12,18 +12,12 @@ rustfft.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-clap.workspace = true
-anyhow.workspace = true
 ciborium.workspace = true
-# microphone input for `morse listen` (feature `capture`)
-cpal = { version = "0.16", optional = true }
-
-[features]
-# `morse listen` from the default microphone; off by default so builds
-# without audio devices or system audio headers work
-capture = ["dep:cpal"]
 
 [dev-dependencies]
+# the debugging examples only
+anyhow.workspace = true
+clap.workspace = true
 morse-synth.workspace = true
 tempfile.workspace = true
 criterion.workspace = true

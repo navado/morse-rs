@@ -746,6 +746,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "morse-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "cpal",
+ "morse-core",
+ "morse-decoder",
+ "morse-synth",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "morse-core"
 version = "0.1.0"
 dependencies = [
@@ -762,7 +777,6 @@ dependencies = [
  "anyhow",
  "ciborium",
  "clap",
- "cpal",
  "criterion",
  "hound",
  "morse-core",

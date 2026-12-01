@@ -18,7 +18,7 @@ Morse decoder for audio and video files and live streams. Rust core, design in
 cargo test --workspace
 cargo run --release -p morse-synth -- --matrix datasets/m1-matrix.json --out out/m1
 cargo run --release -p morse-eval  -- --data out/m1 --decoder m2 --filter kind=audio --out out/m1-m2.md
-cargo run --release -p morse-decoder --bin morse -- decode out/m1/a-w20-s6-j0-r0.wav --json
+cargo run --release -p morse-cli -- decode out/m1/a-w20-s6-j0-r0.wav --json
 ./scripts/bench.sh            # add --quick for a short run
 ```
 

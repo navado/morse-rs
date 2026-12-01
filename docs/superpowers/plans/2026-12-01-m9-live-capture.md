@@ -101,5 +101,5 @@ cargo clippy --workspace --all-targets --features morse-decoder/capture -- -D wa
 scripts/build-live.sh          # wasm32 toolchain; copies tools/live/morse.wasm
 node tools/live/test/live.test.mjs   # PLAYWRIGHT_CORE=/path/to/playwright-core; ports 8082-8089
 morse listen --wav file.wav --realtime --json
-cargo run -p morse-decoder --features capture --bin morse -- listen   # real microphone
+cargo run -p morse-cli --features capture -- listen   # real microphone
 ```

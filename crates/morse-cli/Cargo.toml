@@ -1,0 +1,29 @@
+[package]
+name = "morse-cli"
+description = "The `morse` command line: decode, stream and listen to Morse audio and video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "morse"
+path = "src/main.rs"
+
+[dependencies]
+morse-decoder.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+# microphone input for `morse listen` (feature `capture`)
+cpal = { version = "0.16", optional = true }
+
+[features]
+# `morse listen` from the default microphone; off by default so builds
+# without audio devices or system audio headers work
+capture = ["dep:cpal"]
+
+[dev-dependencies]
+morse-core.workspace = true
+morse-synth.workspace = true
+tempfile.workspace = true

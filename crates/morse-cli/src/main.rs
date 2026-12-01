@@ -9,9 +9,7 @@ use morse_decoder::{
 };
 use morse_decoder::{now_unix_ms, Priors, SessionState, SnapshotOptions, DEFAULT_HALF_LIFE_S};
 
-#[path = "../cli/listen.rs"]
 mod listen;
-#[path = "../cli/media.rs"]
 mod media;
 
 mod bundled {
