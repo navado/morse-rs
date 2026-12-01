@@ -42,7 +42,7 @@ is measured in a 500 Hz bandwidth. Details and every per-cell table are in
 | ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.68 % | < 1 % ✔ |
 | Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.48 % / 4.55 % | – |
 | Held-out set, 0 dB (batch / stream) | 22.7 % / 30.5 % | < 5 % ✘ |
-| Fading (QSB 15 dB) at 12 dB | 24–30 % | < 1 % ✘ |
+| Fading (QSB 15 dB, 0.5 Hz) at 12 dB | 30 % | < 1 % ✘ |
 | Jitter 25 % (held-out set) | 11.6 % | reported only: dit/dah overlap makes < 1 % unreachable |
 | Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.3 % / 1.2 % / 12.6 % | < 1 % ✘ at 12 dB |
 | Video, m6 matrix (160 cases) | 0.44 % | < 1 % ✔ |
