@@ -36,11 +36,27 @@ pub struct DecodeResult {
     /// Mean timing misfit of the final pass (0 = perfect Morse timing).
     pub timing_misfit: Option<f32>,
     pub status: Status,
+    /// Alphabet per segment (a run of words read with one pack).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<Segment>,
+}
+
+/// A stretch of the text read with one alphabet (language pack).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    /// Pack id, e.g. `"ru"` (`"en"`: built-in ITU Latin).
+    pub alphabet: String,
+    /// Code table id, e.g. `"cyrillic-ru"`.
+    pub table: String,
+    /// Text of the segment, composed (kana, Hangul syllables, Hanzi).
+    pub text: String,
+    pub start_s: f64,
+    pub end_s: f64,
 }
 
 impl DecodeResult {
     pub fn no_signal(snr_db: Option<f32>) -> Self {
-        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal }
+        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal, segments: vec![] }
     }
 }
 
@@ -99,11 +115,17 @@ pub struct DecoderConfig {
     pub non_morse_gate: bool,
     /// Channels `decode_pcm_channels` decodes.
     pub channels: ChannelMode,
+    /// Language packs (alphabet + language model) to read with; empty: the
+    /// built-in ITU Latin + English prior. With several, each segment
+    /// (words between switches) takes the best-scoring alphabet.
+    pub packs: crate::pack::ActivePacks,
+    /// Cost of switching alphabet at a word gap, nats (with several packs).
+    pub switch_penalty: f32,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 6.0 }
     }
 }
 
@@ -125,6 +147,8 @@ impl DecoderConfig {
             beam: self.beam,
             prior_uniform: self.prior_uniform as f64,
             flip_base: self.soft_flips.then_some(self.flip_base as f64),
+            packs: self.packs,
+            switch_penalty: self.switch_penalty as f64,
             ..Default::default()
         }
     }
