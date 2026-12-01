@@ -1,0 +1,128 @@
+# Aeronautical Q codes still met in navigation and on beacons (ICAO / ITU
+# usage). Meanings written for this pack (facts).
+id = "aviation"
+name = "Aviation Q codes"
+locale = "en"
+alphabet = "itu"
+notes = "Aeronautical Q codes after ICAO Doc 8400 / ITU usage; meanings written for morse-rs"
+kind = "q-code"
+
+[[token]]
+text = "QNH"
+kind = "q-code"
+meaning = "Altimeter setting to read aerodrome elevation on the ground (sea-level pressure)"
+question = "What is the QNH?"
+
+[[token]]
+text = "QFE"
+kind = "q-code"
+meaning = "Atmospheric pressure at aerodrome elevation"
+question = "What is the QFE?"
+
+[[token]]
+text = "QNE"
+kind = "q-code"
+meaning = "Altimeter reading at touchdown with 1013.2 hPa set (standard)"
+question = "What is the QNE?"
+
+[[token]]
+text = "QFF"
+kind = "q-code"
+meaning = "Pressure reduced to mean sea level"
+question = "What is the QFF?"
+
+[[token]]
+text = "QDM"
+kind = "q-code"
+meaning = "The magnetic heading to steer to reach me with no wind is ..."
+question = "What is the magnetic heading to steer to reach you?"
+
+[[token]]
+text = "QDR"
+kind = "q-code"
+meaning = "Your magnetic bearing from me is ..."
+question = "What is my magnetic bearing from you?"
+
+[[token]]
+text = "QUJ"
+kind = "q-code"
+meaning = "The true track to reach me is ..."
+question = "What is the true track to reach you?"
+
+[[token]]
+text = "QTE"
+kind = "q-code"
+meaning = "Your true bearing from me is ..."
+question = "What is my true bearing from you?"
+
+[[token]]
+text = "QGH"
+kind = "q-code"
+meaning = "Controlled descent through cloud (let-down) procedure"
+question = "May I land using the QGH procedure?"
+
+[[token]]
+text = "QBI"
+kind = "q-code"
+meaning = "Instrument flight rules are compulsory"
+question = "Are IFR conditions in force?"
+
+[[token]]
+text = "QBA"
+kind = "q-code"
+meaning = "The horizontal visibility is ..."
+question = "What is the horizontal visibility?"
+
+[[token]]
+text = "QBB"
+kind = "q-code"
+meaning = "The cloud base is ..."
+question = "What is the cloud base?"
+
+[[token]]
+text = "QAM"
+kind = "q-code"
+meaning = "Latest meteorological observation follows"
+question = "What is the latest meteorological observation?"
+
+[[token]]
+text = "QAH"
+kind = "q-code"
+meaning = "My height above ... datum is ..."
+question = "What is your height above ... datum?"
+
+[[token]]
+text = "QAL"
+kind = "q-code"
+meaning = "I am going to land at ..."
+question = "Are you going to land at ...?"
+
+[[token]]
+text = "QFU"
+kind = "q-code"
+meaning = "The magnetic direction of the runway in use is ..."
+question = "What is the magnetic direction of the runway in use?"
+
+[[token]]
+text = "QGE"
+kind = "q-code"
+meaning = "Your distance to my station is ..."
+question = "What is my distance to your station?"
+
+[[token]]
+text = "QNY"
+kind = "q-code"
+meaning = "The present weather is ..."
+question = "What is the present weather?"
+
+[[token]]
+text = "QTF"
+kind = "q-code"
+meaning = "The position of your station by direction-finding bearings is ..."
+question = "Will you give me my position by direction-finding bearings?"
+
+[[token]]
+text = "QTP"
+kind = "q-code"
+meaning = "I am going to alight"
+question = "Are you going to alight?"

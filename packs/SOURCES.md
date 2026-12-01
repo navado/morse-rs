@@ -164,3 +164,20 @@ Cleaned size: ~271k characters (`data/lm/zh.txt`).
 | sv | latin-sv | data/lm/sv.txt | 54252 |
 | uk | cyrillic-uk | data/lm/uk.txt | 71645 |
 | zh | ctc | data/lm/zh.txt | 47623 |
+
+# Code packs (M11)
+
+Sources: `packs/src/*.toml`, built by `cargo run --release -p morse-eval --bin build-codes` into `crates/morse-decoder/assets/codes/*.mcp` (compiled into the decoder). All meanings are written for morse-rs in plain English; the codes themselves, their assigned meanings and the call sign allocation are facts taken from public, official listings. No list was copied from a copyrighted compilation.
+
+| pack | content | source |
+|---|---|---|
+| `ham-q` | 46 amateur Q codes, statement and `?` question forms (90 tokens) | ITU Radio Regulations, Appendix 14 (Q code series QRA–QUZ), as used on the amateur bands; `QNI` from amateur net practice |
+| `ham-abbr` | 99 CW abbreviations, procedure signals and prosigns (`TNX FB OM YL 73 88 ES HR UR RST`, `+`=AR, `=`=BT, `<KN> <SK> <BK> <HH>`, ...) | general knowledge of CW operating practice (common usage, facts) |
+| `callsign` | call sign shape patterns (incl. `/P`, `EA8/…`); 310 ITU call sign series → country; 70 amateur prefixes for entities inside a series (KH6, EA8, GM, HB0, UA9, …) | ITU Radio Regulations Appendix 42 (allocation of international call sign series), as tabulated in Wikipedia "ITU prefix" (https://en.wikipedia.org/wiki/ITU_prefix, read 2026-12-01; the allocation is a fact, the table was re-typed, not copied); amateur prefixes from general knowledge |
+| `contest` | reports (`5NN`, `599`, RST pattern), cut numbers kept as sent (T/O=0 A=1 U=2 V=3 E=5 B/G=7 D=8 N=9), serial/zone pattern, `5NNA4` run-together form, Field Day classes, Sweepstakes precedences, US states, Canadian provinces, ARRL/RAC sections, Maidenhead locators | exchange formats from the public rules of CQ WW DX, CQ WPX, ARRL DX, ARRL Field Day and ARRL Sweepstakes; section and state lists from general knowledge (facts) |
+| `maritime` | SOS (`<SOS>` and letters), CQD, MAYDAY, XXX, PAN, TTT, SECURITE, CP/AA/AB/WA/WB, maritime Q codes incl. QRD QRU QTH QTI QTJ QTO QTP QUM, SINPO pattern | ITU Radio Regulations (Appendix 14, Article 33 distress/urgency/safety) and historic maritime usage |
+| `aviation` | aeronautical Q codes: QNH QFE QNE QFF QDM QDR QUJ QTE QGH QBI QBA QBB QAM QAH QAL QFU QGE QNY QTF QTP | ICAO Doc 8400 abbreviations / ITU Q code usage |
+| `z-codes` | Z codes, public subset: ZAL ZAP ZBK ZBM ZBW ZBZ ZLD ZSF ZUJ | ACP 131 (unclassified) and Cable and Wireless commercial Z codes as tabulated in Wikipedia "Z code" (https://en.wikipedia.org/wiki/Z_code, read 2026-12-01); only codes whose meaning is published openly; meanings re-worded |
+| `ru-shch` | Russian Щ-codes: the `ham-q` tokens transliterated through the shared Morse codes of the `cyrillic-ru` table (Q→Щ, R→Р, Z→З, …), e.g. `ЩРЗ?` = QRZ? | derived at build time from `ham-q` (`[derive]` in the source) |
+
+The larger ACP 131 Z code list could not be fetched (the public mirror of ACP 131(E) did not resolve), so `z-codes` stays a small subset.

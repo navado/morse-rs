@@ -1,0 +1,542 @@
+# CW abbreviations, operating procedure and prosigns, as used on the
+# amateur bands. Lists written for this pack from general knowledge of CW
+# operating practice (facts); see packs/SOURCES.md.
+id = "ham-abbr"
+name = "CW abbreviations and prosigns"
+locale = "en"
+alphabet = "itu"
+notes = "CW abbreviations, procedure signals and prosigns (written for morse-rs from operating practice; see packs/SOURCES.md)"
+
+[[token]]
+text = "CQ"
+kind = "procedure"
+meaning = "General call to any station"
+
+[[token]]
+text = "DE"
+kind = "procedure"
+meaning = "From (this is)"
+boost = 0.5
+
+[[token]]
+text = "K"
+kind = "procedure"
+meaning = "Go ahead (invitation to transmit)"
+boost = 0.5
+
+[[token]]
+text = "KN"
+kind = "procedure"
+meaning = "Go ahead, named station only"
+boost = 0.5
+
+[[token]]
+text = "BK"
+kind = "procedure"
+meaning = "Break; back to you"
+boost = 0.5
+
+[[token]]
+text = "R"
+kind = "procedure"
+meaning = "Received; roger"
+boost = 0.5
+
+[[token]]
+text = "RR"
+kind = "procedure"
+meaning = "Received, received"
+
+[[token]]
+text = "AR"
+kind = "procedure"
+meaning = "End of message (letter form of the prosign)"
+boost = 0.5
+
+[[token]]
+text = "SK"
+kind = "procedure"
+meaning = "End of contact (letter form of the prosign)"
+boost = 0.5
+
+[[token]]
+text = "BT"
+kind = "procedure"
+meaning = "Break; new paragraph (letter form of the prosign)"
+boost = 0.5
+
+[[token]]
+text = "CL"
+kind = "procedure"
+meaning = "Closing down; clear"
+boost = 0.5
+
+[[token]]
+text = "AGN"
+kind = "abbreviation"
+meaning = "Again"
+
+[[token]]
+text = "AGN?"
+kind = "abbreviation"
+meaning = "Please repeat"
+
+[[token]]
+text = "ABT"
+kind = "abbreviation"
+meaning = "About"
+
+[[token]]
+text = "ANT"
+kind = "abbreviation"
+meaning = "Antenna"
+
+[[token]]
+text = "BCNU"
+kind = "abbreviation"
+meaning = "Be seeing you"
+
+[[token]]
+text = "BURO"
+kind = "abbreviation"
+meaning = "QSL bureau"
+
+[[token]]
+text = "B4"
+kind = "abbreviation"
+meaning = "Before"
+
+[[token]]
+text = "C"
+kind = "abbreviation"
+meaning = "Yes; correct"
+boost = 0.5
+
+[[token]]
+text = "CFM"
+kind = "abbreviation"
+meaning = "Confirm; I confirm"
+
+[[token]]
+text = "CU"
+kind = "abbreviation"
+meaning = "See you"
+boost = 0.5
+
+[[token]]
+text = "CUL"
+kind = "abbreviation"
+meaning = "See you later"
+
+[[token]]
+text = "CUAGN"
+kind = "abbreviation"
+meaning = "See you again"
+
+[[token]]
+text = "DR"
+kind = "abbreviation"
+meaning = "Dear"
+boost = 0.5
+
+[[token]]
+text = "DX"
+kind = "abbreviation"
+meaning = "Distance; long-distance station"
+
+[[token]]
+text = "ES"
+kind = "abbreviation"
+meaning = "And"
+boost = 0.5
+
+[[token]]
+text = "FB"
+kind = "abbreviation"
+meaning = "Fine business (excellent)"
+
+[[token]]
+text = "FER"
+kind = "abbreviation"
+meaning = "For"
+
+[[token]]
+text = "FM"
+kind = "abbreviation"
+meaning = "From"
+boost = 0.5
+
+[[token]]
+text = "GA"
+kind = "abbreviation"
+meaning = "Good afternoon; go ahead"
+boost = 0.5
+
+[[token]]
+text = "GB"
+kind = "abbreviation"
+meaning = "Goodbye"
+
+[[token]]
+text = "GD"
+kind = "abbreviation"
+meaning = "Good day"
+boost = 0.5
+
+[[token]]
+text = "GE"
+kind = "abbreviation"
+meaning = "Good evening"
+boost = 0.5
+
+[[token]]
+text = "GL"
+kind = "abbreviation"
+meaning = "Good luck"
+
+[[token]]
+text = "GM"
+kind = "abbreviation"
+meaning = "Good morning"
+boost = 0.5
+
+[[token]]
+text = "GN"
+kind = "abbreviation"
+meaning = "Good night"
+boost = 0.5
+
+[[token]]
+text = "GUD"
+kind = "abbreviation"
+meaning = "Good"
+
+[[token]]
+text = "HI"
+kind = "abbreviation"
+meaning = "Laughter"
+boost = 0.5
+
+[[token]]
+text = "HPE"
+kind = "abbreviation"
+meaning = "Hope"
+
+[[token]]
+text = "HR"
+kind = "abbreviation"
+meaning = "Here; hear"
+boost = 0.5
+
+[[token]]
+text = "HW"
+kind = "abbreviation"
+meaning = "How"
+
+[[token]]
+text = "HW?"
+kind = "abbreviation"
+meaning = "How do you copy?"
+
+[[token]]
+text = "INFO"
+kind = "abbreviation"
+meaning = "Information"
+boost = 0.5
+
+[[token]]
+text = "MNI"
+kind = "abbreviation"
+meaning = "Many"
+
+[[token]]
+text = "N"
+kind = "abbreviation"
+meaning = "No"
+boost = 0.5
+
+[[token]]
+text = "NIL"
+kind = "abbreviation"
+meaning = "Nothing; I have nothing for you"
+
+[[token]]
+text = "NR"
+kind = "abbreviation"
+meaning = "Number"
+
+[[token]]
+text = "NR?"
+kind = "abbreviation"
+meaning = "What is your number?"
+
+[[token]]
+text = "NW"
+kind = "abbreviation"
+meaning = "Now"
+boost = 0.5
+
+[[token]]
+text = "OB"
+kind = "abbreviation"
+meaning = "Old boy"
+boost = 0.5
+
+[[token]]
+text = "OM"
+kind = "abbreviation"
+meaning = "Old man (any male operator)"
+boost = 0.5
+
+[[token]]
+text = "OP"
+kind = "abbreviation"
+meaning = "Operator"
+boost = 0.5
+
+[[token]]
+text = "OT"
+kind = "abbreviation"
+meaning = "Old timer"
+boost = 0.5
+
+[[token]]
+text = "PSE"
+kind = "abbreviation"
+meaning = "Please"
+
+[[token]]
+text = "PWR"
+kind = "abbreviation"
+meaning = "Power"
+
+[[token]]
+text = "RCVR"
+kind = "abbreviation"
+meaning = "Receiver"
+
+[[token]]
+text = "RIG"
+kind = "abbreviation"
+meaning = "Station equipment"
+boost = 0.5
+
+[[token]]
+text = "RPT"
+kind = "abbreviation"
+meaning = "Repeat; report"
+
+[[token]]
+text = "RST"
+kind = "abbreviation"
+meaning = "Readability, strength, tone report"
+
+[[token]]
+text = "RST?"
+kind = "abbreviation"
+meaning = "What is my signal report?"
+
+[[token]]
+text = "RX"
+kind = "abbreviation"
+meaning = "Receiver"
+
+[[token]]
+text = "SED"
+kind = "abbreviation"
+meaning = "Said"
+boost = 0.5
+
+[[token]]
+text = "SIG"
+kind = "abbreviation"
+meaning = "Signal"
+boost = 0.5
+
+[[token]]
+text = "SIGS"
+kind = "abbreviation"
+meaning = "Signals"
+
+[[token]]
+text = "SKED"
+kind = "abbreviation"
+meaning = "Schedule"
+
+[[token]]
+text = "SRI"
+kind = "abbreviation"
+meaning = "Sorry"
+
+[[token]]
+text = "TEMP"
+kind = "abbreviation"
+meaning = "Temperature"
+boost = 0.5
+
+[[token]]
+text = "TKS"
+kind = "abbreviation"
+meaning = "Thanks"
+
+[[token]]
+text = "TNX"
+kind = "abbreviation"
+meaning = "Thanks"
+
+[[token]]
+text = "TU"
+kind = "abbreviation"
+meaning = "Thank you"
+boost = 0.5
+
+[[token]]
+text = "TX"
+kind = "abbreviation"
+meaning = "Transmitter"
+
+[[token]]
+text = "UFB"
+kind = "abbreviation"
+meaning = "Ultra fine business (excellent)"
+
+[[token]]
+text = "UR"
+kind = "abbreviation"
+meaning = "Your; you are"
+boost = 0.5
+
+[[token]]
+text = "VY"
+kind = "abbreviation"
+meaning = "Very"
+
+[[token]]
+text = "WID"
+kind = "abbreviation"
+meaning = "With"
+
+[[token]]
+text = "WKD"
+kind = "abbreviation"
+meaning = "Worked"
+
+[[token]]
+text = "WL"
+kind = "abbreviation"
+meaning = "Well; will"
+
+[[token]]
+text = "WPM"
+kind = "abbreviation"
+meaning = "Words per minute"
+
+[[token]]
+text = "WX"
+kind = "abbreviation"
+meaning = "Weather"
+
+[[token]]
+text = "XCVR"
+kind = "abbreviation"
+meaning = "Transceiver"
+
+[[token]]
+text = "XYL"
+kind = "abbreviation"
+meaning = "Wife"
+
+[[token]]
+text = "YL"
+kind = "abbreviation"
+meaning = "Young lady (any female operator)"
+
+[[token]]
+text = "YR"
+kind = "abbreviation"
+meaning = "Year"
+
+[[token]]
+text = "NAME"
+kind = "abbreviation"
+meaning = "Operator's name follows"
+boost = 0.5
+
+[[token]]
+text = "NAME?"
+kind = "abbreviation"
+meaning = "What is your name?"
+
+[[token]]
+text = "73"
+kind = "abbreviation"
+meaning = "Best regards"
+
+[[token]]
+text = "88"
+kind = "abbreviation"
+meaning = "Love and kisses"
+
+[[token]]
+text = "55"
+kind = "abbreviation"
+meaning = "Good luck (often in European use)"
+
+[[token]]
+text = "72"
+kind = "abbreviation"
+meaning = "Best regards (low-power operators)"
+
+[[token]]
+text = "+"
+kind = "prosign"
+meaning = "AR: end of message"
+boost = 0.5
+
+[[token]]
+text = "="
+kind = "prosign"
+meaning = "BT: break; new paragraph"
+boost = 0.5
+
+[[token]]
+text = "<KN>"
+kind = "prosign"
+meaning = "KN: go ahead, named station only"
+
+[[token]]
+text = "<SK>"
+kind = "prosign"
+meaning = "SK: end of contact"
+
+[[token]]
+text = "<BK>"
+kind = "prosign"
+meaning = "BK: break; back to you"
+
+[[token]]
+text = "<HH>"
+kind = "prosign"
+meaning = "HH: error, correction follows"
+
+[[token]]
+text = "<CT>"
+kind = "prosign"
+meaning = "CT: start of transmission"
+
+[[token]]
+text = "<SN>"
+kind = "prosign"
+meaning = "SN: understood (also VE)"
+
+[[token]]
+text = "&"
+kind = "prosign"
+meaning = "AS: wait"
+boost = 0.5
+
+[[token]]
+text = "?"
+kind = "procedure"
+meaning = "Question; please repeat"
+boost = 0.5
