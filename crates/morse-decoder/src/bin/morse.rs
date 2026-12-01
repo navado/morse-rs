@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{read_wav, DecoderConfig, StreamConfig, StreamDecoder};
+use morse_decoder::{read_wav, DecoderConfig, MediumMode, StreamConfig, StreamDecoder};
 
 #[path = "../cli/media.rs"]
 mod media;
@@ -27,9 +27,14 @@ enum Cmd {
         /// position, polarity and frame-rate limit).
         #[arg(long)]
         json: bool,
+        /// Keying medium: `auto` classifies (tone or keyboard taps), `tone`
+        /// or `taps` forces a front end.
+        #[arg(long, default_value = "auto")]
+        medium: MediumMode,
     },
     /// Feed a WAV file through the streaming decoder and print each event as
-    /// a JSON line (as fast as possible, not paced to real time).
+    /// a JSON line (as fast as possible, not paced to real time). Tone input
+    /// only: keyboard taps are decoded in batch (`decode`).
     Stream {
         file: PathBuf,
         /// Chunk size pushed between polls, milliseconds.
@@ -40,14 +45,18 @@ enum Cmd {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Decode { file, json } => {
-            let r = media::decode_media(&file, &DecoderConfig::default())?;
+        Cmd::Decode { file, json, medium } => {
+            let r = media::decode_media(&file, &DecoderConfig::default(), medium)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&r)?);
+                let v = serde_json::to_value(&r)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 println!("{}", r.primary.text);
                 if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
-                    eprintln!("warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)", v.fps, v.max_wpm);
+                    eprintln!(
+                        "warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)",
+                        v.fps, v.max_wpm
+                    );
                 }
             }
         }

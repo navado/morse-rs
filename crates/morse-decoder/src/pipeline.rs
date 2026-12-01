@@ -168,7 +168,14 @@ pub fn read_tokens(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Vec<Token
     }
 }
 
+/// Decode a recording, routing it to the tone or the tap front end by
+/// `classify_medium` (see `decode_pcm_as` to force one).
 pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
+    crate::taps::decode_pcm_as(pcm, cfg, crate::taps::MediumMode::Auto).1
+}
+
+/// The tone path (S1a carrier search and baseband) without medium routing.
+pub fn decode_tone(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     let Some(carrier) = find_carrier_with(pcm, cfg.min_peak_db) else {
         return DecodeResult::no_signal(None);
     };

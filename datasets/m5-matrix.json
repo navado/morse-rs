@@ -1,0 +1,15 @@
+{
+  "name": "m5",
+  "seed": 20261201,
+  "corpus": "corpus/en.txt",
+  "words_per_case": [5, 12],
+  "repeats": 2,
+  "wpm": [5, 10, 15, 20, 25, 30],
+  "snr_db": [null, 20, 12, 6],
+  "jitter": [0.0, 0.15],
+  "video_fps": [],
+  "sr": 16000,
+  "lead_s": 0.5,
+  "audio": false,
+  "taps": { "amplitude": 0.5, "release_rel_db": -3.0, "decay_ms": [1.0, 4.0], "event_var": 0.15, "bounce_prob": 0.3, "reverb_rt60_s": 0.3, "reverb_db": -12.0 }
+}

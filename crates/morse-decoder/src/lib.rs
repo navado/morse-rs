@@ -8,11 +8,18 @@ pub use ingest::read_wav;
 pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
 
 mod frontend;
-pub use frontend::{baseband, envelope, envelope_bb, envelope_bb_k, carrier_offset, find_carrier, find_carrier_with, retune, track_carrier, baseband_tracked, Baseband, FreqTrack, MIN_DRIFT_HZ, Carrier, CarrierSearch, Envelope, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ};
+pub use frontend::{
+    baseband, baseband_tracked, carrier_offset, envelope, envelope_bb, envelope_bb_k, find_carrier,
+    find_carrier_with, retune, track_carrier, Baseband, Carrier, CarrierSearch, Envelope,
+    FreqTrack, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ, MIN_DRIFT_HZ,
+};
 pub use rustfft::num_complex::Complex;
 
 mod detector;
-pub use detector::{detect, detect_adaptive, detect_soft, event_evidence, fade_stats, merge_glitches, soft_detect, soft_levels, soft_llr, soft_window_s, KeyEvent, SoftLevels};
+pub use detector::{
+    detect, detect_adaptive, detect_soft, event_evidence, fade_stats, merge_glitches, soft_detect,
+    soft_levels, soft_llr, soft_window_s, KeyEvent, SoftLevels,
+};
 
 mod timing;
 pub use timing::{classify, estimate, fit_score, TimingEstimate};
@@ -20,18 +27,37 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, evidence_for, fading, non_morse, non_morse_verdict, read_tokens, Analysis, DetectorParams};
+pub use pipeline::{
+    analyse, decode_carrier, decode_file, decode_pcm, decode_tone, evidence_for, fading, non_morse,
+    non_morse_verdict, read_tokens, Analysis, DetectorParams,
+};
 
 mod lattice;
 mod prior;
-pub use lattice::{decode_lattice, decode_lattice_nbest, decode_lattice_soft, DurClass, DurationModel, Hyp, LatticeConfig};
+pub use lattice::{
+    decode_lattice, decode_lattice_nbest, decode_lattice_soft, DurClass, DurationModel, Hyp,
+    LatticeConfig,
+};
 pub use prior::{sym, sym_of, Prior, SYMBOLS};
 
 mod stream;
 pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
 
 mod channels;
-pub use channels::{decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult, MIN_CHANNEL_SPACING_HZ};
+pub use channels::{
+    decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult,
+    MIN_CHANNEL_SPACING_HZ,
+};
 
 mod video;
-pub use video::{decode_frames, decode_y4m, decode_y4m_file, is_y4m, max_wpm, parse_y4m_header, Polarity, VideoConfig, VideoDecode, VideoMeta, Y4mHeader, Y4mReader, MIN_FRAMES_PER_DIT};
+pub use video::{
+    decode_frames, decode_y4m, decode_y4m_file, is_y4m, max_wpm, parse_y4m_header, Polarity,
+    VideoConfig, VideoDecode, VideoMeta, Y4mHeader, Y4mReader, MIN_FRAMES_PER_DIT,
+};
+
+mod taps;
+pub use taps::{
+    classify_medium, decode_pcm_as, decode_taps, detect_onsets, detect_onsets_min, label_onsets,
+    medium_evidence, pair_onsets, tap_baseband, tap_marks, Medium, MediumEvidence, MediumMode,
+    Onset, TapLabel, ONSET_SIGMA, TAP_BANDS,
+};

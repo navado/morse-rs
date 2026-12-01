@@ -200,3 +200,19 @@ impl Decoder for StreamingDecoder {
         Ok(d.final_text().trim_end().to_string())
     }
 }
+
+/// The batch decoder with a forced (or automatic) keying medium.
+pub struct MediumDecoder(pub morse_decoder::DecoderConfig, pub morse_decoder::MediumMode);
+
+impl Decoder for MediumDecoder {
+    fn name(&self) -> &str {
+        match self.1 {
+            morse_decoder::MediumMode::Auto => "m2",
+            morse_decoder::MediumMode::Tone => "m2-tone",
+            morse_decoder::MediumMode::Taps => "m5-taps",
+        }
+    }
+    fn decode_file(&self, media: &Path) -> Result<String> {
+        Ok(morse_decoder::decode_pcm_as(&morse_decoder::read_wav(media)?, &self.0, self.1).1.text)
+    }
+}

@@ -13,3 +13,6 @@ pub use video::{frames_per_dit, render_frames, write_y4m, VideoParams};
 
 mod dataset;
 pub use dataset::{expand_matrix, generate, CaseSpec, Condition, Matrix, Truth, VideoCondition};
+
+mod taps;
+pub use taps::{render_taps, tap_events, taps_snr_ref_db, TapParams};
