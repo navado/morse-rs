@@ -1,0 +1,45 @@
+# Web test setups
+
+Browser pages and tools built on the WebAssembly build of the decoder
+(`crates/morse-wasm`). They are test and demo setups, not part of the
+library: everything runs locally in the browser, and nothing is uploaded.
+
+Build the decoder once (copies `morse.wasm` into every page that needs it):
+
+```sh
+rustup target add wasm32-unknown-unknown
+scripts/build-wasm.sh
+```
+
+Pages that use the camera or microphone need a secure context: `localhost`
+/ `127.0.0.1` over plain http works on the same computer; a phone needs https
+(for example `tailscale serve`, or any reverse proxy with a certificate).
+
+| Directory | What it is | How to run |
+|---|---|---|
+| [`playground/`](playground/) | The "Try it" panel of the design doc as a standalone page: straight key, iambic paddles, typed text or a WAV file go through a simulated receiver (tone + noise at a chosen SNR) into the streaming decoder. | `python3 -m http.server 8082 -d web/playground`, open http://127.0.0.1:8082/ |
+| [`light/`](light/) | Light link: `send.html` keys Morse with the screen or the phone torch, `camera.html` decodes a blinking light from the webcam (finds the lamp, tracks it, decodes live). `scripts/light-serve.py` serves the pages plus a small relay so the receiver can drive and measure the sender. | `scripts/light-serve.sh` (port 8081) or `python3 scripts/light-serve.py 8083`, open `/camera.html` |
+| [`live/`](live/) | Live capture: microphone (and optionally the camera) into a live session with a 30 s ring and background re-decode in Web Workers. `test/live.test.mjs` runs it headless with a synthetic microphone and camera. | `python3 -m http.server 8084 -d web/live`, open http://127.0.0.1:8084/ |
+| [`band-live/`](band-live/) | Chrome extension (Manifest V3) that adds a band view to WebSDR pages: every CW carrier in the passband gets its own pinned stream decoder. See its README. | `chrome://extensions` → Developer mode → Load unpacked → `web/band-live` |
+| [`rig/`](rig/) | Light-rig recorder for a phone: keys Morse with the screen or torch, films the reflection, saves WebM clips with a timing log (real-world test data for the video decoder). | `scripts/rig-serve.sh` (port 8080 on 127.0.0.1, for USB port forwarding) |
+| [`websdr/`](websdr/) | Capture scripts for public WebSDR receivers: `tap.js` is injected before the page loads and records 8 kHz WAV clips with dial frequency and mode; `drain.js` saves them to `data/websdr/` (git-ignored). Used for the M4 calibration set. | Run from a browser-automation session; see the comments in the files |
+
+## Headless tests
+
+The automated browser test uses `playwright-core` with Chromium and fake
+media devices; it never opens a real camera or microphone, and picks a free
+port in 8082–8089:
+
+```sh
+npm install --no-save playwright-core && npx playwright-core install chromium
+scripts/build-wasm.sh
+node web/live/test/live.test.mjs      # PLAYWRIGHT_CORE=/path/to/playwright-core to override
+```
+
+The wasm binding itself (ES module wrapper, `bindings/wasm`) is tested in
+Node: `scripts/build-bindings.sh --test wasm`.
+
+## Third-party code
+
+`light/qrcode.js` is the QR code generator by Kazuhiko Arase (MIT licence,
+header kept in the file). Everything else here is part of morse-rs (MIT).

@@ -39,7 +39,7 @@ chunk sizes.
 
 ## Compatibility
 
-The raw exports used by `tools/light` and `tools/band-live` (`md_new`,
+The raw exports used by `web/light` and `web/band-live` (`md_new`,
 `md_new_pinned`, `md_push`, `md_poll`, `md_flush`, `md_out_ptr`, `md_decode`,
 `md_keying`, `md_global_ptr`, `md_scan_*`, `md_alloc`, `md_free`, `md_drop`)
 are unchanged; the wrapper uses the additive `md_new_cfg`, `md_decode_cfg`,

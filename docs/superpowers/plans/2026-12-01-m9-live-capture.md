@@ -14,8 +14,8 @@ Phase 8 of `2026-12-01-roadmap-to-release.md`. A source-agnostic live session in
 | Audio/video fusion per word cluster (`fuse`) | `live/fusion.rs` |
 | `morse listen` (cpal microphone under `--features capture`; `--wav`, `--realtime`, `--speed`, `--json`, `--no-redecode`, `--window`, `--seconds`, `--packs`) | `src/cli/listen.rs`, `src/bin/morse.rs`, `Cargo.toml` (optional `cpal = "0.16"`) |
 | WASM exports `md_redecode` (timed tokens of a window) and `md_video_find` (light search over grey frames) | `crates/morse-wasm/src/lib.rs` |
-| Browser page: mic and optional camera, 30 s ring, re-decode button, automatic re-decode | `tools/live/{index.html, live.js, worker.js, redecode.js}`, `scripts/build-live.sh` |
-| Tests | `live/*` unit tests, `tests/live.rs`, `tests/cli_listen.rs`, `tools/live/test/live.test.mjs` |
+| Browser page: mic and optional camera, 30 s ring, re-decode button, automatic re-decode | `web/live/{index.html, live.js, worker.js, redecode.js}`, `scripts/build-live.sh` |
+| Tests | `live/*` unit tests, `tests/live.rs`, `tests/cli_listen.rs`, `web/live/test/live.test.mjs` |
 
 The session is a module of `morse-decoder` rather than its own crate. The `morse` binary lives in `morse-decoder`, and a separate capture crate would need `morse-decoder → morse-capture → morse-decoder`. Cargo rejects that cycle even for optional dependencies. The module has no platform dependencies. Only the CLI's microphone adapter uses cpal, behind the feature. The module builds for wasm32; there `background` defaults to false because wasm32 has no threads.
 
@@ -78,7 +78,7 @@ The Rust live tests take about 20 s in the dev profile (the hour runs at about 2
 - `live::video`: grid averaging and ROI mean.
 - `tests/live.rs`: the session cases in the table above, plus `redecode_window` against `decode_pcm`.
 - `tests/cli_listen.rs`: listen vs stream, the text output format, and (without the feature) the error asking for `--features capture` or `--wav`.
-- `tools/live/test/live.test.mjs`: the two browser scenarios.
+- `web/live/test/live.test.mjs`: the two browser scenarios.
 
 The microphone was never opened. `--features capture` is built and clippy-checked on macOS; only the `--wav` path runs in tests. The browser test replaces `getUserMedia` before the page loads and also passes `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`.
 
@@ -98,8 +98,8 @@ The microphone was never opened. `--features capture` is built and clippy-checke
 ```sh
 cargo test -p morse-decoder --test live --test cli_listen
 cargo clippy --workspace --all-targets --features morse-decoder/capture -- -D warnings
-scripts/build-live.sh          # wasm32 toolchain; copies tools/live/morse.wasm
-node tools/live/test/live.test.mjs   # PLAYWRIGHT_CORE=/path/to/playwright-core; ports 8082-8089
+scripts/build-live.sh          # wasm32 toolchain; copies web/live/morse.wasm
+node web/live/test/live.test.mjs   # PLAYWRIGHT_CORE=/path/to/playwright-core; ports 8082-8089
 morse listen --wav file.wav --realtime --json
 cargo run -p morse-cli --features capture -- listen   # real microphone
 ```

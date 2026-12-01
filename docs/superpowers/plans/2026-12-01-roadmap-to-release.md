@@ -113,4 +113,4 @@ Done; details in `2026-12-01-m12-neural.md`.
   - M1 28.10 → 26.53 %.
   - Non-Morse chars/min unchanged.
 - **Not covered.** Streaming does not use the net yet: held-out stream is unchanged at 4.55 / 30.52 %, and the live session's background re-decode does use it. Tap and video front ends are also off.
-- **WASM** 1.37 → 1.41 MB. The tools' `morse.wasm` copies were refreshed; they are git-ignored. The bindings/wasm Node tests and the tools/live browser test pass.
+- **WASM** 1.37 → 1.41 MB. The tools' `morse.wasm` copies were refreshed; they are git-ignored. The bindings/wasm Node tests and the web/live browser test pass.

@@ -5,7 +5,7 @@
 #
 # Needs: cargo; cc (C test); for python a Python with `maturin` (and pytest,
 # numpy for --test), taken from $PYTHON or `python3`; for wasm a cargo whose
-# toolchain has wasm32-unknown-unknown ($WASM_CARGO, default `cargo`) and node
+# toolchain has wasm32-unknown-unknown ($WASM_CARGO, else $CARGO, else `cargo`) and node
 # for --test; cbindgen on PATH to regenerate bindings/c/include/morse.h
 # (otherwise the committed header is kept).
 #
@@ -29,7 +29,7 @@ for a in "$@"; do
 done
 [ -n "$TARGETS" ] || TARGETS="c python wasm uniffi"
 PYTHON=${PYTHON:-python3}
-WASM_CARGO=${WASM_CARGO:-cargo}
+WASM_CARGO=${WASM_CARGO:-${CARGO:-cargo}}
 
 case "$(uname)" in Darwin) DYLIB=dylib ;; *) DYLIB=so ;; esac
 

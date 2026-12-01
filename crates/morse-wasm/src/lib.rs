@@ -189,7 +189,7 @@ pub extern "C" fn md_global_ptr() -> *const u8 {
 }
 
 // ---- Config-aware API (M8, used by bindings/wasm). Additive: the exports
-// above keep their signatures for tools/light and tools/band-live.
+// above keep their signatures for web/light and web/band-live.
 
 /// Length of the global output (`md_global_ptr`).
 #[no_mangle]

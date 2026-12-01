@@ -1,7 +1,7 @@
 //! S1v: video front end. Frames (Y4M or raw luma) -> a keying envelope for
 //! the S2+ path, with the light's position, polarity and the frame-rate limit.
 //!
-//! Steps, after the light-link camera page (`tools/light/camera.html`):
+//! Steps, after the light-link camera page (`web/light/camera.html`):
 //! 1. Each frame is box-averaged to a grid of about 80 cells across.
 //! 2. Discovery works on the grid divided by the frame's background (trimmed
 //!    mean of the middle half of the cells), so auto-exposure and global

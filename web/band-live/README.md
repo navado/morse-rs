@@ -5,7 +5,7 @@ with the project's WebAssembly decoder: one pinned stream decoder per carrier
 (`StreamDecoder::pinned`), carriers found by `md_scan_*`. Nothing leaves the
 browser. The page's own audio path is unchanged (the tap is an extra connection).
 
-1. `scripts/build-band-live.sh` (needs the wasm32 target), which copies `morse.wasm` here.
+1. `scripts/build-wasm.sh` (needs the wasm32 target), which copies `morse.wasm` here.
 2. Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → this folder.
 3. Open a WebSDR (e.g. http://sdr.websdrmaasbree.nl:8901/), start its audio,
    tune to a CW segment, then in the panel at the bottom press **Wide USB** and **Start**.

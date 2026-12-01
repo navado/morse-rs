@@ -161,9 +161,9 @@ for (const idx of [0, 1, 2]) {
   });
 }
 
-// The raw exports used by tools/light (camera.html, send.html) and
-// tools/band-live (band.js) keep their signatures and behaviour.
-test("legacy exports used by tools/light and tools/band-live", async () => {
+// The raw exports used by web/light (camera.html, send.html) and
+// web/band-live (band.js) keep their signatures and behaviour.
+test("legacy exports used by web/light and web/band-live", async () => {
   const W = (await WebAssembly.instantiate(readFileSync(wasmPath()), {})).instance.exports;
   const td = new TextDecoder();
   // length first: the call fills the buffer, then its pointer is read

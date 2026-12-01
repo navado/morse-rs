@@ -25,7 +25,7 @@
 
 ## Real-data reference (no transcript available)
 
-- Recordings: `tools/websdr/tap.js` captures 8 kHz WAV clips from the Maasbree WebSDR, with a JSON file holding dial frequency, mode, filter and UTC start.
+- Recordings: `web/websdr/tap.js` captures 8 kHz WAV clips from the Maasbree WebSDR, with a JSON file holding dial frequency, mode, filter and UTC start.
 - Reference: RBN daily archive `https://data.reversebeacon.net/rbn_history/YYYYMMDD.zip`, with columns call, freq, dx, time, mode, db, speed.
 - A spot matches a decoded channel when `|RF − spot freq| ≤ 0.3 kHz` and the spot time is within ±5 min of the clip.
 - Metrics:
@@ -45,7 +45,7 @@
 ---
 
 ### Task 1: Real-data tooling and calibration report
-**Files:** `tools/websdr/{tap.js,drain.js}`, `crates/morse-decoder/examples/survey.rs`, new `crates/morse-eval/src/rbn.rs` and `bin/morse-real.rs`
+**Files:** `web/websdr/{tap.js,drain.js}`, `crates/morse-decoder/examples/survey.rs`, new `crates/morse-eval/src/rbn.rs` and `bin/morse-real.rs`
 **Produces:**
 - `fn load_rbn(zip_csv: &Path, filter: RbnFilter) -> Vec<Spot>`.
 - `morse-real --clips data/websdr --rbn 20261129.zip --out real.md`, reporting call-sign recall, false calls and speed agreement per clip and channel.

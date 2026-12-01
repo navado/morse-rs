@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Serve tools/light and relay messages between the light-link pages.
+"""Serve web/light and relay messages between the light-link pages.
 
-Static files from tools/light, plus a tiny relay so camera.html (receiver)
+Static files from web/light, plus a tiny relay so camera.html (receiver)
 can drive send.html (keyer) and measure it:
 
   GET  /api/time                     {"t": server clock, ms}; pages sync to it
@@ -30,7 +30,7 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "light")
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "light")
 SID = re.compile(r"^/api/s/([A-Za-z0-9_-]{1,32})/(events|msg)$")
 lock = threading.Lock()
 sessions = {}  # sid -> list of Sub

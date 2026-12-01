@@ -127,7 +127,7 @@ const DEAD: f32 = 0.15;
 impl Levels {
     /// Two-means split of the samples, the median of each cluster, and the
     /// noise from the 30th percentile of the distances to the own level (the
-    /// frames caught mid-switch are a minority), as `tools/light/camera.html`.
+    /// frames caught mid-switch are a minority), as `web/light/camera.html`.
     pub fn of(samples: &[f32]) -> Option<Levels> {
         if samples.len() < 4 {
             return None;

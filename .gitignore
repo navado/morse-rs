@@ -1,16 +1,30 @@
+# build output
 /target
-/data/
+/dist/
 /out/
+/data/
+__pycache__/
+*.pyc
+.venv/
+
+# generated test media (datasets/ keeps its small committed files)
 *.wav
 *.y4m
 !datasets/**
-.DS_Store
-/.playwright-mcp/
-/tools/band-live/morse.wasm
-/tools/light/morse.wasm
-/tools/live/morse.wasm
-/tools/live/test/*.png
+
+# WebAssembly copies made by scripts/build-wasm.sh and build-bindings.sh
+/web/*/morse.wasm
 /bindings/wasm/morse.wasm
+/web/live/test/*.png
+/web/live/test/*.webm
+
+# generated bindings
 /bindings/uniffi/out/
-__pycache__/
-*.pyc
+/bindings/c/out/
+
+# local tools and editors
+.DS_Store
+/.claude/
+/.playwright-mcp/
+/.vscode/
+/.idea/

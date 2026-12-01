@@ -3,7 +3,7 @@
 //! morse-real --clips data/websdr --rbn 20261129.csv --out out/real.md
 //!
 //! Each clip is a WAV plus a JSON with `dial_khz`, `mode` (USB/LSB/CW),
-//! `filter_khz` and `start_utc` (see tools/websdr/tap.js).
+//! `filter_khz` and `start_utc` (see web/websdr/tap.js).
 //!
 //! Headline: calls confirmed in passband, i.e. our call-shaped tokens that
 //! an RBN skimmer spotted inside the clip's passband within ±5 min. The
