@@ -216,11 +216,13 @@ pub struct VideoConfig {
     pub candidates: usize,
     /// Follow radius per frame, cells.
     pub follow_r: usize,
+    /// Known polarity (session prior): only that one is decoded.
+    pub polarity: Option<Polarity>,
 }
 
 impl Default for VideoConfig {
     fn default() -> Self {
-        Self { grid_w: 80, candidates: 4, follow_r: 5 }
+        Self { grid_w: 80, candidates: 4, follow_r: 5, polarity: None }
     }
 }
 
@@ -816,7 +818,7 @@ fn decode_grid(g: Grid, width: usize, height: usize, fps: f32, cfg: &DecoderConf
             continue;
         };
         let snr = 20.0 * (tr.span / tr.noise.max(1e-3)).log10();
-        for pol in [Polarity::Bright, Polarity::Dark] {
+        for pol in [Polarity::Bright, Polarity::Dark].into_iter().filter(|p| vcfg.polarity.is_none_or(|q| q == *p)) {
             let bb = baseband(&tr.x, fps, pol == Polarity::Dark);
             let car = Carrier { freq_hz: 0.0, peak_db: snr, threshold_db: 0.0 };
             let r = decode_carrier(&bb, car, cfg);

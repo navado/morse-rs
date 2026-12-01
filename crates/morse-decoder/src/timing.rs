@@ -16,6 +16,32 @@ pub struct TimingEstimate {
     pub word_split_s: f64,
 }
 
+/// A soft belief about the unit length (session snapshot or the caller's
+/// `--wpm`): a Gaussian on the log unit added to the timing fit as if
+/// `strength` events had voted for `dit_s`. As events accumulate the data
+/// outweighs it, so a wrong prior is outvoted after a few characters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpeedPrior {
+    pub dit_s: f64,
+    /// Weight in events (0: no effect).
+    pub strength: f64,
+    /// Spread on the log unit.
+    pub sigma_ln: f64,
+}
+
+impl SpeedPrior {
+    /// Prior at `wpm` (PARIS timing) with a spread of ln 1.5.
+    pub fn at_wpm(wpm: f32, strength: f64) -> Self {
+        Self { dit_s: 1.2 / wpm.max(1.0) as f64, strength, sigma_ln: 1.5f64.ln() }
+    }
+
+    /// Cost added to the timing fit at log unit `lu`.
+    pub fn cost(&self, lu: f64) -> f64 {
+        let z = (lu - self.dit_s.ln()) / self.sigma_ln;
+        0.5 * self.strength * z * z
+    }
+}
+
 /// Interior events only: leading and trailing silence carry no timing.
 fn interior(events: &[KeyEvent]) -> &[KeyEvent] {
     let a = events.iter().position(|e| e.on).unwrap_or(events.len());
@@ -103,6 +129,11 @@ fn natural_word_split(long: &[f64]) -> Option<f64> {
 
 /// Estimate the unit (dit) length and the decision thresholds.
 pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
+    estimate_with(events, None)
+}
+
+/// `estimate` with a speed prior added to the grid search of the unit.
+pub fn estimate_with(events: &[KeyEvent], prior: Option<&SpeedPrior>) -> Option<TimingEstimate> {
     let ev = interior(events);
     let marks: Vec<f64> = ev.iter().filter(|e| e.on).map(|e| e.dur_s).collect();
     if marks.is_empty() {
@@ -117,7 +148,8 @@ pub fn estimate(events: &[KeyEvent]) -> Option<TimingEstimate> {
     let grid: Vec<(f64, f64)> = (0..=steps)
         .map(|i| {
             let u = u_min * (u_max / u_min).powf(i as f64 / steps as f64);
-            (u, fit_cost_log(&lm, &ls, u.ln()))
+            let c = fit_cost_log(&lm, &ls, u.ln());
+            (u, prior.map_or(c, |p| c + p.cost(u.ln())))
         })
         .collect();
     let min_cost = grid.iter().map(|g| g.1).fold(f64::INFINITY, f64::min);
