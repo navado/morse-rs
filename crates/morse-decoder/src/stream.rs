@@ -36,6 +36,15 @@ const SWITCH_WINDOW_S: f64 = 10.0;
 const SWITCH_DB: f32 = 3.0;
 /// Full analyses between two non-Morse checks.
 const NON_MORSE_EVERY: u64 = 4;
+/// Marks the batch gate needs (`pipeline::non_morse`), used at the end.
+const BATCH_GATE_MARKS: usize = 20;
+/// A "not Morse" verdict carries over to a new lock on the same carrier
+/// (within `NOT_MORSE_HZ`) for this long after it was last confirmed, so
+/// a silence reset does not start the gate afresh on the same keying.
+const NOT_MORSE_KEEP_S: f64 = 30.0;
+const NOT_MORSE_HZ: f32 = 15.0;
+/// Marks of a new over before the stream times it on its own.
+const STREAM_OVER_MARKS: usize = 8;
 /// Sure marks the stream's non-Morse gate needs for a verdict.
 const STREAM_GATE_MARKS: usize = 40;
 const AGREE_HYPS: usize = 4;
@@ -199,6 +208,9 @@ struct Locked {
     lock_t: f64,
     /// The last two full analyses agreed on the speed.
     stable: bool,
+    /// Start of the current over when the history holds an earlier one at
+    /// another speed (`over_splits`); text before it is final.
+    over_t: Option<f64>,
     /// Envelope of `bb` with `full.det`'s smoothing, same indexing as
     /// `bb.values`; entries below `env_valid` no longer depend on new input.
     env: Vec<f32>,
@@ -250,6 +262,8 @@ pub struct StreamDecoder {
     word_t: Option<(f64, f64)>,
     /// Input hygiene: non-finite samples and huge outliers (`sanitize`).
     clip: crate::sanitize::Clipper,
+    /// Carrier and stream time of the last "not Morse" verdict.
+    not_morse: Option<(f32, f64)>,
 }
 
 impl StreamDecoder {
@@ -279,6 +293,7 @@ impl StreamDecoder {
             last_alpha: None,
             word_t: None,
             clip: crate::sanitize::Clipper::new(sr),
+            not_morse: None,
         }
     }
 
@@ -595,6 +610,8 @@ impl StreamDecoder {
         {
             return;
         }
+        let now = self.now();
+        let not_morse = self.not_morse.is_some_and(|(f, t)| (f - c.freq_hz).abs() < NOT_MORSE_HZ && now - t < NOT_MORSE_KEEP_S);
         let mut mixer = Mixer::new(self.sr, c.freq_hz);
         let mut values = Vec::with_capacity((self.cfg.history_s * 1000.0) as usize + 1024);
         mixer.push(&self.raw, &mut values);
@@ -613,11 +630,12 @@ impl StreamDecoder {
             freq: c.freq_hz,
             switchable: self.pin.is_none(),
             prior_lock: self.pin.is_none() && prior_hz.is_some(),
-            non_morse: None,
+            non_morse: not_morse.then_some(true),
             morse_votes: 0,
             retune_t: self.now(),
             lock_t: self.now(),
             stable: false,
+            over_t: None,
             env: Vec::new(),
             env_valid: 0,
             env_smooth: (0.0, 0),
@@ -665,6 +683,15 @@ impl StreamDecoder {
                 }
             }
         }
+        // a new over at another speed (or after a long pause) in the
+        // history: time the current over on its own, as batch does
+        if let Some(&t) = crate::pipeline::over_splits_min(&a, speed.as_ref(), STREAM_OVER_MARKS).last() {
+            let bb = crate::pipeline::slice_bb(&l.bb, t, f64::INFINITY);
+            if let Some(c) = analyse(&bb, &acfg, None, !closed) {
+                a = c;
+                l.over_t = Some(t);
+            }
+        }
         l.full_t = now;
         // the speed must hold across two full analyses before anything is final
         l.stable = l.est.is_some_and(|e| (a.est.dit_s / e.dit_s - 1.0).abs() < 0.1);
@@ -676,9 +703,11 @@ impl StreamDecoder {
             // the keying's kind does not change quickly: check every few full analyses
             // a "not Morse" verdict sticks for the lock; finals wait for two
             // "Morse" verdicts in a row (the feature is noisy near its threshold)
-            if l.non_morse != Some(true) && (l.morse_votes < 2 || l.fulls.is_multiple_of(NON_MORSE_EVERY)) {
+            // at the end the gate decides with the marks batch needs (a
+            // short message has no verdict and counts as Morse, as in batch)
+            if l.non_morse != Some(true) && (closed || l.morse_votes < 2 || l.fulls.is_multiple_of(NON_MORSE_EVERY)) {
                 a.evidence = evidence_for(&l.bb, &a.events, &a.det, &a.est);
-                match non_morse_verdict(&a, STREAM_GATE_MARKS) {
+                match non_morse_verdict(&a, if closed { BATCH_GATE_MARKS } else { STREAM_GATE_MARKS }) {
                     Some(true) => l.non_morse = Some(true),
                     Some(false) => {
                         l.non_morse = Some(false);
@@ -688,6 +717,9 @@ impl StreamDecoder {
                 }
             }
             confident = l.non_morse != Some(true);
+            if l.non_morse == Some(true) {
+                self.not_morse = Some((l.freq, now));
+            }
         }
         if confident {
             if let Some(e) = a.events.iter().rev().find(|e| e.on) {
@@ -800,6 +832,28 @@ impl StreamDecoder {
         };
         if need_full && !self.full_analysis(closed) {
             return;
+        }
+        // a new over: what was read before it, with the old timing, is final
+        if let Some(t) = self.locked.as_mut().and_then(|l| l.over_t.take()) {
+            if t > self.final_t {
+                let upto = self.shown.iter().take_while(|s| s.tok.end_s <= t).count();
+                self.finalise_first(upto);
+                // what is left before the split (a word break across the
+                // pause) the re-read drops: retract it
+                let drop = self.shown.iter().take_while(|s| 0.5 * (s.tok.start_s + s.tok.end_s) <= t).count();
+                for seg in self.shown.drain(..drop).collect::<Vec<_>>() {
+                    self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
+                }
+                self.final_t = self.final_t.max(t);
+                self.code_word();
+                // the next over's text starts a new word
+                if !self.final_text.is_empty() && !self.final_text.ends_with(' ') {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    self.final_text.push(' ');
+                    self.pending.push(StreamEvent::Final { seg: id, text: " ".into(), raw: " ".into() });
+                }
+            }
         }
         let final_t = self.final_t;
         let l = self.locked.as_mut().expect("locked");
@@ -919,6 +973,14 @@ impl StreamDecoder {
                 upto += 1;
             }
         }
+        self.finalise_first(upto);
+        if closed {
+            self.code_word();
+        }
+    }
+
+    /// Make the first `upto` shown segments final.
+    fn finalise_first(&mut self, upto: usize) {
         if upto > 0 {
             if let Some(l) = self.locked.as_mut() {
                 l.switchable = false;
@@ -941,9 +1003,6 @@ impl StreamDecoder {
             }
             self.final_text.push_str(&seg.tok.text);
             self.pending.push(StreamEvent::Final { seg: seg.id, text: seg.tok.text, raw: seg.tok.raw });
-        }
-        if closed {
-            self.code_word();
         }
     }
 

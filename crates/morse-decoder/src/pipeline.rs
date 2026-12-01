@@ -400,11 +400,176 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     decode_carrier_with(bb, carrier, cfg, None)
 }
 
-/// `decode_carrier` with a speed prior (session priors).
+/// A pause at least this long (seconds) may separate two overs.
+pub const OVER_PAUSE_S: f64 = 0.6;
+/// A pause this long, and at least `LONG_PAUSE_WORDS` word gaps, always
+/// separates overs (each gets its own timing and levels).
+pub const LONG_PAUSE_S: f64 = 2.5;
+const LONG_PAUSE_WORDS: f64 = 3.0;
+/// Marks each side of a split needs.
+const OVER_MIN_MARKS: usize = 15;
+/// Dit ratio between the two sides of a pause that counts as a speed change.
+const SPEED_CHANGE: f64 = 1.35;
+/// Timing misfit each side must stay under at its own speed.
+const SIDE_MISFIT: f64 = 0.08;
+
+/// Where to split a clip into overs: midpoints (stream time) of pauses
+/// that are long (`LONG_PAUSE_S` and `LONG_PAUSE_WORDS` word gaps), or at
+/// least `OVER_PAUSE_S` with the speed on either side (the timing estimate
+/// of up to 40 marks each side, within the current over) differing by
+/// `SPEED_CHANGE` or more. Both sides need `OVER_MIN_MARKS` marks.
+pub fn over_splits(a: &Analysis, prior: Option<&SpeedPrior>) -> Vec<f64> {
+    over_splits_min(a, prior, OVER_MIN_MARKS)
+}
+
+/// `over_splits` with `min_marks` marks needed after a split (the stream
+/// re-times a new over sooner).
+pub fn over_splits_min(a: &Analysis, prior: Option<&SpeedPrior>, min_marks: usize) -> Vec<f64> {
+    let ev = &a.events;
+    let marks_before: Vec<usize> = ev
+        .iter()
+        .scan(0usize, |n, e| {
+            let m = *n;
+            *n += e.on as usize;
+            Some(m)
+        })
+        .collect();
+    let total = ev.iter().filter(|e| e.on).count();
+    let mut out = vec![];
+    let mut seg_start = 0usize; // event index where the current over starts
+    let first = ev.iter().position(|e| e.on).unwrap_or(ev.len());
+    let last = ev.iter().rposition(|e| e.on).unwrap_or(0);
+    for i in first..last {
+        let e = &ev[i];
+        if e.on || e.dur_s < OVER_PAUSE_S {
+            continue;
+        }
+        let left_marks = marks_before[i] - marks_before[seg_start];
+        let right_marks = total - marks_before[i];
+        if left_marks < OVER_MIN_MARKS || right_marks < min_marks {
+            continue;
+        }
+        let long = e.dur_s >= LONG_PAUSE_S && e.dur_s >= LONG_PAUSE_WORDS * a.est.word_split_s;
+        let change = !long && {
+            // up to 40 marks either side, the left side within this over
+            let take = |range: &mut dyn Iterator<Item = usize>| {
+                let mut k = 0;
+                let mut end = i;
+                for j in range {
+                    end = j;
+                    k += ev[j].on as usize;
+                    if k >= 40 {
+                        break;
+                    }
+                }
+                end
+            };
+            let l0 = take(&mut (seg_start..i).rev());
+            let r1 = take(&mut (i + 1..ev.len()));
+            let (l, r) = (estimate_with(&ev[l0..i], prior), estimate_with(&ev[i + 1..=r1.max(i + 1).min(ev.len() - 1)], prior));
+            // both sides must look like clean Morse at their own speed
+            // (fades and noise also move a local estimate)
+            let (le, re) = (&ev[l0..i], &ev[i + 1..=r1.max(i + 1).min(ev.len() - 1)]);
+            l.zip(r).is_some_and(|(l, r)| {
+                let q = l.dit_s / r.dit_s;
+                (q >= SPEED_CHANGE || q <= 1.0 / SPEED_CHANGE) && fit_score(le, l.dit_s) < SIDE_MISFIT && fit_score(re, r.dit_s) < SIDE_MISFIT
+            })
+        };
+        if long || change {
+            out.push(e.start_s + 0.5 * e.dur_s);
+            seg_start = i + 1;
+        }
+    }
+    out
+}
+
+/// `bb` from stream time `t0` to `t1`.
+pub(crate) fn slice_bb(bb: &Baseband, t0: f64, t1: f64) -> Baseband {
+    let idx = |t: f64| (((t - bb.start_s) * bb.rate_hz).round().max(0.0) as usize).min(bb.values.len());
+    let (a, b) = (idx(t0), idx(t1));
+    Baseband { rate_hz: bb.rate_hz, start_s: bb.start_s + a as f64 / bb.rate_hz, values: bb.values[a..b].to_vec() }
+}
+
+/// `decode_carrier` with a speed prior (session priors). A clip with
+/// several overs at different speeds, or separated by long pauses
+/// (`over_splits`), is decoded over by over, each with its own timing.
 pub fn decode_carrier_with(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig, prior: Option<&SpeedPrior>) -> DecodeResult {
     let Some(a) = analyse_with(bb, cfg, None, false, prior) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
+    let splits = over_splits(&a, prior);
+    if splits.is_empty() {
+        return decode_analysed(bb, a, carrier, cfg);
+    }
+    let end = bb.start_s + bb.values.len() as f64 / bb.rate_hz;
+    let bounds: Vec<f64> = std::iter::once(bb.start_s).chain(splits).chain(std::iter::once(end)).collect();
+    let parts: Vec<(DecodeResult, f64)> = bounds
+        .windows(2)
+        .map(|w| {
+            let part = slice_bb(bb, w[0], w[1]);
+            let r = match analyse_with(&part, cfg, None, false, prior) {
+                Some(a) => decode_analysed(&part, a, carrier, cfg),
+                None => DecodeResult::no_signal(Some(carrier.peak_db)),
+            };
+            (r, w[1] - w[0])
+        })
+        .collect();
+    let joined = join_overs(parts, &a, carrier);
+    // the overs must fit their timing better than the clip did as a whole
+    if joined.timing_misfit.is_some_and(|m| m <= a.misfit) || a.misfit > cfg.max_misfit {
+        joined
+    } else {
+        decode_analysed(bb, a, carrier, cfg)
+    }
+}
+
+/// One result from the overs' results: texts joined by a space, the speed
+/// of the longest over that has one, misfit weighted by duration.
+fn join_overs(parts: Vec<(DecodeResult, f64)>, whole: &Analysis, carrier: Carrier) -> DecodeResult {
+    let mut out = DecodeResult { status: Status::NoSignal, carrier_hz: Some(carrier.freq_hz), snr_db: Some(carrier.peak_db), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
+    let (mut mis, mut mis_w, mut best_len) = (0.0f64, 0.0f64, 0.0f64);
+    for (r, len) in parts {
+        out.status = match (out.status, r.status) {
+            (Status::Ok, _) | (_, Status::Ok) => Status::Ok,
+            (Status::LowConfidence, _) | (_, Status::LowConfidence) => Status::LowConfidence,
+            _ => Status::NoSignal,
+        };
+        if let Some(m) = r.timing_misfit {
+            mis += m as f64 * len;
+            mis_w += len;
+        }
+        if r.wpm.is_some() && len > best_len {
+            best_len = len;
+            out.wpm = r.wpm;
+        }
+        if !r.text.is_empty() {
+            if !out.text.is_empty() {
+                out.text.push(' ');
+                out.raw.push(" ".into());
+                if let Some(s) = out.segments.last_mut() {
+                    s.text.push(' ');
+                }
+            }
+            out.text.push_str(&r.text);
+            out.raw.extend(r.raw);
+            out.segments.extend(r.segments);
+            out.tokens.extend(r.tokens);
+        }
+        for w in r.warnings {
+            if !out.warnings.contains(&w) {
+                out.warnings.push(w);
+            }
+        }
+    }
+    out.timing_misfit = if mis_w > 0.0 { Some((mis / mis_w) as f32) } else { Some(whole.misfit) };
+    if out.wpm.is_none() {
+        out.wpm = Some(whole.est.wpm);
+    }
+    out
+}
+
+/// Decode one over from its analysis.
+fn decode_analysed(bb: &Baseband, a: Analysis, carrier: Carrier, cfg: &DecoderConfig) -> DecodeResult {
     // the gate is tuned on the soft detector's evidence
     let gate = |a: &Analysis| if cfg.neural && cfg.soft_flips { non_morse(&Analysis { evidence: evidence_for(bb, &a.events, &a.det, &a.est), ..a.clone() }) } else { non_morse(a) };
     if cfg.non_morse_gate && gate(&a) {

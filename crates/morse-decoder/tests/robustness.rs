@@ -216,3 +216,29 @@ fn malformed_video_is_an_error_not_a_panic() {
         assert_eq!(r.result.status, Status::NoSignal, "{w}x{h}");
     }
 }
+
+/// Two overs on one carrier at 12 dB: `w1` then `w2` WPM.
+fn two_overs(w1: f32, w2: f32) -> (Pcm, String) {
+    let (t1, t2) = ("CQ CQ DE DL1ABC DL1ABC PSE K", "DL1ABC DE SM5XYZ GM UR RST 579 579 NAME LARS BK");
+    let mk = |t: &str, w: f32, seed: u64| {
+        let s = spans(t, TimingParams { wpm: w, ..Default::default() });
+        render_audio(&s, &ToneParams::default(), &ChannelParams { snr_db: Some(12.0), seed, ..Default::default() }, 8000, 0.5).unwrap()
+    };
+    let mut x = mk(t1, w1, 1);
+    x.extend(mk(t2, w2, 2));
+    (Pcm { sr: 8000, samples: x }, format!("{t1} {t2}"))
+}
+
+#[test]
+fn batch_retimes_each_over() {
+    for (w1, w2) in [(15.0, 30.0), (25.0, 12.0), (20.0, 26.0)] {
+        let (p, want) = two_overs(w1, w2);
+        let r = decode_pcm(&p, &DecoderConfig::default());
+        assert_eq!(r.status, Status::Ok, "{w1}->{w2}");
+        assert_eq!(r.text, want, "{w1}->{w2}");
+    }
+    // the stream re-times the new over too (a slower one only after a few
+    // of its marks: the first letters may still be read at the old speed)
+    let (p, want) = two_overs(15.0, 30.0);
+    assert_eq!(stream_text(&p, 160), want);
+}
