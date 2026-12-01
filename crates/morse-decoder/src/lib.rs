@@ -73,7 +73,7 @@ pub use video::{
 mod taps;
 pub use taps::{
     classify_medium, decode_pcm_as, decode_taps, detect_onsets, detect_onsets_min, label_onsets, medium_evidence, pair_onsets, tap_baseband, tap_marks, Medium, MediumEvidence,
-    MediumMode, Onset, TapLabel, ONSET_SIGMA, TAP_BANDS,
+    MediumMode, Onset, TapLabel, ONSET_SIGMA, STRONG_TAP, TAP_BANDS,
 };
 
 pub mod live;

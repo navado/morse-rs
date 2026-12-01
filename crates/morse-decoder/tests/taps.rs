@@ -202,3 +202,39 @@ fn m5_12db_regression() {
     let mean = total / cases.len() as f64;
     assert!(mean < 0.18, "mean CER {mean:.4} over {} cases", cases.len());
 }
+
+/// White noise through a brick-wall filter (`lo..=hi` Hz, `stop_db` outside).
+fn band_noise(seed: u64, secs: f64, lo: f64, hi: f64, stop_db: f64) -> Pcm {
+    use rustfft::{num_complex::Complex, FftPlanner};
+    let sr = 8000u32;
+    let n = (secs * sr as f64) as usize;
+    let mut st = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut uni = || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        (st >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut buf: Vec<Complex<f64>> = (0..n).map(|_| Complex::new((-2.0 * uni().max(1e-12).ln()).sqrt() * (2.0 * std::f64::consts::PI * uni()).cos(), 0.0)).collect();
+    let mut planner = FftPlanner::<f64>::new();
+    planner.plan_fft_forward(n).process(&mut buf);
+    let stop = 10f64.powf(stop_db / 20.0);
+    for (k, b) in buf.iter_mut().enumerate() {
+        let f = k.min(n - k) as f64 * sr as f64 / n as f64;
+        *b *= if (lo..=hi).contains(&f) { 1.0 } else { stop };
+    }
+    planner.plan_fft_inverse(n).process(&mut buf);
+    let rms = (buf.iter().map(|c| c.re * c.re).sum::<f64>() / n as f64).sqrt();
+    Pcm { sr, samples: buf.iter().map(|c| (0.1 * c.re / rms) as f32).collect() }
+}
+
+#[test]
+fn band_filtered_noise_is_not_taps() {
+    for (seed, (lo, hi, stop)) in [(400.0, 900.0, -60.0), (575.0, 825.0, -40.0), (300.0, 2700.0, -60.0), (400.0, 900.0, -30.0)].into_iter().enumerate() {
+        let p = band_noise(seed as u64 + 1, 60.0, lo, hi, stop);
+        assert_eq!(classify_medium(&p.samples, p.sr), Medium::Tone, "{lo}-{hi} Hz at {stop} dB");
+        assert_eq!(decode_pcm(&p, &DecoderConfig::default()).text, "", "{lo}-{hi} Hz at {stop} dB");
+        // forced through the tap front end: still no text
+        assert_eq!(morse_decoder::decode_taps(&p, &DecoderConfig::default()).text, "", "taps forced, {lo}-{hi} Hz at {stop} dB");
+    }
+}

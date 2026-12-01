@@ -773,6 +773,10 @@ type Reading = (Vec<(f64, f64)>, f64);
 fn tap_readings(pcm: &Pcm) -> (Vec<Reading>, f32) {
     let Some(det) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, None) else { return (vec![], 0.0) };
     let onsets = &det.onsets;
+    // no clicks clearly above the noise: stationary noise, not taps
+    if onsets.iter().filter(|o| o.strength >= STRONG_TAP && o.persistence < 0.25).count() < MIN_TRANSIENTS {
+        return (vec![], 0.0);
+    }
     let labels = label_onsets(onsets);
     let mut st: Vec<f32> = onsets.iter().zip(&labels).filter(|(_, l)| **l == TapLabel::Press).map(|(o, _)| o.strength).collect();
     let snr = 10.0 * median(&mut st).max(1.0).log10();
@@ -1126,6 +1130,9 @@ pub struct MediumEvidence {
     /// Of those, the ones whose energy is gone 12 ms later (persistence < 0.25)
     /// and that are spread over the spectrum (strongest bin < 60 % of the energy).
     pub transients: usize,
+    /// Transients at least `STRONG_TAP` times the detection level.
+    #[serde(default)]
+    pub strong_transients: usize,
 }
 
 /// A long-term peak this strong and narrow is a carrier.
@@ -1133,6 +1140,12 @@ const TONE_CONTRAST_DB: f32 = 15.0;
 const TONE_WIDTH_HZ: f32 = 50.0;
 /// Taps need at least this many broadband transients...
 const MIN_TRANSIENTS: usize = 12;
+/// ... at least this many times the detection level (16 noise sigmas).
+/// Key clicks stand clear of the noise (12 dB taps: median strength 2-3.6,
+/// 30-170 such clicks per clip); the flux peaks of stationary noise do
+/// not, even through a narrow receiver filter whose correlated bins make
+/// them heavy-tailed (400-900 Hz noise: at most 1.4, none at 2).
+pub const STRONG_TAP: f32 = 2.0;
 /// ...and they must be a good part of the onsets.
 const TRANSIENT_SHARE: f32 = 0.4;
 
@@ -1151,18 +1164,21 @@ pub fn medium_evidence(samples: &[f32], sr: u32) -> MediumEvidence {
     }
     let on = onsets_of(samples, sr, 1.0);
     ev.onsets = on.len();
-    ev.transients = on.iter().filter(|o| o.persistence < 0.25 && o.peak_share < 0.6).count();
+    let transient = |o: &&Onset| o.persistence < 0.25 && o.peak_share < 0.6;
+    ev.transients = on.iter().filter(transient).count();
+    ev.strong_transients = on.iter().filter(transient).filter(|o| o.strength >= STRONG_TAP).count();
     ev
 }
 
 /// Tone or taps: a strong, narrow long-term spectral peak is a tone;
 /// otherwise at least `MIN_TRANSIENTS` broadband onsets whose energy dies
-/// within 12 ms, and most onsets like that, are taps; anything else (noise,
+/// within 12 ms, at least `STRONG_TAP` times the detection level, and most
+/// onsets like that, are taps; anything else (noise, band-filtered noise,
 /// a drifting or fading tone) goes to the tone path.
 pub fn classify_medium(samples: &[f32], sr: u32) -> Medium {
     let ev = medium_evidence(samples, sr);
     let tonal = ev.peak_contrast_db >= TONE_CONTRAST_DB && ev.peak_width_hz <= TONE_WIDTH_HZ;
-    if !tonal && ev.transients >= MIN_TRANSIENTS && ev.transients as f32 >= TRANSIENT_SHARE * ev.onsets as f32 {
+    if !tonal && ev.strong_transients >= MIN_TRANSIENTS && ev.transients >= MIN_TRANSIENTS && ev.transients as f32 >= TRANSIENT_SHARE * ev.onsets as f32 {
         Medium::Taps
     } else {
         Medium::Tone
