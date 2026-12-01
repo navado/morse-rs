@@ -11,6 +11,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// Version of the binary interface: bumped when a function changes its
+// signature or meaning (additions keep it). Compare with
+// `morse_abi_version()` at run time.
+#define MORSE_ABI_VERSION 1
+
 // Streaming decoder handle (opaque).
 typedef struct MorseStream MorseStream;
 
@@ -20,6 +25,10 @@ extern "C" {
 
 // Library version, e.g. `"0.1.0"`. Static string: do not free.
 const char *morse_version(void);
+
+// Version of the binary interface this library implements
+// (`MORSE_ABI_VERSION` of its header).
+uint32_t morse_abi_version(void);
 
 // Description of the last failure on this thread, or NULL. Owned by the
 // library: valid until the next `morse_*` call on this thread.
@@ -35,9 +44,11 @@ void morse_string_free(char *s);
 // under `"decoder"`). Every key may be passed back, flat or nested.
 char *morse_default_config(void);
 
-// Batch-decode `n` mono samples at `sample_rate` Hz. Returns the result as
-// JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit","status"}`,
-// or NULL on error.
+// Batch-decode `n` mono samples at `sample_rate` Hz (1000..=384000). Returns
+// the result as JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit",
+// "status"}`, plus `"segments"` (alphabet per stretch, with several packs)
+// and `"tokens"` (recognised codes, with code packs) when not empty; NULL
+// on error.
 //
 // # Safety
 // `samples` points to `n` readable floats; `config_json` is NULL or a
@@ -54,9 +65,10 @@ char *morse_decode_pcm(const float *samples_ptr,
 // `path` is a NUL-terminated string; `config_json` NULL or NUL-terminated.
 char *morse_decode_file(const char *path, const char *config_json);
 
-// New streaming decoder for mono audio at `sample_rate` Hz. NULL on error.
-// Besides the decoder settings, the config accepts `"pin_hz"` to fix the
-// decoder to one carrier. Free with `morse_stream_free`.
+// New streaming decoder for mono audio at `sample_rate` Hz (1000..=384000).
+// NULL on error. Besides the decoder settings, the config accepts `"pin_hz"`
+// (between 0 and the Nyquist frequency) to fix the decoder to one carrier.
+// Free with `morse_stream_free`.
 //
 // # Safety
 // `config_json` is NULL or a NUL-terminated string.
@@ -69,7 +81,9 @@ struct MorseStream *morse_stream_new(uint32_t sample_rate, const char *config_js
 void morse_stream_free(struct MorseStream *s);
 
 // Feed `n` samples. Work happens here, on a fixed grid of stream time, so
-// the events do not depend on chunk sizes. Returns 0, or -1 on error.
+// the events do not depend on chunk sizes. Returns 0, or -1 on error. After
+// an internal error (a caught panic) the stream is poisoned: every later
+// call on it fails; free it.
 //
 // # Safety
 // `s` from `morse_stream_new`; `samples` points to `n` readable floats.
@@ -149,6 +163,22 @@ char *morse_decode_pcm_with_priors(const float *samples_ptr,
 // # Safety
 // `snapshot_json` is a NUL-terminated string.
 char *morse_priors_from_snapshot(const char *snapshot_json, double elapsed_s, double half_life_s);
+
+// Load a language pack from `len` bytes of an `.mpk` file (the
+// repository's `packs/`; only `en` is built in). Its id can then be named
+// in a config's `"packs"`, e.g. `{"packs":["en","ru"]}`. Returns
+// `{"id","name","lang","table"}` as JSON, or NULL on error. Loading the
+// same pack again is free.
+//
+// # Safety
+// `bytes` points to `len` readable bytes.
+char *morse_pack_load(const uint8_t *bytes, size_t len);
+
+// `morse_pack_load` from a file path.
+//
+// # Safety
+// `path` is a NUL-terminated string.
+char *morse_pack_load_file(const char *path);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -8,7 +8,11 @@
 //!   `morse_string_free`. `NULL` means failure; `morse_last_error` then
 //!   describes it (per thread, valid until the next call on that thread).
 //! - A `MorseStream` is not thread-safe; use one per thread or lock around it.
-//! - Panics never cross the boundary: they are reported as errors.
+//! - Panics never cross the boundary: they are reported as errors. A
+//!   stream whose call panicked is poisoned: every later call on it fails
+//!   (free it and create a new one). This needs unwinding, so build the
+//!   library with the `release` or `mobile` profile, not `lite`.
+//! - Sample rates: 1000..=384000 Hz. Numeric settings are range-checked.
 
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
@@ -16,9 +20,23 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use morse_decoder::StreamDecoder;
 
+/// Version of the binary interface: bumped when a function changes its
+/// signature or meaning (additions keep it). Compare with
+/// `morse_abi_version()` at run time.
+pub const MORSE_ABI_VERSION: u32 = 1;
+const _: () = assert!(MORSE_ABI_VERSION == morse_bind::ABI_VERSION);
+
 /// Streaming decoder handle (opaque).
 pub struct MorseStream {
     dec: StreamDecoder,
+    /// A call panicked: the decoder state may be inconsistent.
+    poisoned: bool,
+}
+
+impl MorseStream {
+    fn new(dec: StreamDecoder) -> *mut MorseStream {
+        Box::into_raw(Box::new(MorseStream { dec, poisoned: false }))
+    }
 }
 
 thread_local! {
@@ -36,19 +54,44 @@ fn clear_error() {
 
 /// Run `f`, turning errors and panics into `None` plus `morse_last_error`.
 fn guard<T>(f: impl FnOnce() -> Result<T, String>) -> Option<T> {
+    guard_panic(f).0
+}
+
+/// `guard`, also telling whether `f` panicked.
+fn guard_panic<T>(f: impl FnOnce() -> Result<T, String>) -> (Option<T>, bool) {
     clear_error();
     match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(Ok(v)) => Some(v),
+        Ok(Ok(v)) => (Some(v), false),
         Ok(Err(e)) => {
             set_error(e);
-            None
+            (None, false)
         }
         Err(p) => {
             let m = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown".into());
             set_error(format!("internal error (panic): {m}"));
-            None
+            (None, true)
         }
     }
+}
+
+/// Run `f` on a live stream; a panic poisons it.
+///
+/// # Safety
+/// `s` is NULL or a pointer from a `morse_stream_*` constructor, not freed.
+unsafe fn with_stream<T>(s: *mut MorseStream, f: impl FnOnce(&mut StreamDecoder) -> Result<T, String>) -> Option<T> {
+    let Some(st) = s.as_mut() else {
+        clear_error();
+        set_error("stream is NULL".into());
+        return None;
+    };
+    if st.poisoned {
+        clear_error();
+        set_error("stream is unusable after an internal error (panic); free it and create a new one".into());
+        return None;
+    }
+    let (r, panicked) = guard_panic(|| f(&mut st.dec));
+    st.poisoned |= panicked;
+    r
 }
 
 fn out(s: String) -> *mut c_char {
@@ -81,6 +124,13 @@ pub extern "C" fn morse_version() -> *const c_char {
     V.as_ptr().cast()
 }
 
+/// Version of the binary interface this library implements
+/// (`MORSE_ABI_VERSION` of its header).
+#[no_mangle]
+pub extern "C" fn morse_abi_version() -> u32 {
+    MORSE_ABI_VERSION
+}
+
 /// Description of the last failure on this thread, or NULL. Owned by the
 /// library: valid until the next `morse_*` call on this thread.
 #[no_mangle]
@@ -106,9 +156,11 @@ pub extern "C" fn morse_default_config() -> *mut c_char {
     out(morse_bind::default_config_json())
 }
 
-/// Batch-decode `n` mono samples at `sample_rate` Hz. Returns the result as
-/// JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit","status"}`,
-/// or NULL on error.
+/// Batch-decode `n` mono samples at `sample_rate` Hz (1000..=384000). Returns
+/// the result as JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit",
+/// "status"}`, plus `"segments"` (alphabet per stretch, with several packs)
+/// and `"tokens"` (recognised codes, with code packs) when not empty; NULL
+/// on error.
 ///
 /// # Safety
 /// `samples` points to `n` readable floats; `config_json` is NULL or a
@@ -138,9 +190,10 @@ pub unsafe extern "C" fn morse_decode_file(path: *const c_char, config_json: *co
     .map_or(std::ptr::null_mut(), out)
 }
 
-/// New streaming decoder for mono audio at `sample_rate` Hz. NULL on error.
-/// Besides the decoder settings, the config accepts `"pin_hz"` to fix the
-/// decoder to one carrier. Free with `morse_stream_free`.
+/// New streaming decoder for mono audio at `sample_rate` Hz (1000..=384000).
+/// NULL on error. Besides the decoder settings, the config accepts `"pin_hz"`
+/// (between 0 and the Nyquist frequency) to fix the decoder to one carrier.
+/// Free with `morse_stream_free`.
 ///
 /// # Safety
 /// `config_json` is NULL or a NUL-terminated string.
@@ -148,7 +201,7 @@ pub unsafe extern "C" fn morse_decode_file(path: *const c_char, config_json: *co
 pub unsafe extern "C" fn morse_stream_new(sample_rate: u32, config_json: *const c_char) -> *mut MorseStream {
     guard(|| {
         let cfg = opt_str(config_json, "config")?;
-        morse_bind::new_stream(sample_rate, cfg).map(|dec| Box::into_raw(Box::new(MorseStream { dec })))
+        morse_bind::new_stream(sample_rate, cfg).map(MorseStream::new)
     })
     .unwrap_or(std::ptr::null_mut())
 }
@@ -165,25 +218,26 @@ pub unsafe extern "C" fn morse_stream_free(s: *mut MorseStream) {
 }
 
 /// Feed `n` samples. Work happens here, on a fixed grid of stream time, so
-/// the events do not depend on chunk sizes. Returns 0, or -1 on error.
+/// the events do not depend on chunk sizes. Returns 0, or -1 on error. After
+/// an internal error (a caught panic) the stream is poisoned: every later
+/// call on it fails; free it.
 ///
 /// # Safety
 /// `s` from `morse_stream_new`; `samples` points to `n` readable floats.
 #[no_mangle]
 pub unsafe extern "C" fn morse_stream_push(s: *mut MorseStream, samples_ptr: *const f32, n: usize) -> i32 {
-    guard(|| {
-        let s = s.as_mut().ok_or("stream is NULL")?;
-        s.dec.push(samples(samples_ptr, n)?);
+    with_stream(s, |d| {
+        d.push(samples(samples_ptr, n)?);
         Ok(())
     })
     .map_or(-1, |_| 0)
 }
 
-fn events(s: *mut MorseStream, flush: bool) -> *mut c_char {
-    guard(|| {
-        // SAFETY: callers pass a pointer from `morse_stream_new` (or NULL).
-        let s = unsafe { s.as_mut() }.ok_or("stream is NULL")?;
-        let ev = if flush { s.dec.flush() } else { s.dec.poll() };
+/// # Safety
+/// As `with_stream`.
+unsafe fn events(s: *mut MorseStream, flush: bool) -> *mut c_char {
+    with_stream(s, |d| {
+        let ev = if flush { d.flush() } else { d.poll() };
         Ok(morse_bind::to_json(&ev))
     })
     .map_or(std::ptr::null_mut(), out)
@@ -219,11 +273,11 @@ pub unsafe extern "C" fn morse_stream_flush(s: *mut MorseStream) -> *mut c_char 
 /// `s` from `morse_stream_new`.
 #[no_mangle]
 pub unsafe extern "C" fn morse_stream_text(s: *const MorseStream) -> *mut c_char {
-    guard(|| s.as_ref().map(|s| s.dec.text()).ok_or_else(|| "stream is NULL".to_string())).map_or(std::ptr::null_mut(), out)
+    with_stream(s.cast_mut(), |d| Ok(d.text())).map_or(std::ptr::null_mut(), out)
 }
 
 fn new_handle(f: impl FnOnce() -> Result<StreamDecoder, String>) -> *mut MorseStream {
-    guard(|| f().map(|dec| Box::into_raw(Box::new(MorseStream { dec })))).unwrap_or(std::ptr::null_mut())
+    guard(|| f().map(MorseStream::new)).unwrap_or(std::ptr::null_mut())
 }
 
 /// New streaming decoder starting from manual priors, a JSON object:
@@ -261,7 +315,7 @@ pub unsafe extern "C" fn morse_stream_resume(sample_rate: u32, config_json: *con
 /// `s` from `morse_stream_new` (or `_with_priors` / `_resume`).
 #[no_mangle]
 pub unsafe extern "C" fn morse_stream_snapshot(s: *const MorseStream, include_text: i32) -> *mut c_char {
-    guard(|| s.as_ref().map(|s| morse_bind::snapshot_json(&s.dec, include_text != 0)).ok_or_else(|| "stream is NULL".to_string())).map_or(std::ptr::null_mut(), out)
+    with_stream(s.cast_mut(), |d| Ok(morse_bind::snapshot_json(d, include_text != 0))).map_or(std::ptr::null_mut(), out)
 }
 
 /// `morse_decode_pcm` with manual priors (JSON as in
@@ -290,6 +344,38 @@ pub unsafe extern "C" fn morse_priors_from_snapshot(snapshot_json: *const c_char
     guard(|| {
         let snap = opt_str(snapshot_json, "snapshot")?.ok_or("snapshot is NULL")?;
         morse_bind::priors_from_snapshot(snap, (elapsed_s >= 0.0).then_some(elapsed_s), (half_life_s > 0.0).then_some(half_life_s))
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
+/// Load a language pack from `len` bytes of an `.mpk` file (the
+/// repository's `packs/`; only `en` is built in). Its id can then be named
+/// in a config's `"packs"`, e.g. `{"packs":["en","ru"]}`. Returns
+/// `{"id","name","lang","table"}` as JSON, or NULL on error. Loading the
+/// same pack again is free.
+///
+/// # Safety
+/// `bytes` points to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn morse_pack_load(bytes: *const u8, len: usize) -> *mut c_char {
+    guard(|| {
+        if bytes.is_null() {
+            return Err("pack bytes are NULL".into());
+        }
+        morse_bind::load_pack(std::slice::from_raw_parts(bytes, len)).map(|p| morse_bind::to_json(&p))
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
+/// `morse_pack_load` from a file path.
+///
+/// # Safety
+/// `path` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn morse_pack_load_file(path: *const c_char) -> *mut c_char {
+    guard(|| {
+        let p = opt_str(path, "path")?.ok_or("path is NULL")?;
+        morse_bind::load_pack_file(p).map(|p| morse_bind::to_json(&p))
     })
     .map_or(std::ptr::null_mut(), out)
 }
@@ -348,8 +434,46 @@ mod tests {
     }
 
     #[test]
+    fn panics_poison_the_stream() {
+        unsafe {
+            let s = morse_stream_new(8000, std::ptr::null());
+            assert!(!s.is_null());
+            let x = [0.0f32; 800];
+            assert_eq!(morse_stream_push(s, x.as_ptr(), x.len()), 0);
+            assert!(with_stream::<()>(s, |_| panic!("boom")).is_none());
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("boom"));
+            assert_eq!(morse_stream_push(s, x.as_ptr(), x.len()), -1);
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("unusable"));
+            assert!(morse_stream_poll(s).is_null());
+            assert!(morse_stream_text(s).is_null());
+            assert!(morse_stream_snapshot(s, 1).is_null());
+            morse_stream_free(s);
+        }
+    }
+
+    #[test]
+    fn packs_load() {
+        unsafe {
+            let b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/ru.mpk")).unwrap();
+            let j = take(morse_pack_load(b.as_ptr(), b.len()));
+            assert!(j.contains("\"id\":\"ru\""), "{j}");
+            assert!(morse_pack_load(b.as_ptr(), 37).is_null());
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("invalid pack"));
+            let p = CString::new("/nonexistent.mpk").unwrap();
+            assert!(morse_pack_load_file(p.as_ptr()).is_null());
+            let s = morse_stream_new(8000, c"{\"packs\":[\"en\",\"ru\"]}".as_ptr());
+            assert!(!s.is_null());
+            morse_stream_free(s);
+            let x = morse_bind::fixtures::render_text(morse_bind::fixtures::RU_TEXT, "cyrillic-ru", 20.0, 8000).unwrap();
+            let r = take(morse_decode_pcm(x.as_ptr(), x.len(), 8000, c"{\"packs\":[\"ru\"]}".as_ptr()));
+            assert!(r.contains(&format!("\"text\":\"{}\"", morse_bind::fixtures::RU_TEXT)), "{r}");
+        }
+    }
+
+    #[test]
     fn version_and_defaults() {
         unsafe {
+            assert_eq!(morse_abi_version(), MORSE_ABI_VERSION);
             assert_eq!(CStr::from_ptr(morse_version()).to_str().unwrap(), env!("CARGO_PKG_VERSION"));
             assert!(take(morse_default_config()).contains("\"decoder\""));
         }

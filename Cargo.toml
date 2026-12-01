@@ -33,14 +33,22 @@ ciborium = { version = "0.2", default-features = false, features = ["std"] }
 lto = "thin"
 codegen-units = 1
 
-# Small builds for the browser and phones: `--profile lite` (see
-# scripts/build-bindings.sh). Size over speed, panics abort.
+# Small WebAssembly build: `--profile lite` (see scripts/build-bindings.sh).
+# Size over speed, panics abort. WebAssembly-only: a wasm panic is a trap
+# either way, but in a native library abort would take the host app down
+# where the C, Python and UniFFI layers otherwise catch the panic.
 [profile.lite]
 inherits = "release"
 opt-level = "z"
 lto = "fat"
 panic = "abort"
 strip = true
+
+# Small native libraries (phones: UniFFI, C): `--profile mobile`. As lite,
+# but panics unwind so the bindings can catch them and report errors.
+[profile.mobile]
+inherits = "lite"
+panic = "unwind"
 
 [profile.dev]
 opt-level = 1
