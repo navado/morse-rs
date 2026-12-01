@@ -7,6 +7,8 @@ use morse_decoder::{read_wav, DecoderConfig, MediumMode, StreamConfig, StreamDec
 
 #[path = "../cli/media.rs"]
 mod media;
+#[path = "../cli/listen.rs"]
+mod listen;
 
 /// Morse decoder.
 #[derive(Parser)]
@@ -40,6 +42,37 @@ enum Cmd {
         /// Chunk size pushed between polls, milliseconds.
         #[arg(long, default_value_t = 20)]
         chunk_ms: u32,
+    },
+    /// Live decoding with a rolling window and background re-decode: the
+    /// default microphone (builds with `--features capture`), or a WAV file
+    /// through the same live path. Prints partial and final text (or every
+    /// session event as a JSON line with --json). Enter re-decodes the
+    /// window; Ctrl-D stops.
+    Listen {
+        /// Read this WAV file instead of the microphone.
+        #[arg(long)]
+        wav: Option<PathBuf>,
+        /// Pace the file in real time (see --speed).
+        #[arg(long)]
+        realtime: bool,
+        /// With --realtime: play the file at this multiple of real time.
+        #[arg(long, default_value_t = 1.0)]
+        speed: f64,
+        /// File chunk size, milliseconds.
+        #[arg(long, default_value_t = 20)]
+        chunk_ms: u32,
+        /// One JSON object per event, then {"kind":"done","text":...}.
+        #[arg(long)]
+        json: bool,
+        /// Live decoder only (no window re-decode).
+        #[arg(long)]
+        no_redecode: bool,
+        /// Rolling window, seconds; older text is final.
+        #[arg(long, default_value_t = 30.0)]
+        window: f64,
+        /// Stop after this many seconds of audio.
+        #[arg(long)]
+        seconds: Option<f64>,
     },
 }
 
@@ -81,6 +114,9 @@ fn main() -> Result<()> {
             }
             emit(n as f64 / pcm.sr as f64, d.flush())?;
             eprintln!("{}", d.final_text());
+        }
+        Cmd::Listen { wav, realtime, speed, chunk_ms, json, no_redecode, window, seconds } => {
+            listen::run(listen::ListenOpts { wav, realtime, speed, chunk_ms, json, no_redecode, window_s: window, seconds })?;
         }
     }
     Ok(())
