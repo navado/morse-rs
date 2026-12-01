@@ -152,3 +152,52 @@ Reports: `out/m1-m4rev*.md`, `out/heldout-m4rev-{lat,thr}.md`, `out/real-m4rev-{
 
 - **Jitter target.** The reviewer argues that "under 1 % CER at jitter ≤ 25 %" cannot be met as the target is defined. Jitter is independent Gaussian noise proportional to element length, so at 25 % the dit and dah (and element and character gap) distributions overlap. That alone gives about 10 % character error, even for a perfect classifier without context. Held-out CER at jitter 0.25 and ≥ 6 dB is 5–11 % for English and ham, and 12–17 % for random groups. Should the target be restated, for example as jitter ≤ 15 %, or as a jitter model closer to real fists?
 - **0 dB.** On the reviewer's held-out set the lattice was 3–11 pp worse than thresholds at 0 dB. On the new held-out set it is 0.7 pp worse in CER (34.0 vs 33.3 %) and 5 pp better in WER. Per-class spread (sigma) gave mixed results in the review and was not adopted. Left open.
+
+---
+
+## M4 completion (1 Dec 2026)
+
+Tasks 2, 3 and 6 finished, plus a second try at gating non-Morse keying. Tuning used the held-out synthetic set (`morse-heldout`) and synthetic channel sweeps; M1 and the real recordings were only checked.
+
+### What changed
+
+- **Task 2 (channeliser).** Per-channel drift tracking: an incremental frequency estimate on the 1 kHz baseband (0.5 s frames, peak within 3 Hz of the previous estimate, step ≤ 1 Hz per 0.128 s, continued at the recent rate through pauses, smoothed over 2 s). A channel is re-mixed along its track when the track moves ≥ 2 Hz and was seen in ≥ 25 % of frames. `decode_pcm_channels(pcm, cfg) -> Vec<ChannelResult>` (`Channel { id, freq_hz, snr_db, freq_range_hz }`); channels whose tracks converge on one drifting carrier are decoded once. Streaming re-centres its mixer on the carrier of the last second, at most once a second. Tests: two stations 125 Hz apart at 0 and −20 dB both exact; 2 Hz/s over 60 s at 12 dB 0 % CER (without tracking > 20 %); `TopN { n: 2 }` returns the two strongest.
+- **Task 3 (soft detector).** `soft_detect` gives per-sample P(key down): noise from a running 20th percentile (Rayleigh), mark level from a running 85th percentile over about 4 dits (3 characters was too slow for 0.5 Hz QSB: 31 % vs 22 % CER at 12 dB), held through pauses; Rician/Rayleigh likelihood; peaks above 1.5× the mark level clipped. `detect_soft` thresholds at P = 0.5 with amplitude hysteresis (same event contract; `detect` itself is unchanged). The lattice takes per-event soft evidence and may read a short event as its opposite for `flip_base` (−3 nats) plus the evidence against the flip (`decode_lattice_soft`).
+  - Adoption on held-out: **evidence flips adopted** (≥ 3 dB 4.66 → 4.53 %, 0 dB 34.00 → 31.86 %). **The soft detector as the default S2 was rejected** (≥ 3 dB 4.94 %, 0 dB 40.7 % with a 4-dit window; 4.93 / 39.2 % with 30 dits). It stays behind `DecoderConfig::soft`, and `soft_auto` (on) uses it only when the clip fades (mark-level spread ≥ 5 dB at mark/noise ≥ 4.5; held-out clips never pass), as a third candidate next to the global and adaptive thresholds, chosen by timing fit. Held-out is unchanged by `soft_auto`.
+  - QSB 15 dB at 0.5 Hz: 0 % at 20 dB (the old adaptive threshold failed at 44 % even at 30 dB), 24–30 % at 12 dB. **Target (< 1 % at 12 dB) not met**: the troughs reach about −3 dB SNR for a quarter of the time. Impulses at 2/s: no extra characters (test).
+- **Task 6 (streaming).** A full analysis of the history (speed, detector levels, duration model) runs every 2 s, while the model is cold, and at the end; each 50 ms hop re-reads only the tail since the last final plus 20 dits, from a cached envelope that recomputes only what new input can change. `merge_glitches` became O(n log n) and the adaptive detector walks its levels. A segment is final only when the beam's top hypotheses within 6 nats agree on it (cut back to a word break) and the speed held across two full analyses. A cold speed search checks the warm one for the first 20 s and every third full analysis (a 60 WPM noise reading no longer sticks). Before its first final (≤ 10 s) a lock moves to a carrier that became 3 dB stronger (the first carrier heard was often the QRM). `examples/stream_speed` measures speed; the bench clip got a 0.5 s lead (its first mark was cut).
+- **M4 matrix.** `datasets/m4-matrix.json` (morse-synth now takes named `conditions`): 5/12/20/30 WPM × 12/6/0 dB × jitter 0/0.15 × QSB (14 dB, 0.3 Hz), QRM (three stations 100–250 Hz away, −3/−6/−10 dB), drift 1.5 Hz/s, impulses 2/s, mixed = 120 cases, 90 min. M1 cases generate unchanged. `tests/acceptance_m4.rs` runs 30 of them (12 and 20 WPM, jitter 0.15) in about 15 s.
+- **Non-Morse gate (retry).** Among marks the soft detector is sure of, the share between the dit and dah classes (1.7–2.3 dit means) or beyond 4.2: not Morse at ≥ 0.25, or ≥ 0.12 with timing misfit ≥ 0.11 (Morse with 25 % jitter reached 0.18 and misfit 0.093 on held-out ≥ 3 dB). Streaming needs 40 sure marks for a verdict, keeps "not Morse" for the lock, and finalises nothing (not even by age) before two Morse verdicts or 24 s.
+
+### Before / after
+
+| | 30 Nov (lattice now) | 1 Dec |
+|---|---|---|
+| M1 mean CER, batch (108 cases) | 28.11 % | 28.31 % |
+| M1 mean CER, stream | 30.56 % | 27.64 % |
+| M1 ≥ 6 dB, jitter ≤ 0.15 (batch) | 0.26 % | 0.56 % |
+| Held-out CER ≥ 3 dB, batch / stream | 4.66 % / – | 4.52 % / 4.55 % |
+| Held-out jitter 0.25, ≥ 3 dB | 11.68 % | 11.60 % |
+| Held-out 0 dB CER (WER), batch | 34.00 % (60.4 %) | 31.94 % (58.1 %) |
+| Held-out 0 dB, stream | – | 30.52 % |
+| Held-out random groups ≥ 3 dB | 6.05 % | 6.13 % |
+| Non-Morse chars/min batch: noise, steady, fading, random telegraph, 45-baud OOK | 0, 0, 0, 260, 347 | 0, 0, 0, 0, 135 |
+| Same, streaming | 0, 0, 9.2, 247, 345 | 0, 0, 6.4, 60, 247 |
+| Streaming speed (10 ms chunks) | 39× real time | 200–280× (shared machine, load 8–50) |
+| Latency after the letter gap (test, max) | ≤ 200 ms | 10 ms (p50 −70 ms) |
+| M4 matrix CER, batch / stream | – | 15.47 % / 15.08 % |
+| M4 ≥ 6 dB, jitter ≤ 0.15: without QSB / QSB | – | 0.66 % / 27.9 % (stream 0.78 / 31.8 %) |
+| M4 0 dB, 5–30 WPM: all / without QSB and mixed | – | 34.2 % / 7.3 % |
+| Real: confirmed in passband | 168 | 171 |
+| Real: unconfirmed (per min) | 215 (6.67) | 232 (7.20) |
+
+Reports: `out/m4base/*` (before), `out/m4f/final-*` (after).
+
+### Not met, and why
+
+- **< 1 % at ≥ 6 dB, jitter ≤ 15 %**: met without fading (M4 0.66 %, held-out jitter 0.15 ≥ 3 dB 1.17 %, M1 0.56 %); not with 14–15 dB QSB (28 %). Deep fades at 6–12 dB put the troughs near or below 0 dB.
+- **< 5 % at 0 dB, 5–30 WPM**: not met (held-out 31.9 %, M4 34 %; without fading M4 7.3 %).
+- **QSB 15 dB at 0.5 Hz < 1 % at 12 dB**: 24–30 %; 0 % from 18–20 dB.
+- **Non-Morse ≈ 0 chars/min**: met for random telegraph in batch; 45-baud OOK still 135 chars/min in batch (one of five clips reads as 2-bit "dits") and streaming leaks 60 / 247 chars/min. Held-out ≥ 3 dB changed by −0.01 pp (target ≤ 0.1 pp met). Tried and dropped: the verdict from 20 marks in streaming with no hold (172 / 278 chars/min); counting long marks as sure (0 dB CER +9 pp).
+- **Streaming accuracy within 0.5 pp of batch on M1**: met (27.64 vs 28.31 %). The open "6 dB / jitter 15 % +1.3 pp" item: M1 6 dB is now 9.86 % stream vs 9.18 % batch (jitter 0.3 included); at jitter ≤ 0.15 stream is lower (0.40 vs 0.56 %).
+- **Real data**: in-passband up 3, unconfirmed up 17 (6.67 → 7.20 per min). Toggling during the work pointed at `soft_auto` for the extra tokens (with it off then: 167 / 212). It is kept because synthetic QSB gains are large; real fades with AGC'd WebSDR audio are the open question.
