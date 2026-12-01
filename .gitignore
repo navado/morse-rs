@@ -13,3 +13,4 @@
 /bindings/wasm/morse.wasm
 /bindings/uniffi/out/
 __pycache__/
+*.pyc

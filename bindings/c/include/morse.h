@@ -99,6 +99,57 @@ char *morse_stream_flush(struct MorseStream *s);
 // `s` from `morse_stream_new`.
 char *morse_stream_text(const struct MorseStream *s);
 
+// New streaming decoder starting from manual priors, a JSON object:
+// `{"wpm","carrier_hz","alphabet","packs","polarity","front_end","weight"}`
+// (all optional; `alphabet` is a pack id, table id or script such as
+// `"cyrillic"`). NULL priors: as `morse_stream_new`. NULL on error.
+//
+// # Safety
+// `config_json` and `priors_json` are NULL or NUL-terminated strings.
+struct MorseStream *morse_stream_new_with_priors(uint32_t sample_rate,
+                                                 const char *config_json,
+                                                 const char *priors_json);
+
+// New streaming decoder resuming a snapshot (JSON from
+// `morse_stream_snapshot`, any supported version). Its beliefs fade with
+// the time since it was taken, half-life `half_life_s` (<= 0: default
+// 600 s). An unknown (newer) version is an error. NULL on error.
+//
+// # Safety
+// `config_json` is NULL or NUL-terminated; `snapshot_json` NUL-terminated.
+struct MorseStream *morse_stream_resume(uint32_t sample_rate,
+                                        const char *config_json,
+                                        const char *snapshot_json,
+                                        double half_life_s);
+
+// What the decoder has learned (carrier, speed, levels, alphabets), as a
+// versioned JSON snapshot; not the audio. `include_text` 0 leaves the last
+// decoded characters out. NULL on error.
+//
+// # Safety
+// `s` from `morse_stream_new` (or `_with_priors` / `_resume`).
+char *morse_stream_snapshot(const struct MorseStream *s, int32_t include_text);
+
+// `morse_decode_pcm` with manual priors (JSON as in
+// `morse_stream_new_with_priors`).
+//
+// # Safety
+// `samples` points to `n` readable floats; the strings are NULL or
+// NUL-terminated.
+char *morse_decode_pcm_with_priors(const float *samples_ptr,
+                                   size_t n,
+                                   uint32_t sample_rate,
+                                   const char *config_json,
+                                   const char *priors_json);
+
+// The priors a snapshot gives `elapsed_s` after it was taken (< 0: by
+// the wall clock), half-life `half_life_s` (<= 0: default), as JSON for
+// `morse_decode_pcm_with_priors`. NULL on error.
+//
+// # Safety
+// `snapshot_json` is a NUL-terminated string.
+char *morse_priors_from_snapshot(const char *snapshot_json, double elapsed_s, double half_life_s);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

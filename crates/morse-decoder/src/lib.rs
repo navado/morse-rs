@@ -53,6 +53,15 @@ pub use prior::{sym, sym_of, Prior, SYMBOLS};
 mod stream;
 pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
 
+mod session;
+pub use pipeline::{analyse_with, decode_carrier_with};
+pub use session::{
+    config_hash, decay, decode_pcm_with_priors, migrate, migrate_with, now_unix_ms, resolve_alphabet,
+    AlphabetBelief, ChannelBelief, DetectorBelief, FrontEnd, Priors, SessionError, SessionHeader,
+    SessionState, SnapshotOptions, TimingBelief, DEFAULT_HALF_LIFE_S, SESSION_MAGIC, SESSION_VERSION,
+};
+pub use timing::{estimate_with, SpeedPrior};
+
 mod channels;
 pub use channels::{
     decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult,

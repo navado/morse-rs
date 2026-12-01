@@ -78,6 +78,29 @@ fn c_example_decodes_wav_and_stream() {
 }
 
 #[test]
+fn c_session_snapshot_resume_priors() {
+    if !cc_available() {
+        eprintln!("cc not found: skipped");
+        return;
+    }
+    let exe = tmp().join("session");
+    compile(&crate_dir().join("tests/session.c"), &exe);
+    let f = &fixtures()[0];
+    let o = Command::new(&exe).arg(&f.f32_path).arg(f.sr.to_string()).output().unwrap();
+    let s = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{s}\n{}", String::from_utf8_lossy(&o.stderr));
+    let line = |k: &str| s.lines().find_map(|l| l.strip_prefix(&format!("{k}\t"))).unwrap_or_else(|| panic!("no {k} line in {s}")).to_string();
+    for k in ["cold", "resumed", "manual"] {
+        assert_eq!(line(k), f.text, "{k}");
+    }
+    let snap = line("snapshot");
+    assert!(snap.starts_with(r#"{"version":1,"#), "{snap}");
+    assert!(snap.contains(r#""carrier_hz":"#) && snap.contains(r#""wpm":"#), "{snap}");
+    assert!(line("batch").contains(&format!("\"text\":\"{}\"", f.text)));
+    assert!(line("error").contains("newer"));
+}
+
+#[test]
 fn c_stream_latency_within_200ms() {
     if !cc_available() {
         eprintln!("cc not found: skipped");

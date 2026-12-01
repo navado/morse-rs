@@ -83,6 +83,19 @@ Done; details in `2026-12-01-m11-code-packs.md`.
 - **Off by default**: English CER at 0 dB rises 0.44 pp and random groups 0.12–0.18 pp (stream, and on the tuning seed). The default path is unchanged (4.52 / 4.55 %).
 - **Real check**: 171 → 173 confirmed, 7.20 → 7.41 unconfirmed/min.
 
+
+## Phase 6 (M10) results
+
+Done; details in `2026-12-01-m10-session-state.md`.
+
+- **What it adds**: a versioned `SessionState` (JSON, or binary `MSES`+CBOR) with a migration chain and v1 fixtures; snapshot, resume and manual `Priors`; staleness decay with a configurable half-life (default 600 s); all bindings and the CLI (`morse stream --snapshot/--resume/--wpm/--carrier`).
+- **Benefit, 16 cases per cell**:
+  - Carrier and speed are right sooner (12 dB: 0.36 → 0.16 s; 0 dB: 0.80 → 0.30 s).
+  - The first character shows no sooner: the cold decoder already re-decodes its 10 s buffer.
+  - A station 3 dB weaker than its neighbour is kept: batch CER 106–136 % → 0–23 %, stream → 9–18 %.
+- **Wrong priors** are outvoted in about 1.2–2 s (speed ×2 or ×0.5, carrier +300 Hz). A 2 h old snapshot is ignored.
+- **Default path unchanged**: M1 28.31 % batch and 27.64 % stream with identical hypotheses; held-out reports byte-identical.
+
 ## Phase 9 (M12) results
 
 Done; details in `2026-12-01-m12-neural.md`.

@@ -130,6 +130,20 @@ pub fn decode_file(path: String, config_json: Option<String>) -> Result<DecodeRe
     morse_bind::decode_path(&path, config_json.as_deref()).map(|r| result_from(to_value(&r))).map_err(|msg| MorseError::Io { msg })
 }
 
+/// Batch-decode mono PCM with manual priors (JSON object: `wpm`,
+/// `carrier_hz`, `alphabet`, `packs`, `polarity`, `front_end`, `weight`).
+#[uniffi::export]
+pub fn decode_pcm_with_priors(samples: Vec<f32>, sample_rate: u32, config_json: Option<String>, priors_json: Option<String>) -> Result<DecodeResult, MorseError> {
+    morse_bind::decode_samples_with_priors(samples, sample_rate, config_json.as_deref(), priors_json.as_deref()).map(|r| result_from(to_value(&r))).map_err(config_err)
+}
+
+/// Priors (JSON) a snapshot gives `elapsed_s` after it was taken (`None`:
+/// by the wall clock), half-life `half_life_s` (`None`: 600 s).
+#[uniffi::export]
+pub fn priors_from_snapshot(snapshot_json: String, elapsed_s: Option<f64>, half_life_s: Option<f64>) -> Result<String, MorseError> {
+    morse_bind::priors_from_snapshot(&snapshot_json, elapsed_s, half_life_s).map_err(config_err)
+}
+
 /// Streaming decoder. Thread-safe (calls are serialised); feed it from one
 /// audio thread for meaningful stream time.
 #[derive(uniffi::Object)]
@@ -151,6 +165,27 @@ impl StreamDecoder {
     pub fn new(sample_rate: u32, config_json: Option<String>) -> Result<Arc<Self>, MorseError> {
         let d = morse_bind::new_stream(sample_rate, config_json.as_deref()).map_err(config_err)?;
         Ok(Arc::new(Self { inner: Mutex::new(d) }))
+    }
+
+    /// A decoder starting from manual priors (JSON, see `decode_pcm_with_priors`).
+    #[uniffi::constructor]
+    pub fn with_priors(sample_rate: u32, config_json: Option<String>, priors_json: Option<String>) -> Result<Arc<Self>, MorseError> {
+        let d = morse_bind::new_stream_with_priors(sample_rate, config_json.as_deref(), priors_json.as_deref()).map_err(config_err)?;
+        Ok(Arc::new(Self { inner: Mutex::new(d) }))
+    }
+
+    /// A decoder resuming a JSON snapshot; its beliefs fade with the time
+    /// since it was taken (half-life `half_life_s`, `None`: 600 s).
+    #[uniffi::constructor]
+    pub fn resume(sample_rate: u32, config_json: Option<String>, snapshot_json: String, half_life_s: Option<f64>) -> Result<Arc<Self>, MorseError> {
+        let d = morse_bind::resume_stream(sample_rate, config_json.as_deref(), &snapshot_json, half_life_s).map_err(config_err)?;
+        Ok(Arc::new(Self { inner: Mutex::new(d) }))
+    }
+
+    /// What the decoder has learned, as a versioned JSON snapshot (no
+    /// audio); `text_context: false` leaves the decoded characters out.
+    pub fn snapshot(&self, text_context: bool) -> String {
+        self.with(|d| morse_bind::snapshot_json(d, text_context))
     }
 
     /// Feed samples; returns the events since the last call.
@@ -187,6 +222,19 @@ mod tests {
         let r = decode_pcm(vec![0.0; 8000], 8000, None).unwrap();
         assert_eq!(r.status, "no_signal");
         assert!(StreamDecoder::new(0, None).is_err());
+    }
+
+    #[test]
+    fn session_state() {
+        let d = StreamDecoder::with_priors(8000, None, Some(r#"{"wpm":24,"carrier_hz":800}"#.into())).unwrap();
+        let snap = d.snapshot(true);
+        assert!(snap.contains("\"carrier_hz\":800"), "{snap}");
+        assert!(StreamDecoder::resume(8000, None, snap.clone(), Some(120.0)).is_ok());
+        assert!(matches!(StreamDecoder::resume(8000, None, "{}".into(), None), Err(MorseError::Config { .. })));
+        let p = priors_from_snapshot(snap, Some(0.0), None).unwrap();
+        assert!(p.contains("\"wpm\":24"), "{p}");
+        assert_eq!(decode_pcm_with_priors(vec![0.0; 8000], 8000, None, Some(p)).unwrap().status, "no_signal");
+        assert!(StreamDecoder::with_priors(8000, None, Some(r#"{"wpm":"fast"}"#.into())).is_err());
     }
 
     #[test]

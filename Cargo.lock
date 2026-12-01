@@ -760,6 +760,7 @@ name = "morse-decoder"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ciborium",
  "clap",
  "cpal",
  "criterion",

@@ -24,6 +24,7 @@ hound = "3.5"
 clap = { version = "4", features = ["derive"] }
 criterion = "0.5"
 tempfile = "3"
+ciborium = { version = "0.2", default-features = false, features = ["std"] }
 
 [profile.release]
 lto = "thin"

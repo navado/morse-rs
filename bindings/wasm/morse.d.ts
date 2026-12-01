@@ -29,13 +29,31 @@ export type WasmSource = string | URL | ArrayBuffer | ArrayBufferView | Response
 
 export class MorseError extends Error {}
 
+/** Manual priors: what the caller already knows about the station. */
+export interface MorsePriors {
+  wpm?: number;
+  carrier_hz?: number;
+  /** Pack id, table id or script (e.g. "cyrillic"). */
+  alphabet?: string;
+  packs?: string[];
+  polarity?: "bright" | "dark";
+  front_end?: "tone" | "taps" | "video";
+  /** 0..1, default 1. */
+  weight?: number;
+}
+
+/** Versioned session snapshot (see crates/morse-decoder/src/session.rs). */
+export type SessionState = { version: number; header: Record<string, unknown>; channels: Record<string, unknown>[]; alphabet: Record<string, unknown>; text_context?: string } & Record<string, unknown>;
+
 export class MorseDecoder {
   /** Load morse.wasm; default: `morse.wasm` next to morse.js. */
   static load(source?: WasmSource): Promise<MorseDecoder>;
   readonly version: string;
   defaultConfig(): Record<string, unknown>;
   decodePcm(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig): DecodeResult;
-  stream(sampleRate: number, config?: MorseConfig): MorseStream;
+  decodePcmWithPriors(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig, priors?: MorsePriors): DecodeResult;
+  stream(sampleRate: number, config?: MorseConfig, priors?: MorsePriors): MorseStream;
+  resume(sampleRate: number, snapshot: SessionState | string, options?: { config?: MorseConfig; elapsedS?: number; halfLifeS?: number }): MorseStream;
 }
 
 export class MorseStream {
@@ -51,6 +69,7 @@ export class MorseStream {
   /** Final text followed by the provisional segments. */
   readonly text: string;
   nativeText(): string;
+  snapshot(options?: { textContext?: boolean }): SessionState;
   close(): void;
   [Symbol.dispose](): void;
 }

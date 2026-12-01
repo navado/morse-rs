@@ -17,8 +17,8 @@
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-use morse_decoder::{decode_file, decode_pcm, Pcm};
-pub use morse_decoder::{DecodeResult, DecoderConfig, StreamConfig, StreamDecoder, StreamEvent};
+use morse_decoder::{decode_file, decode_pcm, decode_pcm_with_priors, now_unix_ms, Pcm, SnapshotOptions, DEFAULT_HALF_LIFE_S};
+pub use morse_decoder::{DecodeResult, DecoderConfig, Priors, SessionState, StreamConfig, StreamDecoder, StreamEvent};
 use serde_json::{Map, Value};
 
 /// Version of the bindings (the workspace version).
@@ -136,6 +136,95 @@ pub fn decode_path(path: &str, json: Option<&str>) -> Result<DecodeResult, Error
     decode_file(std::path::Path::new(path), &cfg).map_err(|e| format!("{path}: {e}"))
 }
 
+// ------------------------------------------------------------ session state
+
+/// Manual priors from a JSON object: `wpm`, `carrier_hz`, `alphabet`
+/// (pack id, table id or script such as `"cyrillic"`), `packs`, `polarity`
+/// (`"bright"`/`"dark"`), `front_end` (`"tone"`/`"taps"`/`"video"`),
+/// `weight` (0..1, default 1). Unknown keys and unloaded packs are errors.
+pub fn priors_from_json(json: Option<&str>) -> Result<Priors, Error> {
+    let m = parse_object(json)?;
+    let known = serde_json::to_value(Priors::default()).map_err(|e| e.to_string())?;
+    if let Some(k) = m.keys().find(|k| known.get(k.as_str()).is_none()) {
+        return Err(format!("unknown priors key `{k}`"));
+    }
+    let p: Priors = serde_json::from_value(Value::Object(m)).map_err(|e| format!("invalid priors: {e}"))?;
+    p.pack_ids()?;
+    Ok(p)
+}
+
+/// A stream decoder starting from manual priors (see `priors_from_json`).
+pub fn new_stream_with_priors(sr: u32, config: Option<&str>, priors: Option<&str>) -> Result<StreamDecoder, Error> {
+    if sr == 0 {
+        return Err("sample rate must be positive".into());
+    }
+    let o = stream_options(config)?;
+    let p = priors_from_json(priors)?;
+    Ok(match o.pin_hz {
+        Some(f) => StreamDecoder::pinned_with_priors(sr, o.cfg, f, &p),
+        None => StreamDecoder::with_priors(sr, o.cfg, &p),
+    })
+}
+
+/// Parse a snapshot (JSON of any supported version).
+pub fn session_from_json(json: &str) -> Result<SessionState, Error> {
+    SessionState::from_json(json).map_err(|e| e.to_string())
+}
+
+/// A stream decoder resuming a snapshot (JSON). `half_life_s`: how fast
+/// its beliefs fade (default `DEFAULT_HALF_LIFE_S`); the wall clock gives
+/// the elapsed time where there is one.
+pub fn resume_stream(sr: u32, config: Option<&str>, snapshot: &str, half_life_s: Option<f64>) -> Result<StreamDecoder, Error> {
+    resume_stream_at(sr, config, snapshot, None, half_life_s)
+}
+
+/// `resume_stream` with the time since the snapshot given by the host
+/// (`None`: by the wall clock; hosts without one, such as WebAssembly, pass it).
+pub fn resume_stream_at(sr: u32, config: Option<&str>, snapshot: &str, elapsed_s: Option<f64>, half_life_s: Option<f64>) -> Result<StreamDecoder, Error> {
+    if sr == 0 {
+        return Err("sample rate must be positive".into());
+    }
+    let o = stream_options(config)?;
+    let s = session_from_json(snapshot)?;
+    let hl = half_life_s.unwrap_or(DEFAULT_HALF_LIFE_S);
+    let el = elapsed_s.or_else(|| s.elapsed_s(now_unix_ms())).unwrap_or(0.0);
+    let p = Priors::from_session(&s, el, hl);
+    Ok(match o.pin_hz {
+        Some(f) => StreamDecoder::pinned_with_priors(sr, o.cfg, f, &p),
+        None => StreamDecoder::with_priors(sr, o.cfg, &p),
+    })
+}
+
+/// A stream decoder's snapshot as JSON; `text_context: false` leaves the
+/// decoded characters out (privacy).
+pub fn snapshot_json(dec: &StreamDecoder, text_context: bool) -> String {
+    snapshot_json_at(dec, text_context, None)
+}
+
+/// `snapshot_json` stamped with the host's clock (Unix ms; `None`: the
+/// system clock where there is one).
+pub fn snapshot_json_at(dec: &StreamDecoder, text_context: bool, now_unix_ms: Option<u64>) -> String {
+    dec.snapshot_with(SnapshotOptions { text_context, now_unix_ms }).to_json()
+}
+
+/// Batch-decode mono PCM with manual priors.
+pub fn decode_samples_with_priors(samples: Vec<f32>, sr: u32, config: Option<&str>, priors: Option<&str>) -> Result<DecodeResult, Error> {
+    if sr == 0 {
+        return Err("sample rate must be positive".into());
+    }
+    let cfg = decoder_config(config)?;
+    let p = priors_from_json(priors)?;
+    Ok(decode_pcm_with_priors(&Pcm { sr, samples }, &cfg, &p))
+}
+
+/// Priors a snapshot gives `elapsed_s` after it was taken, as JSON (what
+/// `resume_stream` would use), e.g. for a batch decode of the same station.
+pub fn priors_from_snapshot(snapshot: &str, elapsed_s: Option<f64>, half_life_s: Option<f64>) -> Result<String, Error> {
+    let s = session_from_json(snapshot)?;
+    let el = elapsed_s.or_else(|| s.elapsed_s(now_unix_ms())).unwrap_or(0.0);
+    Ok(to_json(&Priors::from_session(&s, el, half_life_s.unwrap_or(DEFAULT_HALF_LIFE_S))))
+}
+
 /// Any serialisable value as JSON (results, events).
 pub fn to_json<T: serde::Serialize + ?Sized>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|e| format!("{{\"error\":{}}}", Value::String(e.to_string())))
@@ -181,6 +270,26 @@ mod tests {
         assert!(stream_options(Some("{")).is_err());
         assert!(new_stream(0, None).is_err());
         assert!(f32_from_le_bytes(&[0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn priors_and_snapshots() {
+        let p = priors_from_json(Some(r#"{"wpm":22,"carrier_hz":700,"alphabet":"latin"}"#)).unwrap();
+        assert_eq!((p.wpm, p.carrier_hz, p.weight), (Some(22.0), Some(700.0), 1.0));
+        assert!(priors_from_json(Some(r#"{"wmp":22}"#)).unwrap_err().contains("wmp"));
+        assert!(priors_from_json(Some(r#"{"alphabet":"klingon"}"#)).is_err());
+        assert!(priors_from_json(None).unwrap().is_empty());
+        let d = new_stream_with_priors(8000, Some(r#"{"beam":16}"#), Some(r#"{"wpm":20}"#)).unwrap();
+        let snap = snapshot_json(&d, true);
+        let s = session_from_json(&snap).unwrap();
+        assert_eq!(s.version, morse_decoder::SESSION_VERSION);
+        assert_eq!(s.channels[0].timing.as_ref().unwrap().wpm, 20.0);
+        assert!(resume_stream(8000, None, &snap, Some(60.0)).is_ok());
+        assert!(resume_stream(8000, None, r#"{"version":99,"header":{}}"#, None).err().unwrap().contains("newer"));
+        let pj = priors_from_snapshot(&snap, Some(0.0), None).unwrap();
+        assert!(pj.contains("\"wpm\":20"), "{pj}");
+        let r = decode_samples_with_priors(vec![0.0; 8000], 8000, None, Some(&pj)).unwrap();
+        assert_eq!(r.status, morse_decoder::Status::NoSignal);
     }
 
     #[test]

@@ -37,6 +37,8 @@ __all__ = [
     "decode_file",
     "decode_pcm",
     "default_config",
+    "priors_from_snapshot",
+    "Priors",
     "StreamDecoder",
 ]
 
@@ -77,14 +79,45 @@ def default_config() -> Dict[str, Any]:
     return json.loads(_native.default_config())
 
 
-def decode_pcm(samples: Samples, sr: int, **config: Any) -> Dict[str, Any]:
-    """Decode mono PCM at ``sr`` Hz.
+class Priors(dict):
+    """Manual priors: what the caller already knows about the station.
+
+    ``Priors(wpm=22, alphabet="cyrillic", carrier_hz=700)``. Keys:
+    ``wpm``, ``carrier_hz``, ``alphabet`` (pack id, table id or script such
+    as ``"cyrillic"``), ``packs``, ``polarity`` (``"bright"``/``"dark"``),
+    ``front_end`` (``"tone"``/``"taps"``/``"video"``), ``weight`` (0..1).
+    A plain dict works as well; unknown keys raise ``ValueError``.
+    """
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__({k: v for k, v in kw.items() if v is not None})
+
+
+def _priors(p: Optional[Dict[str, Any]]) -> Optional[str]:
+    return None if p is None else json.dumps(dict(p))
+
+
+def _snapshot(s: Union[str, bytes, Dict[str, Any]]) -> str:
+    if isinstance(s, (bytes, bytearray)):
+        return bytes(s).decode("utf-8")
+    return s if isinstance(s, str) else json.dumps(s)
+
+
+def decode_pcm(samples: Samples, sr: int, priors: Optional[Dict[str, Any]] = None, **config: Any) -> Dict[str, Any]:
+    """Decode mono PCM at ``sr`` Hz, optionally with ``priors``
+    (``Priors`` or dict, e.g. from ``priors_from_snapshot``).
 
     Returns ``{"text", "raw", "carrier_hz", "wpm", "snr_db",
     "timing_misfit", "status"}``; status is ``ok``, ``no_signal`` or
     ``low_confidence``.
     """
-    return json.loads(_native.decode_pcm(_samples(samples), int(sr), _config(config)))
+    return json.loads(_native.decode_pcm(_samples(samples), int(sr), _config(config), _priors(priors)))
+
+
+def priors_from_snapshot(snapshot: Union[str, bytes, Dict[str, Any]], elapsed_s: Optional[float] = None, half_life_s: Optional[float] = None) -> Dict[str, Any]:
+    """The priors a snapshot gives ``elapsed_s`` after it was taken (default:
+    by the wall clock), weakened with half-life ``half_life_s`` (600 s)."""
+    return json.loads(_native.priors_from_snapshot(_snapshot(snapshot), elapsed_s, half_life_s))
 
 
 def decode_file(path: Union[str, "os.PathLike[str]"], **config: Any) -> Dict[str, Any]:
@@ -103,11 +136,31 @@ class StreamDecoder:
     - ``meta``: ``status, carrier_hz, wpm, snr_db``.
 
     ``text`` gives what a host following these events shows.
+
+    ``priors=Priors(wpm=22, alphabet="cyrillic")`` starts from what the
+    caller knows; ``snapshot()`` returns what the decoder has learned (a
+    versioned dict, no audio) and ``StreamDecoder.resume(snapshot, sr)``
+    continues from it.
     """
 
-    def __init__(self, sr: int, **config: Any) -> None:
-        self._s = _native.Stream(int(sr), _config(config))
+    def __init__(self, sr: int, priors: Optional[Dict[str, Any]] = None, **config: Any) -> None:
+        self._s = _native.Stream(int(sr), _config(config), _priors(priors))
         self.sr = int(sr)
+
+    @classmethod
+    def resume(cls, snapshot: Union[str, bytes, Dict[str, Any]], sr: int, half_life_s: Optional[float] = None, **config: Any) -> "StreamDecoder":
+        """A decoder continuing from ``snapshot`` (dict or JSON); its beliefs
+        fade with the time since it was taken (half-life ``half_life_s``,
+        default 600 s). A snapshot from a newer library raises ``ValueError``."""
+        d = cls.__new__(cls)
+        d._s = _native.Stream.resume(int(sr), _snapshot(snapshot), _config(config), half_life_s)
+        d.sr = int(sr)
+        return d
+
+    def snapshot(self, text_context: bool = True) -> Dict[str, Any]:
+        """What the decoder has learned: carrier, speed, levels, alphabets
+        (``text_context=False`` leaves the last decoded characters out)."""
+        return json.loads(self._s.snapshot(text_context))
 
     def push(self, samples: Samples) -> List[Dict[str, Any]]:
         """Feed samples; returns the events produced since the last call."""

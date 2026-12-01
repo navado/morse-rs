@@ -222,6 +222,78 @@ pub unsafe extern "C" fn morse_stream_text(s: *const MorseStream) -> *mut c_char
     guard(|| s.as_ref().map(|s| s.dec.text()).ok_or_else(|| "stream is NULL".to_string())).map_or(std::ptr::null_mut(), out)
 }
 
+fn new_handle(f: impl FnOnce() -> Result<StreamDecoder, String>) -> *mut MorseStream {
+    guard(|| f().map(|dec| Box::into_raw(Box::new(MorseStream { dec })))).unwrap_or(std::ptr::null_mut())
+}
+
+/// New streaming decoder starting from manual priors, a JSON object:
+/// `{"wpm","carrier_hz","alphabet","packs","polarity","front_end","weight"}`
+/// (all optional; `alphabet` is a pack id, table id or script such as
+/// `"cyrillic"`). NULL priors: as `morse_stream_new`. NULL on error.
+///
+/// # Safety
+/// `config_json` and `priors_json` are NULL or NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn morse_stream_new_with_priors(sample_rate: u32, config_json: *const c_char, priors_json: *const c_char) -> *mut MorseStream {
+    new_handle(|| morse_bind::new_stream_with_priors(sample_rate, opt_str(config_json, "config")?, opt_str(priors_json, "priors")?))
+}
+
+/// New streaming decoder resuming a snapshot (JSON from
+/// `morse_stream_snapshot`, any supported version). Its beliefs fade with
+/// the time since it was taken, half-life `half_life_s` (<= 0: default
+/// 600 s). An unknown (newer) version is an error. NULL on error.
+///
+/// # Safety
+/// `config_json` is NULL or NUL-terminated; `snapshot_json` NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn morse_stream_resume(sample_rate: u32, config_json: *const c_char, snapshot_json: *const c_char, half_life_s: f64) -> *mut MorseStream {
+    new_handle(|| {
+        let snap = opt_str(snapshot_json, "snapshot")?.ok_or("snapshot is NULL")?;
+        morse_bind::resume_stream(sample_rate, opt_str(config_json, "config")?, snap, (half_life_s > 0.0).then_some(half_life_s))
+    })
+}
+
+/// What the decoder has learned (carrier, speed, levels, alphabets), as a
+/// versioned JSON snapshot; not the audio. `include_text` 0 leaves the last
+/// decoded characters out. NULL on error.
+///
+/// # Safety
+/// `s` from `morse_stream_new` (or `_with_priors` / `_resume`).
+#[no_mangle]
+pub unsafe extern "C" fn morse_stream_snapshot(s: *const MorseStream, include_text: i32) -> *mut c_char {
+    guard(|| s.as_ref().map(|s| morse_bind::snapshot_json(&s.dec, include_text != 0)).ok_or_else(|| "stream is NULL".to_string())).map_or(std::ptr::null_mut(), out)
+}
+
+/// `morse_decode_pcm` with manual priors (JSON as in
+/// `morse_stream_new_with_priors`).
+///
+/// # Safety
+/// `samples` points to `n` readable floats; the strings are NULL or
+/// NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn morse_decode_pcm_with_priors(samples_ptr: *const f32, n: usize, sample_rate: u32, config_json: *const c_char, priors_json: *const c_char) -> *mut c_char {
+    guard(|| {
+        let x = samples(samples_ptr, n)?.to_vec();
+        morse_bind::decode_samples_with_priors(x, sample_rate, opt_str(config_json, "config")?, opt_str(priors_json, "priors")?).map(|r| morse_bind::to_json(&r))
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
+/// The priors a snapshot gives `elapsed_s` after it was taken (< 0: by
+/// the wall clock), half-life `half_life_s` (<= 0: default), as JSON for
+/// `morse_decode_pcm_with_priors`. NULL on error.
+///
+/// # Safety
+/// `snapshot_json` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn morse_priors_from_snapshot(snapshot_json: *const c_char, elapsed_s: f64, half_life_s: f64) -> *mut c_char {
+    guard(|| {
+        let snap = opt_str(snapshot_json, "snapshot")?.ok_or("snapshot is NULL")?;
+        morse_bind::priors_from_snapshot(snap, (elapsed_s >= 0.0).then_some(elapsed_s), (half_life_s > 0.0).then_some(half_life_s))
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +319,31 @@ mod tests {
             assert!(morse_last_error().is_null());
             let p = CString::new("/nonexistent.wav").unwrap();
             assert!(morse_decode_file(p.as_ptr(), std::ptr::null()).is_null());
+        }
+    }
+
+    #[test]
+    fn session_calls() {
+        unsafe {
+            let p = CString::new(r#"{"wpm":18,"carrier_hz":650}"#).unwrap();
+            let s = morse_stream_new_with_priors(8000, std::ptr::null(), p.as_ptr());
+            assert!(!s.is_null());
+            let snap = take(morse_stream_snapshot(s, 1));
+            assert!(snap.contains("\"wpm\":18"), "{snap}");
+            morse_stream_free(s);
+            let c = CString::new(snap).unwrap();
+            let r = morse_stream_resume(8000, std::ptr::null(), c.as_ptr(), 0.0);
+            assert!(!r.is_null());
+            morse_stream_free(r);
+            let pj = take(morse_priors_from_snapshot(c.as_ptr(), 0.0, 0.0));
+            assert!(pj.contains("\"carrier_hz\":650"), "{pj}");
+            let bad = CString::new(r#"{"version":7,"header":{}}"#).unwrap();
+            assert!(morse_stream_resume(8000, std::ptr::null(), bad.as_ptr(), 0.0).is_null());
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("newer"));
+            assert!(morse_stream_resume(8000, std::ptr::null(), std::ptr::null(), 0.0).is_null());
+            let badp = CString::new(r#"{"speed":3}"#).unwrap();
+            assert!(morse_decode_pcm_with_priors(std::ptr::null(), 0, 8000, std::ptr::null(), badp.as_ptr()).is_null());
+            assert!(morse_stream_snapshot(std::ptr::null(), 1).is_null());
         }
     }
 

@@ -9,7 +9,7 @@ use crate::lattice::{decode_lattice_soft, DurationModel, Hyp, FLIP_MAX_DITS};
 use crate::pack::ActivePacks;
 use crate::lookup::{elements_to_text, tokens, Token};
 use crate::prior::Prior;
-use crate::timing::{classify, estimate, fit_score, TimingEstimate};
+use crate::timing::{classify, estimate_with, fit_score, SpeedPrior, TimingEstimate};
 use crate::codes::{annotate, annotate_text};
 use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status};
 
@@ -93,6 +93,12 @@ pub fn evidence_for(bb: &Baseband, events: &[KeyEvent], det: &DetectorParams, es
 /// With `open_end` (a live stream), a mark still in progress at the end is
 /// left out of the timing fit: its length is not known yet.
 pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>, open_end: bool) -> Option<Analysis> {
+    analyse_with(bb, cfg, warm, open_end, None)
+}
+
+/// `analyse` with a speed prior in every timing estimate (session priors).
+pub fn analyse_with(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>, open_end: bool, prior: Option<&SpeedPrior>) -> Option<Analysis> {
+    let estimate = |ev: &[KeyEvent]| estimate_with(ev, prior);
     let settled = |ev: &[KeyEvent]| -> Vec<KeyEvent> {
         let n = if open_end && ev.last().is_some_and(|e| e.on) { ev.len() - 1 } else { ev.len() };
         ev[..n].to_vec()
@@ -323,7 +329,12 @@ pub fn non_morse_verdict(a: &Analysis, min_marks: usize) -> Option<bool> {
 
 /// Decode one carrier from its baseband.
 pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> DecodeResult {
-    let Some(a) = analyse(bb, cfg, None, false) else {
+    decode_carrier_with(bb, carrier, cfg, None)
+}
+
+/// `decode_carrier` with a speed prior (session priors).
+pub fn decode_carrier_with(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig, prior: Option<&SpeedPrior>) -> DecodeResult {
+    let Some(a) = analyse_with(bb, cfg, None, false, prior) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
     // the gate is tuned on the soft detector's evidence
