@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::channels::ChannelMode;
+
 /// Mono PCM at its native sample rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pcm {
@@ -73,11 +75,16 @@ pub struct DecoderConfig {
     /// on text and removes the penalty on call signs and random groups,
     /// held-out synthetic set).
     pub prior_uniform: f32,
+    /// Follow carrier drift (batch): each channel is mixed down along its
+    /// own frequency track.
+    pub track_drift: bool,
+    /// Channels `decode_pcm_channels` decodes.
+    pub channels: ChannelMode,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, channels: ChannelMode::All }
     }
 }
 

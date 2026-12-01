@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::detector::{detect_adaptive, merge_glitches, KeyEvent};
-use crate::frontend::{baseband, envelope_bb_k, find_carrier_with, Baseband, Carrier};
+use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier};
 use crate::ingest::read_wav;
 use crate::lattice::{decode_lattice, LatticeConfig};
 use crate::lookup::{elements_to_text, tokens, Token};
@@ -102,7 +102,8 @@ pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     if !carrier.present() {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     }
-    decode_carrier(&baseband(pcm, carrier.freq_hz), carrier, cfg)
+    let bb = if cfg.track_drift { baseband_tracked(pcm, carrier.freq_hz).0 } else { baseband(pcm, carrier.freq_hz) };
+    decode_carrier(&bb, carrier, cfg)
 }
 
 /// Decode one carrier from its baseband.

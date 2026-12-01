@@ -8,7 +8,7 @@ pub use ingest::read_wav;
 pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
 
 mod frontend;
-pub use frontend::{baseband, envelope, envelope_bb, envelope_bb_k, find_carrier, find_carrier_with, Baseband, Carrier, CarrierSearch, Envelope, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ};
+pub use frontend::{baseband, envelope, envelope_bb, envelope_bb_k, find_carrier, find_carrier_with, retune, track_carrier, baseband_tracked, Baseband, FreqTrack, MIN_DRIFT_HZ, Carrier, CarrierSearch, Envelope, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ};
 pub use rustfft::num_complex::Complex;
 
 mod detector;
@@ -31,4 +31,4 @@ mod stream;
 pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
 
 mod channels;
-pub use channels::{decode_channels, find_channels, ChannelMode, MIN_CHANNEL_SPACING_HZ};
+pub use channels::{decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult, MIN_CHANNEL_SPACING_HZ};
