@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{decode_file, read_wav, DecoderConfig, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_pcm_as, read_wav, DecoderConfig, MediumMode, StreamConfig, StreamDecoder};
 
 /// Morse decoder.
 #[derive(Parser)]
@@ -21,9 +21,14 @@ enum Cmd {
         /// Print the full result as JSON.
         #[arg(long)]
         json: bool,
+        /// Keying medium: `auto` classifies (tone or keyboard taps), `tone`
+        /// or `taps` forces a front end.
+        #[arg(long, default_value = "auto")]
+        medium: MediumMode,
     },
     /// Feed a WAV file through the streaming decoder and print each event as
-    /// a JSON line (as fast as possible, not paced to real time).
+    /// a JSON line (as fast as possible, not paced to real time). Tone input
+    /// only: keyboard taps are decoded in batch (`decode`).
     Stream {
         file: PathBuf,
         /// Chunk size pushed between polls, milliseconds.
@@ -34,10 +39,12 @@ enum Cmd {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Decode { file, json } => {
-            let r = decode_file(&file, &DecoderConfig::default())?;
+        Cmd::Decode { file, json, medium } => {
+            let (medium, r) = decode_pcm_as(&read_wav(&file)?, &DecoderConfig::default(), medium);
             if json {
-                println!("{}", serde_json::to_string_pretty(&r)?);
+                let mut v = serde_json::to_value(&r)?;
+                v["medium"] = serde_json::to_value(medium)?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 println!("{}", r.text);
             }

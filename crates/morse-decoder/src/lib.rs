@@ -20,7 +20,7 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, read_tokens, Analysis};
+pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, decode_tone, read_tokens, Analysis};
 
 mod lattice;
 mod prior;
@@ -32,3 +32,9 @@ pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
 
 mod channels;
 pub use channels::{decode_channels, find_channels, ChannelMode, MIN_CHANNEL_SPACING_HZ};
+
+mod taps;
+pub use taps::{
+    classify_medium, decode_pcm_as, decode_taps, detect_onsets, detect_onsets_min, label_onsets, medium_evidence, pair_onsets, tap_baseband, tap_marks, Medium, MediumEvidence,
+    MediumMode, Onset, TapLabel, ONSET_SIGMA, TAP_BANDS,
+};
