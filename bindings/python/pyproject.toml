@@ -5,14 +5,25 @@ build-backend = "maturin"
 [project]
 name = "morse_rs"
 description = "Morse code decoder (audio, batch and streaming), Rust core"
+readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+# PEP 639. LICENSE and THIRD_PARTY.md (the Rust dependencies compiled in)
+# are copies of the repository's files, kept in sync by
+# scripts/third-party.py (CI runs its --check). The wheel holds no
+# language packs, so no CC BY-SA text applies.
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
     "Topic :: Communications :: Ham Radio",
 ]
 dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/OWNER/morse-rs"
+Source = "https://github.com/OWNER/morse-rs"
+Issues = "https://github.com/OWNER/morse-rs/issues"
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.21"]

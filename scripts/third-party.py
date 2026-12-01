@@ -5,6 +5,9 @@ licence is not on the MIT-compatible allow list.
 
     python3 scripts/third-party.py            # rewrite THIRD_PARTY.md
     python3 scripts/third-party.py --check    # exit 1 if it is out of date
+
+It also keeps the copies of LICENSE and THIRD_PARTY.md in bindings/python/
+(maturin only packs licence files from inside the package directory).
 """
 import json
 import subprocess
@@ -98,13 +101,18 @@ def main():
     path = ROOT / "THIRD_PARTY.md"
     if bad:
         print("licences not on the allow list:\n  " + "\n  ".join(bad), file=sys.stderr)
+    # the Python wheel and sdist carry copies of both files
+    copies = [(path, text), (ROOT / "bindings/python/THIRD_PARTY.md", text), (ROOT / "bindings/python/LICENSE", (ROOT / "LICENSE").read_text())]
     if "--check" in sys.argv:
-        if not path.exists() or path.read_text() != text:
-            print("THIRD_PARTY.md is out of date: run python3 scripts/third-party.py", file=sys.stderr)
+        stale = [p for p, t in copies if not p.exists() or p.read_text() != t]
+        if stale:
+            names = ", ".join(str(p.relative_to(ROOT)) for p in stale)
+            print(f"out of date: {names}: run python3 scripts/third-party.py", file=sys.stderr)
             sys.exit(1)
     else:
-        path.write_text(text)
-        print(f"wrote {path.name}: {len(rows)} crates")
+        for p, t in copies:
+            p.write_text(t)
+        print(f"wrote {path.name}: {len(rows)} crates (and the copies in bindings/python/)")
     sys.exit(1 if bad else 0)
 
 
