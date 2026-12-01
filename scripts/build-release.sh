@@ -2,14 +2,19 @@
 # Build the release artefacts for this machine into dist/ and print their
 # SHA-256 checksums:
 #
-#   morse-rs-<ver>-<target>.tar.gz   the `morse` CLI (+ README, LICENSE, pack licences)
-#                                    (.zip on Windows)
-#   morse-rs-c-<ver>-<target>.tar.gz libmorse (static + shared) and include/morse.h
-#   morse-rs-wasm-<ver>.tar.gz       morse.wasm (release), morse-lite.wasm, JS wrapper, d.ts
-#   morse_rs-<ver>-*.whl             Python wheel (abi3, CPython >= 3.9)
-#   SHA256SUMS
+#   morse-rs-<ver>-<target>[-<variant>].tar.gz
+#                                    the `morse` CLI with README, LICENSE,
+#                                    THIRD_PARTY.md, LICENSE-packs and
+#                                    SOURCES-packs.md (.zip on Windows)
+#   morse-rs-c-<ver>-<target>.tar.gz libmorse (static + shared), include/morse.h,
+#                                    examples/decode.c, README-c.md, licences
+#   morse-rs-wasm-<ver>.tar.gz       morse.wasm (lite build), morse-full.wasm
+#                                    (release build), morse.js, morse.d.ts,
+#                                    package.json, README-wasm.md, licences
+#   morse_rs-<ver>-cp39-abi3-*.whl   Python wheel (abi3, CPython >= 3.9)
+#   SHA256SUMS                       checksums of everything above
 #
-#   scripts/build-release.sh [cli] [c] [wasm] [python]   (default: all)
+#   scripts/build-release.sh [cli] [c] [wasm] [python]   (default: all four)
 #
 # Environment:
 #   CARGO        cargo to use (default `cargo`)
@@ -17,7 +22,9 @@
 #                set RUSTUP_HOME / CARGO_HOME as that toolchain needs
 #   PYTHON       Python with maturin (default python3)
 #   TARGET       Rust target triple for cli and c (default: the host)
-#   FEATURES     extra cargo features for the CLI, e.g. `capture` (microphone)
+#   FEATURES     extra cargo features for the CLI, e.g. `capture` (microphone;
+#                on Linux the binary then needs libasound.so.2 at run time)
+#   VARIANT      suffix for the CLI archive name, e.g. `capture`
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -60,7 +67,7 @@ build_cli() {
   [ -n "$FEATURES" ] && F="--features $FEATURES"
   # shellcheck disable=SC2086
   "$CARGO" build --release --locked -p morse-cli $TFLAG $F
-  N=morse-rs-$VER-$TARGET
+  N=morse-rs-$VER-$TARGET${VARIANT:+-$VARIANT}
   S=$DIST/stage/$N
   rm -rf "$S" && mkdir -p "$S"
   cp "$OUTDIR/morse$EXE" "$S/"

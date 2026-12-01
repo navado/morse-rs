@@ -1,7 +1,12 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build every artefact and publish a GitHub
-# release with them and their SHA-256 checksums.
+# Push a tag such as v0.1.0 to run the CI checks, build every artefact and
+# publish a GitHub release with them and their SHA-256 checksums.
+#
+# Dry run: start it by hand (Actions > Release > Run workflow, or
+# `gh workflow run release.yml`). It runs the checks and builds everything
+# as workflow artifacts, but never publishes: the publish job only runs for
+# a pushed v* tag. See RELEASING.md.
 on:
   push:
     tags: ["v*"]
@@ -14,20 +19,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # the whole CI workflow (fmt, clippy, tests on three systems, bindings)
+  ci:
+    name: CI checks
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   cli:
     permissions:
       contents: read
-    name: CLI + C library (${{ matrix.target }})
+    name: ${{ matrix.what }} ${{ matrix.variant }} (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # Linux: the default CLI has no microphone input, so it needs nothing
+        # beyond glibc; the `-capture` variant needs libasound.so.2 (ALSA) at
+        # run time. macOS and Windows always include it (system audio APIs).
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: capture }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: capture }
-          - { os: macos-14, target: aarch64-apple-darwin, features: capture }
-          - { os: macos-14, target: x86_64-apple-darwin, features: capture }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, features: capture }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: "", variant: "", what: cli c }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: capture, variant: capture, what: cli }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: "", variant: "", what: cli c }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: capture, variant: capture, what: cli }
+          - { os: macos-14, target: aarch64-apple-darwin, features: capture, variant: "", what: cli c }
+          - { os: macos-14, target: x86_64-apple-darwin, features: capture, variant: "", what: cli c }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, features: capture, variant: "", what: cli c }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -37,17 +54,21 @@ jobs:
           toolchain: "stable"
           targets: ${{ matrix.target }}
       - name: ALSA headers (Linux microphone support)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.features == 'capture'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Build and package
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           FEATURES: ${{ matrix.features }}
-        run: scripts/build-release.sh cli c
+          VARIANT: ${{ matrix.variant }}
+          WHAT: ${{ matrix.what }}
+        run: |
+          # shellcheck disable=SC2086  # WHAT is a word list on purpose
+          scripts/build-release.sh $WHAT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: cli-${{ matrix.target }}
+          name: cli-${{ matrix.target }}${{ matrix.variant && '-' || '' }}${{ matrix.variant }}
           path: |
             dist/*.tar.gz
             dist/*.zip
@@ -122,9 +143,11 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [cli, wasm, wheels, sdist]
+    needs: [ci, cli, wasm, wheels, sdist]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    # only a pushed tag publishes; a manual run (workflow_dispatch) stops
+    # after the builds, even when started on a tag
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:
