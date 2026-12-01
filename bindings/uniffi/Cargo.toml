@@ -32,3 +32,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 serde.workspace = true
+
+[dev-dependencies]
+morse-bind = { workspace = true, features = ["fixtures"] }

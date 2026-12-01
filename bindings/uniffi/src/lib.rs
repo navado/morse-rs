@@ -165,6 +165,39 @@ pub fn priors_from_snapshot(snapshot_json: String, elapsed_s: Option<f64>, half_
     morse_bind::priors_from_snapshot(&snapshot_json, elapsed_s, half_life_s).map_err(config_err)
 }
 
+/// A loaded language pack.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PackInfo {
+    /// Id to name in a config's `packs`, e.g. `"ru"`.
+    pub id: String,
+    pub name: String,
+    /// BCP 47 language tag.
+    pub lang: String,
+    /// Code table id, e.g. `"cyrillic-ru"`.
+    pub table: String,
+}
+
+impl From<morse_bind::PackInfo> for PackInfo {
+    fn from(p: morse_bind::PackInfo) -> Self {
+        Self { id: p.id, name: p.name, lang: p.lang, table: p.table }
+    }
+}
+
+/// Load a language pack from `.mpk` bytes (ship the files you need from
+/// the repository's `packs/` as app resources; only `en` is built in).
+/// Name its id in a config's `packs` afterwards. Loading the same pack
+/// again is free.
+#[uniffi::export]
+pub fn load_pack(bytes: Vec<u8>) -> Result<PackInfo, MorseError> {
+    morse_bind::load_pack(&bytes).map(PackInfo::from).map_err(config_err)
+}
+
+/// Every loaded language pack, the built-in `en` first.
+#[uniffi::export]
+pub fn loaded_packs() -> Vec<PackInfo> {
+    morse_bind::loaded_packs().into_iter().map(PackInfo::from).collect()
+}
+
 /// Streaming decoder. Thread-safe (calls are serialised); feed it from one
 /// audio thread for meaningful stream time.
 #[derive(uniffi::Object)]
@@ -256,6 +289,20 @@ mod tests {
         assert!(p.contains("\"wpm\":24"), "{p}");
         assert_eq!(decode_pcm_with_priors(vec![0.0; 8000], 8000, None, Some(p)).unwrap().status, "no_signal");
         assert!(StreamDecoder::with_priors(8000, None, Some(r#"{"wpm":"fast"}"#.into())).is_err());
+    }
+
+    #[test]
+    fn packs_load_and_decode_russian() {
+        let ru = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/ru.mpk")).unwrap();
+        let p = load_pack(ru.clone()).unwrap();
+        assert_eq!(p.id, "ru");
+        assert_eq!(load_pack(ru).unwrap(), p);
+        assert!(loaded_packs().iter().any(|q| q.id == "ru"));
+        assert!(matches!(load_pack(vec![0; 37]), Err(MorseError::Config { .. })));
+        let x = morse_bind::fixtures::render_text(morse_bind::fixtures::RU_TEXT, "cyrillic-ru", 20.0, 8000).unwrap();
+        assert_eq!(decode_pcm(x, 8000, Some(r#"{"packs":["ru"]}"#.into())).unwrap().text, morse_bind::fixtures::RU_TEXT);
+        assert!(StreamDecoder::new(100, None).is_err());
+        assert!(StreamDecoder::new(8000, Some(r#"{"analysis_hop_s":0}"#.into())).is_err());
     }
 
     #[test]

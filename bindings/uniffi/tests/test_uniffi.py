@@ -126,3 +126,45 @@ def test_session_state(fixtures):
     assert m.text() == TEXT
     with pytest.raises(morse_uniffi.MorseError.Config):
         morse_uniffi.StreamDecoder.resume(f["sr"], None, '{"version": 9, "header": {}}', None)
+
+
+RU_TEXT = "МЫ ВЫШЛИ ИЗ ДОМА РАНО УТРОМ И ПОШЛИ К РЕКЕ"
+RU_CODES = {"А": ".-", "В": ".--", "Д": "-..", "Е": ".", "З": "--..", "И": "..", "К": "-.-", "Л": ".-..", "М": "--", "Н": "-.", "О": "---", "П": ".--.", "Р": ".-.", "Т": "-", "У": "..-", "Ш": "----", "Ы": "-.--"}
+
+
+def render_ru(sr=8000, wpm=20):
+    """Clean 700 Hz keying of RU_TEXT (ITU Cyrillic codes)."""
+    import math
+
+    u = round(1.2 / wpm * sr)
+    key = [0] * (sr // 2)
+    for w in RU_TEXT.split(" "):
+        for ch in w:
+            for el in RU_CODES[ch]:
+                key += [1] * (u if el == "." else 3 * u) + [0] * u
+            key += [0] * (2 * u)
+        key += [0] * (4 * u)
+    key += [0] * (sr // 2)
+    return [0.5 * k * math.sin(2 * math.pi * 700 * i / sr) for i, k in enumerate(key)]
+
+
+def test_load_pack_and_decode_russian():
+    ru = (ROOT / "packs" / "ru.mpk").read_bytes()
+    p = morse_uniffi.load_pack(ru)
+    assert (p.id, p.lang) == ("ru", "ru")
+    assert morse_uniffi.load_pack(ru) == p
+    assert any(q.id == "ru" for q in morse_uniffi.loaded_packs())
+    r = morse_uniffi.decode_pcm(render_ru(), 8000, json.dumps({"packs": ["ru"]}))
+    assert r.text == RU_TEXT
+    with pytest.raises(morse_uniffi.MorseError.Config):
+        morse_uniffi.load_pack(bytes(37))
+
+
+def test_ranges():
+    for sr in (0, 100, 999, 384001):
+        with pytest.raises(morse_uniffi.MorseError.Config, match="sample rate"):
+            morse_uniffi.StreamDecoder(sr, None)
+    with pytest.raises(morse_uniffi.MorseError.Config, match="out of range"):
+        morse_uniffi.decode_pcm([0.0] * 10, 8000, '{"smooth_stages": 1000000000}')
+    with pytest.raises(morse_uniffi.MorseError.Config, match="pin_hz"):
+        morse_uniffi.StreamDecoder(8000, '{"pin_hz": 1e9}')
