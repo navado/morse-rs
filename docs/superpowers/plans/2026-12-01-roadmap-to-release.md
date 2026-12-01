@@ -72,3 +72,15 @@ Done; details in `2026-12-01-m7-alphabets.md`.
 - **American Morse**: 0.16 % CER.
 - **Default path unchanged**: held-out ≥ 3 dB 4.52 % batch, 4.55 % stream; M1 28.31 %.
 - **Taps, both orientations**: m5 12 dB unchanged at 12.64 %; tuning seed 19.6 → 15.3 %.
+
+## Phase 6 (M10) results
+
+Done; details in `2026-12-01-m10-session-state.md`.
+
+- **What it adds**: a versioned `SessionState` (JSON, or binary `MSES`+CBOR) with a migration chain and v1 fixtures; snapshot, resume and manual `Priors`; staleness decay with a configurable half-life (default 600 s); all bindings and the CLI (`morse stream --snapshot/--resume/--wpm/--carrier`).
+- **Benefit, 16 cases per cell**:
+  - Carrier and speed are right sooner (12 dB: 0.36 → 0.16 s; 0 dB: 0.80 → 0.30 s).
+  - The first character shows no sooner: the cold decoder already re-decodes its 10 s buffer.
+  - A station 3 dB weaker than its neighbour is kept: batch CER 106–136 % → 0–23 %, stream → 9–18 %.
+- **Wrong priors** are outvoted in about 1.2–2 s (speed ×2 or ×0.5, carrier +300 Hz). A 2 h old snapshot is ignored.
+- **Default path unchanged**: M1 28.31 % batch and 27.64 % stream with identical hypotheses; held-out reports byte-identical.
