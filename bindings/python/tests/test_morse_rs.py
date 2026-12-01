@@ -127,3 +127,32 @@ def test_stream_latency_within_200ms(fixtures, idx):
     print(f"python {f['name']}: warm max {warm * 1e3:.0f} ms, cold max {cold * 1e3:.0f} ms")
     assert warm <= MAX_LATENCY_S, lat
     assert cold <= COLD_LATENCY_S, lat
+
+
+def test_session_snapshot_resume_priors(fixtures):
+    f = fixtures[0]
+    x, sr = load(f), f["sr"]
+    d = morse_rs.StreamDecoder(sr)
+    d.push(x)
+    d.flush()
+    snap = d.snapshot()
+    assert snap["version"] == 1
+    ch = snap["channels"][0]
+    assert abs(ch["carrier_hz"] - 700) < 10 and abs(ch["timing"]["wpm"] - f["wpm"]) < 2
+    assert snap["text_context"].endswith("W1ABC K")
+    assert "text_context" not in d.snapshot(text_context=False)
+    r = morse_rs.StreamDecoder.resume(snap, sr, half_life_s=300)
+    r.push(x)
+    r.flush()
+    assert r.text == TEXT
+    p = morse_rs.priors_from_snapshot(snap, elapsed_s=0)
+    assert abs(p["wpm"] - f["wpm"]) < 2 and p["front_end"] == "tone"
+    assert morse_rs.decode_pcm(x, sr, priors=p)["text"] == TEXT
+    m = morse_rs.StreamDecoder(sr, priors=morse_rs.Priors(wpm=f["wpm"], carrier_hz=700, alphabet="latin"), beam=16)
+    m.push(x)
+    m.flush()
+    assert m.text == TEXT
+    with pytest.raises(ValueError, match="newer"):
+        morse_rs.StreamDecoder.resume({"version": 99, "header": {}}, sr)
+    with pytest.raises(ValueError, match="speed"):
+        morse_rs.StreamDecoder(sr, priors={"speed": 20})

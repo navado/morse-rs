@@ -97,6 +97,34 @@ test("stream follows the event contract", () => {
   assert.throws(() => s.push(x), /closed/);
 });
 
+test("session snapshot, resume and priors", () => {
+  const f = fx[0];
+  const x = samples(f);
+  const s = md.stream(f.sr);
+  s.push(x);
+  s.flush();
+  const snap = s.snapshot();
+  s.close();
+  assert.equal(snap.version, 1);
+  assert.ok(Math.abs(snap.channels[0].carrier_hz - 700) < 10, JSON.stringify(snap));
+  assert.ok(snap.header.created_unix_ms > 0); // stamped with Date.now()
+  assert.ok(snap.text_context.endsWith("W1ABC K"));
+  const r = md.resume(f.sr, snap, { halfLifeS: 300 });
+  r.push(x);
+  r.flush();
+  assert.equal(r.text, TEXT);
+  assert.equal(r.snapshot({ textContext: false }).text_context, undefined);
+  r.close();
+  const m = md.stream(f.sr, {}, { wpm: f.wpm, carrier_hz: 700 });
+  m.push(x);
+  m.flush();
+  assert.equal(m.text, TEXT);
+  m.close();
+  assert.equal(md.decodePcmWithPriors(x, f.sr, null, { carrier_hz: 700 }).text, TEXT);
+  assert.throws(() => md.resume(f.sr, { version: 99, header: {} }), /newer/);
+  assert.throws(() => md.stream(f.sr, {}, { speed: 3 }), /speed/);
+});
+
 test("pinned stream with options", () => {
   const f = fx[0];
   const s = md.stream(f.sr, { pin_hz: 700, history_s: 15 });

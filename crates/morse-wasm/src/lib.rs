@@ -274,6 +274,68 @@ pub unsafe extern "C" fn md_text(h: *mut Handle) -> usize {
     h.out.len()
 }
 
+// ---- Session state (M10). Additive: no existing export changes.
+
+fn handle_or_error(r: Result<StreamDecoder, String>) -> *mut Handle {
+    match r {
+        Ok(dec) => Box::into_raw(Box::new(Handle { dec, out: String::new() })),
+        Err(e) => {
+            set_out(e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Stream decoder from a JSON config and manual priors (JSON object:
+/// `wpm`, `carrier_hz`, `alphabet`, `packs`, `polarity`, `front_end`,
+/// `weight`). Null on error, with the message in the global output.
+/// # Safety
+/// Each pointer is null or points to its length in UTF-8 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_new_priors(sr: u32, cfg_ptr: *const u8, cfg_len: usize, pri_ptr: *const u8, pri_len: usize) -> *mut Handle {
+    handle_or_error(cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::new_stream_with_priors(sr, c, cfg_str(pri_ptr, pri_len)?)))
+}
+
+/// Stream decoder resuming a JSON snapshot taken `elapsed_s` ago (< 0:
+/// unknown, only the channel's own age counts; WebAssembly has no clock),
+/// half-life `half_life_s` (<= 0: 600 s). Null on error (message in the
+/// global output), e.g. a snapshot from a newer version.
+/// # Safety
+/// Each pointer is null or points to its length in UTF-8 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_resume(sr: u32, cfg_ptr: *const u8, cfg_len: usize, snap_ptr: *const u8, snap_len: usize, elapsed_s: f64, half_life_s: f64) -> *mut Handle {
+    handle_or_error(cfg_str(cfg_ptr, cfg_len).and_then(|c| {
+        let snap = cfg_str(snap_ptr, snap_len)?.ok_or("snapshot is empty")?;
+        morse_bind::resume_stream_at(sr, c, snap, (elapsed_s >= 0.0).then_some(elapsed_s), (half_life_s > 0.0).then_some(half_life_s))
+    }))
+}
+
+/// Snapshot JSON (what the decoder has learned, no audio) into the
+/// handle's output; returns its length. `include_text` 0 leaves the decoded
+/// characters out; `now_ms` (Unix ms, e.g. `Date.now()`; <= 0: none) stamps it.
+/// # Safety
+/// `h` from `md_new` / `md_new_cfg` / `md_new_priors` / `md_resume`.
+#[no_mangle]
+pub unsafe extern "C" fn md_snapshot(h: *mut Handle, include_text: i32, now_ms: f64) -> usize {
+    let Some(h) = h.as_mut() else { return 0 };
+    h.out = morse_bind::snapshot_json_at(&h.dec, include_text != 0, (now_ms > 0.0).then_some(now_ms as u64));
+    h.out.len()
+}
+
+/// Batch decode with a JSON config and manual priors. Returns the result's
+/// length (> 0) in the global output, or minus the length of an error there.
+/// # Safety
+/// `ptr` points to `n` readable f32; the other pointers are null or point
+/// to their length in bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_decode_priors(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize, pri_ptr: *const u8, pri_len: usize) -> isize {
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_samples_with_priors(samples, sr, c, cfg_str(pri_ptr, pri_len)?)) {
+        Ok(r) => set_out(morse_bind::to_json(&r)) as isize,
+        Err(e) => -(set_out(e) as isize),
+    }
+}
+
 /// Band scanner: a carrier search with forgetting, polled for every station.
 pub struct Scanner {
     search: CarrierSearch,

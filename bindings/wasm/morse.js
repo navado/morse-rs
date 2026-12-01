@@ -75,7 +75,12 @@ export class MorseDecoder {
   /** Run `f(ptr, len)` with the config JSON in wasm memory. */
   _withConfig(config, f) {
     if (config == null || Object.keys(config).length === 0) return f(0, 0);
-    const b = enc.encode(JSON.stringify(config));
+    return this._withText(JSON.stringify(config), f);
+  }
+
+  /** Run `f(ptr, len)` with a string (UTF-8) in wasm memory. */
+  _withText(s, f) {
+    const b = enc.encode(s);
     const p = this.w.md_alloc_bytes(b.length);
     new Uint8Array(this.w.memory.buffer, p, b.length).set(b);
     try {
@@ -113,8 +118,43 @@ export class MorseDecoder {
    * @param {number} sampleRate
    * @param {object} [config] settings; `pin_hz` fixes the carrier
    */
-  stream(sampleRate, config) {
-    const h = this._withConfig(config, (cp, cl) => this.w.md_new_cfg(sampleRate >>> 0, cp, cl));
+  stream(sampleRate, config, priors) {
+    const h = priors == null
+      ? this._withConfig(config, (cp, cl) => this.w.md_new_cfg(sampleRate >>> 0, cp, cl))
+      : (this._need("md_new_priors"), this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(priors), (pp, pl) => this.w.md_new_priors(sampleRate >>> 0, cp, cl, pp, pl))));
+    if (!h) throw new MorseError(this._global(this.w.md_global_len()));
+    return new MorseStream(this, h, sampleRate);
+  }
+
+  _need(k) {
+    if (typeof this.w[k] !== "function") throw new MorseError(`morse.wasm is too old: no ${k} export`);
+  }
+
+  /**
+   * Batch-decode with manual priors (`{wpm, carrier_hz, alphabet, packs,
+   * polarity, front_end, weight}`).
+   */
+  decodePcmWithPriors(samples, sampleRate, config, priors) {
+    this._need("md_decode_priors");
+    const [ptr, n] = this._put(samples);
+    const r = this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(priors ?? {}), (pp, pl) => this.w.md_decode_priors(ptr, n, sampleRate >>> 0, cp, cl, pp, pl)));
+    if (r < 0) throw new MorseError(this._global(-r));
+    return JSON.parse(this._global(r));
+  }
+
+  /**
+   * A stream decoder resuming a snapshot (object or JSON from
+   * `MorseStream.snapshot()`). The page has a clock and WebAssembly has
+   * none: the time since the snapshot comes from its `created_unix_ms` and
+   * `Date.now()` unless `elapsedS` is given. `halfLifeS` (default 600 s)
+   * sets how fast its beliefs fade.
+   */
+  resume(sampleRate, snapshot, { config, elapsedS, halfLifeS } = {}) {
+    this._need("md_resume");
+    const snap = typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot;
+    const created = snap?.header?.created_unix_ms;
+    const el = elapsedS ?? (created ? Math.max(0, (Date.now() - created) / 1000) : -1);
+    const h = this._withConfig(config, (cp, cl) => this._withText(JSON.stringify(snap), (sp, sl) => this.w.md_resume(sampleRate >>> 0, cp, cl, sp, sl, el, halfLifeS ?? 0)));
     if (!h) throw new MorseError(this._global(this.w.md_global_len()));
     return new MorseStream(this, h, sampleRate);
   }
@@ -174,6 +214,18 @@ export class MorseStream {
     const h = this._live();
     const n = this.md.w.md_text(h); // fills the output before its pointer is read
     return this.md._str(this.md.w.md_out_ptr(h), n);
+  }
+
+  /**
+   * What the decoder has learned (carrier, speed, levels, alphabets), as a
+   * versioned object; no audio. `textContext: false` leaves the decoded
+   * characters out.
+   */
+  snapshot({ textContext = true } = {}) {
+    this.md._need("md_snapshot");
+    const h = this._live();
+    const n = this.md.w.md_snapshot(h, textContext ? 1 : 0, Date.now());
+    return JSON.parse(this.md._str(this.md.w.md_out_ptr(h), n));
   }
 
   /** Release the decoder (also done by GC, eventually). */

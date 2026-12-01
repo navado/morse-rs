@@ -105,3 +105,24 @@ def test_stream_latency_within_200ms(fixtures, idx):
     cold = max(l for l, e in lat if e < WARM_S)
     print(f"uniffi {f['name']}: warm max {warm * 1e3:.0f} ms, cold max {cold * 1e3:.0f} ms")
     assert warm <= MAX_LATENCY_S and cold <= COLD_LATENCY_S, lat
+
+
+def test_session_state(fixtures):
+    f = fixtures[0]
+    d = morse_uniffi.StreamDecoder(f["sr"], None)
+    d.push(f["samples"])
+    d.flush()
+    snap = d.snapshot(True)
+    assert json.loads(snap)["version"] == 1
+    r = morse_uniffi.StreamDecoder.resume(f["sr"], None, snap, None)
+    r.push(f["samples"])
+    r.flush()
+    assert r.text() == TEXT
+    p = morse_uniffi.priors_from_snapshot(snap, 0.0, None)
+    assert morse_uniffi.decode_pcm_with_priors(f["samples"], f["sr"], None, p).text == TEXT
+    m = morse_uniffi.StreamDecoder.with_priors(f["sr"], None, json.dumps({"wpm": f["wpm"], "carrier_hz": 700}))
+    m.push(f["samples"])
+    m.flush()
+    assert m.text() == TEXT
+    with pytest.raises(morse_uniffi.MorseError.Config):
+        morse_uniffi.StreamDecoder.resume(f["sr"], None, '{"version": 9, "header": {}}', None)
