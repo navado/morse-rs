@@ -233,27 +233,48 @@ enum PacksCmd {
 }
 
 /// One line per recognised code token: time, text, kind, meaning.
-fn print_tokens(tokens: &[TokenInfo]) {
+fn print_tokens(tokens: &[TokenInfo]) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
     for t in tokens {
         let value = t.value.as_deref().filter(|v| *v != t.text && !t.meaning.contains(*v)).map(|v| format!(" [{v}]")).unwrap_or_default();
-        println!("{:>7.2}s  {:<10} {:<12} {}{value}", t.start_s, t.text, t.kind, t.meaning);
+        writeln!(out, "{:>7.2}s  {:<10} {:<12} {}{value}", t.start_s, t.text, t.kind, t.meaning)?;
+    }
+    Ok(())
+}
+
+/// A closed stdout (`morse ... | head`) is not an error: stop quietly with
+/// status 0, as other Unix tools do.
+fn is_broken_pipe(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe))
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        if is_broken_pipe(&e) {
+            std::process::exit(0);
+        }
+        eprintln!("Error: {e:?}");
+        std::process::exit(1);
     }
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().cmd {
+fn run(cli: Cli) -> Result<()> {
+    // unlocked: `listen` writes from its own code path
+    let mut stdout = std::io::stdout();
+    match cli.cmd {
         Cmd::Packs { cmd: PacksCmd::List { pack_file } } => {
             load_packs(&pack_file)?;
-            println!("{:<4} {:<12} {:<10} {:>8}  name", "id", "table", "kind", "bytes");
+            writeln!(stdout, "{:<4} {:<12} {:<10} {:>8}  name", "id", "table", "kind", "bytes")?;
             for p in registered_packs() {
                 let size = if p.is_builtin() { "built-in".to_string() } else { p.to_bytes().len().to_string() };
-                println!("{:<4} {:<12} {:<10} {:>8}  {}", p.id, p.table.id, format!("{:?}", p.kind()).to_lowercase(), size, p.name);
+                writeln!(stdout, "{:<4} {:<12} {:<10} {:>8}  {}", p.id, p.table.id, format!("{:?}", p.kind()).to_lowercase(), size, p.name)?;
             }
-            println!("\ncode packs (--codes):");
-            println!("{:<9} {:<12} {:>6} {:>8} {:>8}  name", "id", "alphabet", "tokens", "patterns", "bytes");
+            writeln!(stdout, "\ncode packs (--codes):")?;
+            writeln!(stdout, "{:<9} {:<12} {:>6} {:>8} {:>8}  name", "id", "alphabet", "tokens", "patterns", "bytes")?;
             for p in registered_code_packs() {
                 let pats = if p.prefixes.is_empty() { p.patterns.len().to_string() } else { format!("{}+{}pfx", p.patterns.len(), p.prefixes.len()) };
-                println!("{:<9} {:<12} {:>6} {:>8} {:>8}  {}", p.id, p.alphabet, p.tokens.len(), pats, p.byte_len(), p.name);
+                writeln!(stdout, "{:<9} {:<12} {:>6} {:>8} {:>8}  {}", p.id, p.alphabet, p.tokens.len(), pats, p.byte_len(), p.name)?;
             }
         }
         Cmd::Decode { file, json, medium, packs, american, explain } => {
@@ -261,11 +282,11 @@ fn main() -> Result<()> {
             if american {
                 let r = decode_american(&read_wav(&file)?, &cfg);
                 if json {
-                    println!("{}", serde_json::to_string_pretty(&r)?);
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&r)?)?;
                 } else {
-                    println!("{}", r.text);
+                    writeln!(stdout, "{}", r.text)?;
                     if explain {
-                        print_tokens(&r.tokens);
+                        print_tokens(&r.tokens)?;
                     }
                 }
                 return Ok(());
@@ -273,11 +294,11 @@ fn main() -> Result<()> {
             let r = media::decode_media(&file, &cfg, medium)?;
             if json {
                 let v = serde_json::to_value(&r)?;
-                println!("{}", serde_json::to_string_pretty(&v)?);
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&v)?)?;
             } else {
-                println!("{}", r.primary.text);
+                writeln!(stdout, "{}", r.primary.text)?;
                 if explain {
-                    print_tokens(&r.primary.tokens);
+                    print_tokens(&r.primary.tokens)?;
                 }
                 if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
                     eprintln!("warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)", v.fps, v.max_wpm);
