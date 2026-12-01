@@ -32,6 +32,15 @@ struct Args {
     /// instead of the batch decoder.
     #[arg(long)]
     stream: bool,
+    /// Soft detector on (1) or off (0); default: the decoder's.
+    #[arg(long)]
+    soft: Option<u8>,
+    /// Soft evidence flips in the lattice on (1) or off (0).
+    #[arg(long)]
+    flips: Option<u8>,
+    /// Base cost of a flip, nats.
+    #[arg(long)]
+    flip_base: Option<f32>,
     /// Seconds per noise clip (5 clips per kind).
     #[arg(long, default_value_t = 60.0)]
     noise_secs: f64,
@@ -78,9 +87,24 @@ fn main() -> Result<()> {
         cfg.lm_weight = w;
     }
     cfg.lattice = !a.no_lattice;
+    if let Some(v) = a.soft {
+        cfg.soft = v != 0;
+    }
+    if let Some(v) = a.flips {
+        cfg.soft_flips = v != 0;
+    }
+    if let Some(v) = a.flip_base {
+        cfg.flip_base = v;
+    }
     let mut name = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".to_string() };
     if a.stream {
         name.push_str(", streaming");
+    }
+    if cfg.soft {
+        name.push_str(", soft detector");
+    }
+    if cfg.soft_flips {
+        name.push_str(&format!(", soft flips (base {})", cfg.flip_base));
     }
     let mut md = format!("# Held-out evaluation: {name}\n\n");
     let mut json = serde_json::Map::new();

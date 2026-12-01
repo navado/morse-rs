@@ -1,6 +1,7 @@
 //! S2: envelope -> key-down / key-up intervals.
 
 use crate::frontend::Envelope;
+use crate::timing::TimingEstimate;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyEvent {
@@ -225,4 +226,280 @@ pub fn merge_glitches(events: &[KeyEvent], min_s: f64) -> Vec<KeyEvent> {
         i = next[i];
     }
     out
+}
+
+/// Natural log of the modified Bessel function I0 (Abramowitz & Stegun
+/// 9.8.1 / 9.8.2; relative error below 2e-7).
+fn ln_i0(x: f64) -> f64 {
+    let ax = x.abs();
+    if ax < 3.75 {
+        let y = (x / 3.75).powi(2);
+        (1.0 + y * (3.5156229 + y * (3.0899424 + y * (1.2067492 + y * (0.2659732 + y * (0.0360768 + y * 0.0045813)))))).ln()
+    } else {
+        let y = 3.75 / ax;
+        let p = 0.39894228 + y * (0.01328592 + y * (0.00225319 + y * (-0.00157565 + y * (0.00916281 + y * (-0.02057706 + y * (0.02635537 + y * (-0.01647633 + y * 0.00392377)))))));
+        ax - 0.5 * ax.ln() + p.ln()
+    }
+}
+
+/// Levels of the soft detector over time: Rayleigh noise parameter and
+/// mark amplitude per block of the envelope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoftLevels {
+    /// Envelope samples per block.
+    pub block: usize,
+    pub sigma: Vec<f32>,
+    pub mark: Vec<f32>,
+    /// Blocks whose window held marks (the others carry a held level).
+    pub seen: Vec<bool>,
+}
+
+/// Samples per level block (about 20 ms at 1 kHz).
+const SOFT_BLOCK: usize = 20;
+/// Prior probability of key down.
+/// Blocks between two quantile evaluations.
+const SOFT_STRIDE: usize = 5;
+const SOFT_PRIOR_ON: f64 = 0.45;
+/// Peaks above this multiple of the mark level are clipped (impulses).
+const SOFT_CLIP: f32 = 1.5;
+/// Below this mark-to-noise ratio a window holds no marks: its mark level
+/// is carried over from the nearest windows that do.
+const SOFT_MIN_RATIO: f32 = 2.5;
+
+fn quantile(v: &mut [f32], p: f64) -> f32 {
+    let k = ((v.len() - 1) as f64 * p).round() as usize;
+    *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1
+}
+
+/// Running levels of `env` over a window of `window_s`: the noise floor
+/// from the 20th percentile (Rayleigh: p20 = 0.668 sigma) and the mark
+/// level from the 85th, both on 20 ms block means. With about three
+/// characters in the window the mark level follows fading (QSB) while a
+/// character's own marks still fill the upper quantile; windows without
+/// marks hold the level of their neighbours.
+pub fn soft_levels(env: &Envelope, window_s: f64) -> SoftLevels {
+    let n = env.values.len();
+    let nb = n.div_ceil(SOFT_BLOCK);
+    let means: Vec<f32> = (0..nb)
+        .map(|b| {
+            let s = &env.values[b * SOFT_BLOCK..((b + 1) * SOFT_BLOCK).min(n)];
+            s.iter().sum::<f32>() / s.len() as f32
+        })
+        .collect();
+    let half = ((window_s * env.rate_hz as f64 / SOFT_BLOCK as f64 / 2.0).round() as usize).max(2);
+    // noise: a longer window (noise is steadier than the signal), at least 3 s
+    let nhalf = half.max((1.5 * env.rate_hz as f64 / SOFT_BLOCK as f64) as usize);
+    let mut tmp = Vec::with_capacity(2 * nhalf + 1);
+    let mut sigma = vec![0.0f32; nb];
+    let mut mark = vec![f32::NAN; nb];
+    // quantiles every SOFT_STRIDE blocks (100 ms), linear in between
+    let mut prev: Option<(usize, f32, f32)> = None;
+    let mut b = 0;
+    while b < nb {
+        tmp.clear();
+        tmp.extend_from_slice(&means[b.saturating_sub(nhalf)..(b + nhalf + 1).min(nb)]);
+        let s = (quantile(&mut tmp, 0.2) / 0.668).max(1e-12);
+        tmp.clear();
+        tmp.extend_from_slice(&means[b.saturating_sub(half)..(b + half + 1).min(nb)]);
+        let m = quantile(&mut tmp, 0.85);
+        let m = if m >= SOFT_MIN_RATIO * s { m } else { f32::NAN };
+        match prev {
+            Some((p, ps, pm)) => {
+                for k in p + 1..=b {
+                    let f = (k - p) as f32 / (b - p) as f32;
+                    sigma[k] = ps + (s - ps) * f;
+                    mark[k] = if pm.is_finite() && m.is_finite() { pm + (m - pm) * f } else if f < 0.5 { pm } else { m };
+                }
+            }
+            None => {
+                sigma[b] = s;
+                mark[b] = m;
+            }
+        }
+        prev = Some((b, s, m));
+        if b == nb - 1 {
+            break;
+        }
+        b = (b + SOFT_STRIDE).min(nb - 1);
+    }
+    let seen: Vec<bool> = mark.iter().map(|m| m.is_finite()).collect();
+    // hold: fill windows without marks from the nearest ones that have them
+    let known: Vec<usize> = (0..nb).filter(|&b| mark[b].is_finite()).collect();
+    if known.is_empty() {
+        let mut all = env.values.clone();
+        let g = if all.is_empty() { 0.0 } else { quantile(&mut all, 0.98) };
+        mark.iter_mut().for_each(|m| *m = g);
+    } else {
+        let mut j = 0;
+        for b in 0..nb {
+            while j + 1 < known.len() && known[j + 1] <= b {
+                j += 1;
+            }
+            if mark[b].is_finite() {
+                continue;
+            }
+            let (k0, k1) = (known[j], known[(j + 1).min(known.len() - 1)]);
+            mark[b] = if b <= k0 || k0 == k1 {
+                mark[k0]
+            } else if b >= k1 {
+                mark[k1]
+            } else {
+                mark[k0] + (mark[k1] - mark[k0]) * (b - k0) as f32 / (k1 - k0) as f32
+            };
+        }
+    }
+    SoftLevels { block: SOFT_BLOCK, sigma, mark, seen }
+}
+
+/// Window of the soft detector's levels: about three characters (30 dits),
+/// 1.5 s without a timing estimate, kept within 0.6-4 s.
+pub fn soft_window_s(est: Option<&TimingEstimate>) -> f64 {
+    est.map_or(1.5, |e| 4.0 * e.dit_s).clamp(0.2, 4.0)
+}
+
+/// Per-sample log-likelihood ratio (key down vs up) of `env` given levels:
+/// a Rician mark of amplitude A against Rayleigh noise, both with the same
+/// noise parameter sigma; values above 1.5 A are clipped first (impulses).
+pub fn soft_llr(env: &Envelope, lv: &SoftLevels) -> Vec<f32> {
+    env.values
+        .iter()
+        .enumerate()
+        .map(|(i, &r)| {
+            let b = (i / lv.block).min(lv.sigma.len() - 1);
+            let (s, a) = (lv.sigma[b] as f64, lv.mark[b] as f64);
+            let r = (r as f64).min(SOFT_CLIP as f64 * a);
+            let s2 = s * s;
+            (-a * a / (2.0 * s2) + ln_i0(r * a / s2)) as f32
+        })
+        .collect()
+}
+
+/// S2 soft: per-sample probability that the key is down.
+pub fn soft_detect(env: &Envelope, est: Option<&TimingEstimate>) -> Vec<f32> {
+    if env.values.is_empty() {
+        return vec![];
+    }
+    let lv = soft_levels(env, soft_window_s(est));
+    let prior = (SOFT_PRIOR_ON / (1.0 - SOFT_PRIOR_ON)).ln() as f32;
+    soft_llr(env, &lv).into_iter().map(|l| 1.0 / (1.0 + (-(l + prior)).exp())).collect()
+}
+
+/// Key events from the soft detector: on where P(key down) reaches 0.5,
+/// i.e. the amplitude where the Rician and Rayleigh likelihoods (with the
+/// prior) balance; off below the noise floor plus 0.7 of the way up to that
+/// amplitude. The hysteresis is in amplitude, as in `detect` (in P it
+/// would be almost none at good SNR, where P jumps from 0 to 1). Same
+/// event contract as `detect`: contiguous, covering the whole envelope.
+pub fn detect_soft(env: &Envelope, est: Option<&TimingEstimate>) -> Vec<KeyEvent> {
+    if env.values.is_empty() {
+        return vec![];
+    }
+    events_soft(env, &soft_levels(env, soft_window_s(est)))
+}
+
+/// Amplitude where P(key down) = 0.5 for noise `sigma` and mark `a`.
+fn balance_amplitude(sigma: f64, a: f64) -> f64 {
+    let prior = (SOFT_PRIOR_ON / (1.0 - SOFT_PRIOR_ON)).ln();
+    let s2 = sigma * sigma;
+    let f = |r: f64| -a * a / (2.0 * s2) + ln_i0(r * a / s2) + prior;
+    let (mut lo, mut hi) = (0.0, (SOFT_CLIP as f64 * a).max(4.0 * sigma));
+    if f(hi) < 0.0 {
+        return hi;
+    }
+    if f(lo) >= 0.0 {
+        return lo;
+    }
+    for _ in 0..40 {
+        let m = 0.5 * (lo + hi);
+        if f(m) >= 0.0 {
+            hi = m;
+        } else {
+            lo = m;
+        }
+    }
+    hi
+}
+
+pub(crate) fn events_soft(env: &Envelope, lv: &SoftLevels) -> Vec<KeyEvent> {
+    let n = env.values.len();
+    if n == 0 {
+        return vec![];
+    }
+    let thr: Vec<(f32, f32)> = lv
+        .sigma
+        .iter()
+        .zip(&lv.mark)
+        .map(|(&s, &a)| {
+            let on = balance_amplitude(s as f64, a as f64) as f32;
+            let floor = 0.668 * s;
+            (on, floor + 0.7 * (on - floor).max(0.0))
+        })
+        .collect();
+    let dt = 1.0 / env.rate_hz as f64;
+    let at = |i: usize| thr[(i / lv.block).min(thr.len() - 1)];
+    let mut out = Vec::new();
+    let mut state = env.values[0] >= at(0).0;
+    let mut run_start = 0usize;
+    for (i, &v) in env.values.iter().enumerate().skip(1) {
+        let (on, off) = at(i);
+        let next = if state { v >= off } else { v >= on };
+        if next != state {
+            out.push(KeyEvent { on: state, start_s: run_start as f64 * dt, dur_s: (i - run_start) as f64 * dt });
+            state = next;
+            run_start = i;
+        }
+    }
+    out.push(KeyEvent { on: state, start_s: run_start as f64 * dt, dur_s: (n - run_start) as f64 * dt });
+    out
+}
+
+/// Evidence of each event from the soft detector, in nats (> 0: key down):
+/// the per-sample log-likelihood ratios over the event, each clipped to
+/// +-8, summed and divided by the smoothing length in samples (the
+/// envelope's samples are not independent within it). `env` starts at
+/// stream time `t0_s`; `lv` was computed on an envelope starting at
+/// `lv_t0_s` (a stream reuses the levels of its last full analysis).
+/// Events longer than `max_dur_s` get 0 (they are never flipped).
+pub fn event_evidence(events: &[KeyEvent], env: &Envelope, t0_s: f64, lv: &SoftLevels, lv_t0_s: f64, smooth_s: f32, max_dur_s: f64) -> Vec<f32> {
+    let rate = env.rate_hz as f64;
+    let ns = (smooth_s as f64 * rate).max(1.0) as f32;
+    let n = env.values.len();
+    let nb = lv.sigma.len();
+    if nb == 0 {
+        return vec![0.0; events.len()];
+    }
+    let shift = ((t0_s - lv_t0_s) * rate).round() as i64;
+    events
+        .iter()
+        .map(|e| {
+            if e.dur_s > max_dur_s {
+                return 0.0;
+            }
+            let i0 = (((e.start_s - t0_s) * rate).round().max(0.0) as usize).min(n);
+            let i1 = (((e.start_s + e.dur_s - t0_s) * rate).round().max(0.0) as usize).min(n);
+            let mut sum = 0.0f32;
+            for i in i0..i1 {
+                let b = (((i as i64 + shift).max(0) as usize) / lv.block).min(nb - 1);
+                let (sg, a) = (lv.sigma[b] as f64, lv.mark[b] as f64);
+                let r = (env.values[i] as f64).min(SOFT_CLIP as f64 * a);
+                let s2 = sg * sg;
+                sum += ((-a * a / (2.0 * s2) + ln_i0(r * a / s2)) as f32).clamp(-8.0, 8.0);
+            }
+            sum / ns
+        })
+        .collect()
+}
+
+/// Fading of the keyed signal seen by the soft detector's levels: the
+/// spread of the mark level (90th over 10th percentile over the blocks that
+/// held marks, dB) and the median mark-to-noise ratio of the envelope.
+pub fn fade_stats(lv: &SoftLevels) -> Option<(f32, f32)> {
+    let mut m: Vec<f32> = lv.mark.iter().zip(&lv.seen).filter(|(_, &s)| s).map(|(m, _)| *m).collect();
+    if m.len() < 10 {
+        return None;
+    }
+    let (p10, p90, med) = (quantile(&mut m, 0.1), quantile(&mut m, 0.9), quantile(&mut m, 0.5));
+    let mut sg = lv.sigma.clone();
+    let s = quantile(&mut sg, 0.5);
+    Some((20.0 * (p90 / p10.max(1e-12)).log10(), med / s.max(1e-12)))
 }

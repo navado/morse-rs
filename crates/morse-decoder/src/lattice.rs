@@ -155,13 +155,25 @@ pub struct LatticeConfig {
     /// Keeps call signs and random groups, which the prior finds unlikely,
     /// from being "corrected" towards English.
     pub prior_uniform: f64,
+    /// Base cost (nats) of reading a detected event as its opposite (a
+    /// noise blip as part of a gap, a fade gap as part of a mark), on top of
+    /// the event's own evidence; `None` disables flips.
+    pub flip_base: Option<f64>,
 }
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0 }
+        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None }
     }
 }
+
+/// Only events shorter than this many dit-class means can be flipped.
+pub(crate) const FLIP_MAX_DITS: f64 = 1.6;
+/// Events whose evidence against a flip exceeds this (nats) are read as
+/// detected (keeps the beam small at good SNR).
+const FLIP_MAX_AGAINST: f64 = 6.0;
+/// Only states within this many nats of the best may take a flip.
+const FLIP_BEAM_NATS: f64 = 6.0;
 
 const PRUNE_NATS: f64 = 9.0;
 const MAX_GROUP: usize = 9;
@@ -172,15 +184,72 @@ struct Node {
     prev: usize,
 }
 
+/// An open code group: up to 16 elements, bit set = dah. Orders like the
+/// string of '-' and '.' it stands for ('-' < '.', a prefix first), so the
+/// beam's tie order is the same as with strings.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Code {
+    len: u8,
+    bits: u16,
+}
+
+impl Code {
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+    fn push(&mut self, dah: bool) {
+        self.bits |= (dah as u16) << self.len;
+        self.len += 1;
+    }
+    fn dah(&self, i: usize) -> bool {
+        self.bits >> i & 1 == 1
+    }
+}
+
+impl std::fmt::Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for i in 0..self.len() {
+            f.write_str(if self.dah(i) { "-" } else { "." })?;
+        }
+        Ok(())
+    }
+}
+
+impl Ord for Code {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        for i in 0..self.len().min(o.len()) {
+            // '-' sorts before '.'
+            match (self.dah(i), o.dah(i)) {
+                (true, false) => return std::cmp::Ordering::Less,
+                (false, true) => return std::cmp::Ordering::Greater,
+                _ => {}
+            }
+        }
+        self.len.cmp(&o.len)
+    }
+}
+
+impl PartialOrd for Code {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
 #[derive(Clone)]
 struct State {
     score: f64,
     ctx: (usize, usize),
-    group: String,
+    group: Code,
     gstart: f64,
     gend: f64,
     last: usize,
     chars: bool,
+    /// The run read last and not classified yet (a flipped event merges
+    /// into it): on, start, duration.
+    open: (bool, f64, f64),
 }
 
 struct Search<'a> {
@@ -212,14 +281,15 @@ impl Search<'_> {
         if s.group.is_empty() {
             return;
         }
-        let (text, valid) = match decode_code(&s.group) {
+        let raw = s.group.to_string();
+        s.group = Code::default();
+        let (text, valid) = match decode_code(&raw) {
             Some(t) => (t, true),
             None => (UNKNOWN.to_string(), false),
         };
         let c = sym_of(&text);
         s.score += self.lm(s.ctx, c) - if valid { 0.0 } else { self.cfg.invalid_penalty };
         s.ctx = (s.ctx.1, c);
-        let raw = std::mem::take(&mut s.group);
         s.last = self.push(s.last, Token { text, raw, start_s: s.gstart, end_s: s.gend });
         s.chars = true;
     }
@@ -238,10 +308,13 @@ impl Search<'_> {
 /// an ordered map, and the stable sort keeps the key order among equal
 /// scores (a hash map here gave different text on each run of the same
 /// input whenever scores tied).
+/// (prior context, open group, open run polarity and length in 10 us).
+type StateKey = ((usize, usize), Code, (bool, i64));
+
 fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
-    let mut best: BTreeMap<((usize, usize), String), State> = BTreeMap::new();
+    let mut best: BTreeMap<StateKey, State> = BTreeMap::new();
     for s in states {
-        let k = (s.ctx, s.group.clone());
+        let k = (s.ctx, s.group, (s.open.0, (s.open.2 * 1e5).round() as i64));
         match best.get(&k) {
             Some(b) if b.score >= s.score => {}
             _ => {
@@ -280,38 +353,51 @@ pub struct Hyp {
 /// given duration model (a streaming tail reuses the model of the last
 /// full analysis). Empty when there is no mark.
 pub fn decode_lattice_nbest(events: &[KeyEvent], model: &DurationModel, prior: Option<&Prior>, cfg: LatticeConfig, closed: bool, n: usize) -> Vec<Hyp> {
+    decode_lattice_soft(events, None, model, prior, cfg, closed, n)
+}
+
+/// `decode_lattice_nbest` with per-event evidence from the soft detector
+/// (`evidence[i]` > 0: event `i` looks like key down, in nats). With
+/// `cfg.flip_base`, a short event can be read as its opposite for
+/// `flip_base` plus its evidence against the flip: a weak blip in a gap
+/// joins the gap, a weak dip inside a fading mark joins the mark.
+pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model: &DurationModel, prior: Option<&Prior>, cfg: LatticeConfig, closed: bool, n: usize) -> Vec<Hyp> {
     let first = events.iter().position(|e| e.on).unwrap_or(events.len());
     let last = events.iter().rposition(|e| e.on).map_or(first, |i| i + 1);
     if first >= last {
         return vec![];
     }
     let mut search = Search { nodes: Vec::new(), prior, cfg };
-    let mut states = vec![State { score: 0.0, ctx: (0, 0), group: String::new(), gstart: 0.0, gend: 0.0, last: NONE, chars: false }];
-    for e in &events[first..last] {
-        let end_s = e.start_s + e.dur_s;
-        let mut next = Vec::with_capacity(states.len() * 3);
-        if e.on {
-            let ll = model.mark_ll(e.dur_s);
-            let top = ll[0].max(ll[1]);
-            for s in &states {
+    let e0 = events[first];
+    let mut states = vec![State { score: 0.0, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s) }];
+    let max_flip = FLIP_MAX_DITS * model.marks[0].mean_s;
+    // close each state's open run into its readings; the new open run is `then`
+    let close = |search: &mut Search, states: &[State], then: Option<(bool, f64, f64)>, out: &mut Vec<State>| {
+        for s in states {
+            let (on, start_s, dur_s) = s.open;
+            let end_s = start_s + dur_s;
+            if on {
+                let ll = model.mark_ll(dur_s);
+                let top = ll[0].max(ll[1]);
                 for (k, &l) in ll.iter().enumerate() {
                     if l < top - PRUNE_NATS || s.group.len() >= MAX_GROUP {
                         continue;
                     }
                     let mut n = s.clone();
                     if n.group.is_empty() {
-                        n.gstart = e.start_s;
+                        n.gstart = start_s;
                     }
-                    n.group.push(if k == 0 { '.' } else { '-' });
+                    n.group.push(k == 1);
                     n.gend = end_s;
                     n.score += l;
-                    next.push(n);
+                    if let Some(t) = then {
+                        n.open = t;
+                    }
+                    out.push(n);
                 }
-            }
-        } else {
-            let ll = model.space_ll(e.dur_s);
-            let top = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-            for s in &states {
+            } else {
+                let ll = model.space_ll(dur_s);
+                let top = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                 for (k, &l) in ll.iter().enumerate() {
                     if l < top - PRUNE_NATS {
                         continue;
@@ -322,9 +408,38 @@ pub fn decode_lattice_nbest(events: &[KeyEvent], model: &DurationModel, prior: O
                         search.flush(&mut n);
                     }
                     if k == 2 {
-                        search.word(&mut n, e.start_s, end_s);
+                        search.word(&mut n, start_s, end_s);
                     }
-                    next.push(n);
+                    if let Some(t) = then {
+                        n.open = t;
+                    }
+                    out.push(n);
+                }
+            }
+        }
+    };
+    for (i, e) in events.iter().enumerate().take(last).skip(first + 1) {
+        let mut next = Vec::with_capacity(states.len() * 4);
+        // read as detected: the open run (opposite polarity) is classified
+        let (same, other): (Vec<State>, Vec<State>) = states.iter().cloned().partition(|s| s.open.0 == e.on);
+        close(&mut search, &other, Some((e.on, e.start_s, e.dur_s)), &mut next);
+        for mut s in same {
+            // after a flip the open run already has this polarity
+            s.open.2 += e.dur_s;
+            next.push(s);
+        }
+        // read as the opposite: joins the open run (not the last mark)
+        if let (Some(base), Some(ev)) = (cfg.flip_base, evidence) {
+            if i + 1 < last && e.dur_s < max_flip {
+                let against = if e.on { ev[i] } else { -ev[i] }.max(0.0) as f64;
+                let flippable = if against < FLIP_MAX_AGAINST { states.as_slice() } else { &[] };
+                // states are best first: only those near the best may flip
+                let floor = flippable.first().map_or(0.0, |s| s.score) - FLIP_BEAM_NATS;
+                for s in flippable.iter().filter(|s| s.open.0 != e.on && s.score >= floor) {
+                    let mut f = s.clone();
+                    f.open.2 += e.dur_s;
+                    f.score -= base + against;
+                    next.push(f);
                 }
             }
         }
@@ -334,12 +449,26 @@ pub fn decode_lattice_nbest(events: &[KeyEvent], model: &DurationModel, prior: O
                 .into_iter()
                 .map(|mut s| {
                     search.flush(&mut s);
+                    s.open = (e.on, e.start_s, e.dur_s);
                     s
                 })
                 .collect();
         }
         states = keep_best(next, cfg.beam);
     }
+    // the last mark
+    let mut next = Vec::with_capacity(states.len() * 2);
+    close(&mut search, &states, None, &mut next);
+    if next.is_empty() {
+        next = states
+            .into_iter()
+            .map(|mut s| {
+                search.flush(&mut s);
+                s
+            })
+            .collect();
+    }
+    let mut states = keep_best(next, cfg.beam);
     let trailing = events.get(last).filter(|e| !e.on).map_or(0.0, |e| e.dur_s);
     let tl = model.space_ll(trailing);
     let flush_end = closed || (trailing > 0.0 && tl[0] < tl[1].max(tl[2]));

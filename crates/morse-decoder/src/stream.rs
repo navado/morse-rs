@@ -13,7 +13,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::{envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
-use crate::lattice::{decode_lattice_nbest, DurationModel, LatticeConfig};
+use crate::detector::{event_evidence, soft_levels, soft_window_s, SoftLevels};
+use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{tokens, Token};
 use crate::pipeline::{analyse, DetectorParams};
 use crate::prior::Prior;
@@ -133,6 +134,9 @@ struct Full {
     det: DetectorParams,
     model: DurationModel,
     confident: bool,
+    /// Soft detector levels over the history and their start time (with
+    /// `soft_flips`); computed once the envelope cache is refreshed.
+    levels: Option<(SoftLevels, f64)>,
 }
 
 pub struct StreamDecoder {
@@ -320,7 +324,9 @@ impl StreamDecoder {
         let cfg = self.cfg;
         let l = self.locked.as_mut().expect("locked");
         let warm = l.est.filter(|_| l.marks >= cfg.cold_marks && l.misfit <= cfg.decoder.max_misfit);
-        let Some(mut a) = analyse(&l.bb, &cfg.decoder, warm, !closed) else {
+        // evidence is computed per hop on the tail, not here
+        let acfg = DecoderConfig { soft_flips: false, ..cfg.decoder };
+        let Some(mut a) = analyse(&l.bb, &acfg, warm, !closed) else {
             return false;
         };
         // a warm start can stay in a wrong speed (e.g. a noise reading at
@@ -329,7 +335,7 @@ impl StreamDecoder {
         l.fulls += 1;
         let young = now - l.lock_t < YOUNG_S;
         if warm.is_some() && (closed || young || l.fulls.is_multiple_of(COLD_CHECK_EVERY)) {
-            if let Some(c) = analyse(&l.bb, &cfg.decoder, None, !closed) {
+            if let Some(c) = analyse(&l.bb, &acfg, None, !closed) {
                 if c.misfit < a.misfit {
                     a = c;
                 }
@@ -348,7 +354,13 @@ impl StreamDecoder {
             }
         }
         let model = DurationModel::fit(&a.events, &a.est);
-        l.full = Some(Full { det: a.det, model, confident });
+        l.full = Some(Full { det: a.det, model, confident, levels: None });
+        if cfg.decoder.soft_flips {
+            Self::refresh_envelope(l);
+            let env = Envelope { rate_hz: l.bb.rate_hz as f32, values: l.env.clone() };
+            let lv = soft_levels(&env, soft_window_s(Some(&a.est)));
+            l.full.as_mut().expect("just set").levels = Some((lv, l.bb.start_s));
+        }
         true
     }
 
@@ -409,7 +421,8 @@ impl StreamDecoder {
         let ctx = (20.0 * est.dit_s).max(0.3);
         let ts = if final_t.is_finite() { (((final_t - ctx - l.bb.start_s) * rate).floor().max(0.0) as usize).min(l.env.len()) } else { 0 };
         let env = Envelope { rate_hz: rate as f32, values: l.env[ts..].to_vec() };
-        let events = full.det.events(&env, l.bb.start_s + ts as f64 / rate);
+        let env_t0 = l.bb.start_s + ts as f64 / rate;
+        let events = full.det.events(&env, env_t0);
         if let Some(e) = events.iter().rev().find(|e| e.on) {
             if e.start_s + e.dur_s < now - 1e-3 || closed {
                 l.active_t = l.active_t.max(e.start_s + e.dur_s);
@@ -420,9 +433,9 @@ impl StreamDecoder {
         let cut = events.first().filter(|e| e.on).map(|e| e.start_s);
         let keep = |t: &Token| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9);
         let hyps: Vec<Vec<Token>> = if cfg.decoder.lattice {
-            let d = cfg.decoder;
-            let lc = LatticeConfig { lm_weight: d.lm_weight, beam: d.beam, prior_uniform: d.prior_uniform as f64, ..LatticeConfig::default() };
-            let nb = decode_lattice_nbest(&events, &full.model, Prior::builtin(), lc, closed, AGREE_HYPS);
+            let lc = cfg.decoder.lattice_config();
+            let evidence = full.levels.as_ref().map(|(lv, lv_t0)| event_evidence(&events, &env, env_t0, lv, *lv_t0, full.det.smooth_s, FLIP_MAX_DITS * est.dit_s * 1.5));
+            let nb = decode_lattice_soft(&events, evidence.as_deref(), &full.model, Prior::builtin(), lc, closed, AGREE_HYPS);
             let best = nb.first().map_or(0.0, |h| h.score);
             nb.into_iter().filter(|h| h.score >= best - AGREE_NATS).map(|h| h.tokens.into_iter().filter(keep).collect()).collect()
         } else {

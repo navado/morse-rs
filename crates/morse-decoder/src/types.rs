@@ -78,13 +78,30 @@ pub struct DecoderConfig {
     /// Follow carrier drift (batch): each channel is mixed down along its
     /// own frequency track.
     pub track_drift: bool,
+    /// Always use the soft detector (P(key down) from running mark and
+    /// noise levels) in place of the fading-adaptive threshold. Off by
+    /// default: without fading it was worse on the held-out set (>= 3 dB
+    /// 4.94 vs 4.54 %, 0 dB 40.7 vs 31.8 %).
+    pub soft: bool,
+    /// Use the soft detector when the clip shows fading (see
+    /// `pipeline::fading`), the fading-adaptive threshold otherwise.
+    pub soft_auto: bool,
+    /// Feed the soft detector's per-event evidence into the lattice, which
+    /// may then read a weak short event as its opposite.
+    pub soft_flips: bool,
+    /// Base cost of such a flip, nats, added to the event's evidence
+    /// against it. Negative: a short event with no evidence either way is
+    /// read whichever way the duration model and prior prefer (held-out
+    /// synthetic set: 0 -> -3 lowers CER at 0 dB from 32.5 to 31.8 %, and at
+    /// >= 3 dB from 4.59 to 4.55 %; -6 starts to hurt at >= 3 dB).
+    pub flip_base: f32,
     /// Channels `decode_pcm_channels` decodes.
     pub channels: ChannelMode,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, channels: ChannelMode::All }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, channels: ChannelMode::All }
     }
 }
 
@@ -96,4 +113,17 @@ pub enum DecodeError {
     Wav(#[from] hound::Error),
     #[error("unsupported input: {0}")]
     Unsupported(String),
+}
+
+impl DecoderConfig {
+    /// Beam search settings of this configuration.
+    pub fn lattice_config(&self) -> crate::lattice::LatticeConfig {
+        crate::lattice::LatticeConfig {
+            lm_weight: self.lm_weight,
+            beam: self.beam,
+            prior_uniform: self.prior_uniform as f64,
+            flip_base: self.soft_flips.then_some(self.flip_base as f64),
+            ..Default::default()
+        }
+    }
 }

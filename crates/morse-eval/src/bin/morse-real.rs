@@ -40,6 +40,15 @@ struct Args {
     /// Read elements with fixed thresholds instead of the lattice.
     #[arg(long)]
     no_lattice: bool,
+    /// Soft detector when the clip fades (1) or never (0); default: the decoder's.
+    #[arg(long)]
+    soft_auto: Option<u8>,
+    /// Soft evidence flips in the lattice (1) or not (0).
+    #[arg(long)]
+    flips: Option<u8>,
+    /// Drift tracking (1) or not (0).
+    #[arg(long)]
+    drift: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +70,15 @@ fn main() -> Result<()> {
         cfg.lm_weight = w;
     }
     cfg.lattice = !a.no_lattice;
+    if let Some(v) = a.soft_auto {
+        cfg.soft_auto = v != 0;
+    }
+    if let Some(v) = a.flips {
+        cfg.soft_flips = v != 0;
+    }
+    if let Some(v) = a.drift {
+        cfg.track_drift = v != 0;
+    }
     let mut md = String::from("| clip | channels | RBN calls in passband | found | found in merged text | our calls not in RBN | channel texts |\n|---|---|---|---|---|---|---|\n");
     let mut tot_loose = 0usize;
     let (mut tot_exp, mut tot_found, mut tot_false, mut tot_ours, mut minutes) = (0usize, 0usize, 0usize, 0usize, 0.0f64);
@@ -128,7 +146,8 @@ fn main() -> Result<()> {
     let confirmed_day = tot_ours - tot_false;
     all_ours.sort();
     let chance = chance_match_rate(&all_ours, &day_calls, 20, 5);
-    let config = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".into() };
+    let mut config = if cfg.lattice { format!("lattice, lm_weight {}", cfg.lm_weight) } else { "thresholds".into() };
+    config.push_str(&format!(", soft_auto {}, soft flips {}, drift tracking {}", cfg.soft_auto, cfg.soft_flips, cfg.track_drift));
     let summary = format!(
         "Decoder: {config}; {minutes:.1} min of audio, {n_exp} RBN calls spotted in the clips' passbands (±{slack} min).\n\n\
 | metric | value |\n|---|---|\n\

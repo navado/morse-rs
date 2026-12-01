@@ -12,7 +12,7 @@ pub use frontend::{baseband, envelope, envelope_bb, envelope_bb_k, find_carrier,
 pub use rustfft::num_complex::Complex;
 
 mod detector;
-pub use detector::{detect, detect_adaptive, merge_glitches, KeyEvent};
+pub use detector::{detect, detect_adaptive, detect_soft, event_evidence, fade_stats, merge_glitches, soft_detect, soft_levels, soft_llr, soft_window_s, KeyEvent, SoftLevels};
 
 mod timing;
 pub use timing::{classify, estimate, fit_score, TimingEstimate};
@@ -20,11 +20,11 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, read_tokens, Analysis};
+pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, evidence_for, fading, read_tokens, Analysis, DetectorParams};
 
 mod lattice;
 mod prior;
-pub use lattice::{decode_lattice, DurClass, DurationModel, LatticeConfig};
+pub use lattice::{decode_lattice, decode_lattice_nbest, decode_lattice_soft, DurClass, DurationModel, Hyp, LatticeConfig};
 pub use prior::{sym, sym_of, Prior, SYMBOLS};
 
 mod stream;

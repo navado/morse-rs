@@ -181,3 +181,42 @@ fn decoding_the_same_noisy_input_twice_gives_the_same_text() {
         }
     }
 }
+
+/// A dah split by a short dip (a fade or noise) reads as two dits; with the
+/// soft detector's evidence saying the dip is weak, the lattice bridges it.
+/// A confident gap of the same length is left alone.
+#[test]
+fn weak_dip_inside_a_dah_is_bridged_with_soft_evidence() {
+    use morse_decoder::decode_lattice_soft;
+    let text = "TEST TEST TEST MOM";
+    let s = spans(text, TimingParams { wpm: 20.0, ..Default::default() });
+    let mut ev = events(&s);
+    let u = 0.06;
+    // split the first dah of the last "M": [1.3u on, 0.4u off, 1.3u on]
+    let k = ev.iter().rposition(|e| e.on && e.dur_s > 2.0 * u).unwrap() - 2; // first dah of the final M
+    assert!(ev[k].on && ev[k].dur_s > 2.0 * u);
+    let d = ev[k];
+    let parts = [
+        KeyEvent { on: true, start_s: d.start_s, dur_s: 1.3 * u },
+        KeyEvent { on: false, start_s: d.start_s + 1.3 * u, dur_s: 0.4 * u },
+        KeyEvent { on: true, start_s: d.start_s + 1.7 * u, dur_s: d.dur_s - 1.7 * u },
+    ];
+    ev.splice(k..=k, parts);
+    let est = estimate(&ev).unwrap();
+    let model = DurationModel::fit(&ev, &est);
+    let cfg = LatticeConfig { flip_base: Some(-3.0), ..Default::default() };
+    let read = |evidence: &[f32]| text_of(&decode_lattice_soft(&ev, Some(evidence), &model, None, cfg, true, 1)[0].tokens);
+    // strong evidence everywhere: the dip is a real gap
+    let mut evd: Vec<f32> = ev.iter().map(|e| if e.on { 20.0 } else { -20.0 }).collect();
+    assert_ne!(read(&evd), text);
+    // the dip barely below the mark level: bridged
+    evd[k + 1] = -0.2;
+    assert_eq!(read(&evd), text);
+    // flips off: as detected
+    let off = LatticeConfig { flip_base: None, ..cfg };
+    assert_ne!(text_of(&decode_lattice_soft(&ev, Some(&evd), &model, None, off, true, 1)[0].tokens), text);
+}
+
+fn text_of(t: &[morse_decoder::Token]) -> String {
+    text(t)
+}

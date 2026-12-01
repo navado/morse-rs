@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use crate::detector::{detect_adaptive_levels, detect_levels, floor_peak, merge_glitches, KeyEvent};
+use crate::detector::{detect_adaptive_levels, detect_levels, event_evidence, events_soft, fade_stats, floor_peak, merge_glitches, soft_levels, soft_window_s, KeyEvent};
 use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier, Envelope};
 use crate::ingest::read_wav;
-use crate::lattice::{decode_lattice, LatticeConfig};
+use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{elements_to_text, tokens, Token};
 use crate::prior::Prior;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
@@ -21,6 +21,9 @@ pub struct Analysis {
     pub misfit: f32,
     /// Detector settings of the final pass (a streaming tail reuses them).
     pub det: DetectorParams,
+    /// Soft evidence per event (nats, > 0: key down); empty unless
+    /// `DecoderConfig::soft_flips`.
+    pub evidence: Vec<f32>,
 }
 
 /// How the final pass of an analysis turned the envelope into events.
@@ -29,8 +32,11 @@ pub struct DetectorParams {
     pub smooth_s: f32,
     pub stages: usize,
     pub glitch_s: f64,
-    /// Fading-adaptive window, seconds (0 = one global threshold).
+    /// Fading-adaptive window, seconds (0 = one global threshold); with
+    /// `soft`, the soft detector's level window.
     pub window_s: f64,
+    /// Soft detector (P(key down), running levels) instead of thresholds.
+    pub soft: bool,
     /// Noise floor and mark level of the envelope.
     pub floor: f32,
     pub peak: f32,
@@ -39,7 +45,9 @@ pub struct DetectorParams {
 impl DetectorParams {
     /// Events of `env` (stream time from `t0_s`) with these settings.
     pub fn events(&self, env: &Envelope, t0_s: f64) -> Vec<KeyEvent> {
-        let ev = if self.window_s > 0.0 { detect_adaptive_levels(env, self.window_s, self.floor, self.peak) } else { detect_levels(env, self.floor, self.peak) };
+        let ev = if self.soft {
+            events_soft(env, &soft_levels(env, self.window_s))
+        } else if self.window_s > 0.0 { detect_adaptive_levels(env, self.window_s, self.floor, self.peak) } else { detect_levels(env, self.floor, self.peak) };
         let mut ev = merge_glitches(&ev, self.glitch_s);
         for e in &mut ev {
             e.start_s += t0_s;
@@ -48,11 +56,33 @@ impl DetectorParams {
     }
 }
 
-fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64, stages: usize, window_s: f64) -> (Vec<KeyEvent>, DetectorParams) {
-    let env = envelope_bb_k(bb, smooth_s, stages);
+fn pass(bb: &Baseband, smooth_s: f32, glitch_s: f64, stages: usize, window_s: f64, soft: bool) -> (Vec<KeyEvent>, DetectorParams) {
+    pass_env(&envelope_bb_k(bb, smooth_s, stages), smooth_s, glitch_s, stages, window_s, soft)
+}
+
+fn pass_env(env: &Envelope, smooth_s: f32, glitch_s: f64, stages: usize, window_s: f64, soft: bool) -> (Vec<KeyEvent>, DetectorParams) {
     let (floor, peak) = if env.values.is_empty() { (0.0, 0.0) } else { floor_peak(&env.values) };
-    let p = DetectorParams { smooth_s, stages, glitch_s, window_s, floor, peak };
-    (p.events(&env, 0.0), p)
+    let p = DetectorParams { smooth_s, stages, glitch_s, window_s, soft, floor, peak };
+    (p.events(env, 0.0), p)
+}
+
+/// QSB gate of `DecoderConfig::soft_auto`: the soft detector's mark level
+/// spreads by at least 5 dB (p90 over p10) at a median mark-to-noise ratio
+/// of at least 4.5. On the held-out synthetic set (no fading) the spread
+/// stays below 4 dB; fading of 6 dB or more at 6-12 dB SNR passes.
+pub fn fading(env: &Envelope, est: &TimingEstimate) -> bool {
+    fade_stats(&soft_levels(env, soft_window_s(Some(est)))).is_some_and(|(depth_db, ratio)| depth_db >= 5.0 && ratio >= 4.5)
+}
+
+/// Soft evidence of `events` (stream time) on the baseband, read with the
+/// smoothing of `det` and level window of the timing estimate.
+pub fn evidence_for(bb: &Baseband, events: &[KeyEvent], det: &DetectorParams, est: &TimingEstimate) -> Vec<f32> {
+    let env = envelope_bb_k(bb, det.smooth_s, det.stages);
+    if env.values.is_empty() {
+        return vec![0.0; events.len()];
+    }
+    let lv = soft_levels(&env, soft_window_s(Some(est)));
+    event_evidence(events, &env, bb.start_s, &lv, bb.start_s, det.smooth_s, FLIP_MAX_DITS * est.dit_s * 1.5)
 }
 
 /// Detect and time the keying. Without `warm`, the first pass tries several
@@ -71,7 +101,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
             let mut first: Option<(f64, TimingEstimate, (Vec<KeyEvent>, DetectorParams))> = None;
             for &smooth in &cfg.first_pass_smooth_s {
                 let w0 = 0.0; // speed search with one global threshold: robust to neighbours
-                let (ev, p) = pass(bb, smooth, 0.5 * smooth as f64, cfg.smooth_stages, w0);
+                let (ev, p) = pass(bb, smooth, 0.5 * smooth as f64, cfg.smooth_stages, w0, false);
                 let fit = settled(&ev);
                 if let Some(est) = estimate(&fit) {
                     let score = fit_score(&fit, est.dit_s);
@@ -90,10 +120,20 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
         let smooth = (est.dit_s * cfg.smooth_dits as f64).clamp(0.003, 0.06) as f32;
         let w = (cfg.adaptive_window_dits as f64 * est.dit_s).clamp(0.3, 4.0) * (cfg.adaptive_window_dits > 0.0) as u8 as f64;
         // global and fading-adaptive thresholds: keep the better Morse timing fit
-        let mut e = pass(bb, smooth, 0.3 * est.dit_s, cfg.smooth_stages, 0.0);
+        let env = envelope_bb_k(bb, smooth, cfg.smooth_stages);
+        let mut e = pass_env(&env, smooth, 0.3 * est.dit_s, cfg.smooth_stages, 0.0, false);
         let mut next = estimate(&settled(&e.0)).unwrap_or(est);
-        if w > 0.0 {
-            let ea = pass(bb, smooth, 0.3 * est.dit_s, cfg.smooth_stages, w);
+        let use_soft = cfg.soft || (cfg.soft_auto && fading(&env, &est));
+        if use_soft {
+            // soft detector as a candidate; forced, it replaces the adaptive one
+            let es = pass_env(&env, smooth, 0.3 * est.dit_s, cfg.smooth_stages, soft_window_s(Some(&est)), true);
+            let ns = estimate(&settled(&es.0)).unwrap_or(est);
+            if fit_score(&settled(&es.0), ns.dit_s) < fit_score(&settled(&e.0), next.dit_s) {
+                (e, next) = (es, ns);
+            }
+        }
+        if w > 0.0 && !cfg.soft {
+            let ea = pass_env(&env, smooth, 0.3 * est.dit_s, cfg.smooth_stages, w, false);
             let na = estimate(&settled(&ea.0)).unwrap_or(est);
             if fit_score(&settled(&ea.0), na.dit_s) < fit_score(&settled(&e.0), next.dit_s) {
                 (e, next) = (ea, na);
@@ -111,15 +151,18 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
     for e in &mut events {
         e.start_s += bb.start_s;
     }
-    Some(Analysis { events, est, misfit, det })
+    let evidence = if cfg.soft_flips { evidence_for(bb, &events, &det, &est) } else { vec![] };
+    Some(Analysis { events, est, misfit, det, evidence })
 }
 
 /// Characters and word breaks of an analysis, read as `cfg` says: the
 /// lattice (duration model, beam, prior) or the fixed thresholds.
 pub fn read_tokens(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Vec<Token> {
     if cfg.lattice {
-        let lc = LatticeConfig { lm_weight: cfg.lm_weight, beam: cfg.beam, prior_uniform: cfg.prior_uniform as f64, ..LatticeConfig::default() };
-        decode_lattice(&a.events, &a.est, Prior::builtin(), lc, closed)
+        let lc = cfg.lattice_config();
+        let model = DurationModel::fit(&a.events, &a.est);
+        let ev = (!a.evidence.is_empty()).then_some(a.evidence.as_slice());
+        decode_lattice_soft(&a.events, ev, &model, Prior::builtin(), lc, closed, 1).into_iter().next().map_or(vec![], |h| h.tokens)
     } else {
         tokens(&a.events, &a.est, closed)
     }
