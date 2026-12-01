@@ -1,0 +1,27 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "morse_rs"
+description = "Morse code decoder (audio, batch and streaming), Rust core"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications :: Ham Radio",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+numpy = ["numpy>=1.21"]
+test = ["pytest>=7", "numpy>=1.21"]
+
+[tool.maturin]
+module-name = "morse_rs._native"
+python-source = "python"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

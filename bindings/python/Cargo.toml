@@ -1,0 +1,25 @@
+[package]
+name = "morse-py"
+description = "Python bindings (PyO3) of the Morse decoder: the morse_rs package"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+# The extension links against the interpreter that loads it, so there is no
+# Rust test binary: tests are in tests/ (pytest) and run on a maturin build.
+test = false
+doctest = false
+
+[dependencies]
+morse-bind.workspace = true
+# extension-module: do not link libpython (the interpreter provides it);
+# abi3-py39: one wheel for CPython >= 3.9.
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
+
+[build-dependencies]
+pyo3-build-config = "0.30"

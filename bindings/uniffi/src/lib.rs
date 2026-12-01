@@ -1,0 +1,197 @@
+//! UniFFI interface (proc macros) for Swift, Kotlin and Python.
+//!
+//! Configuration is a JSON object string, as in the other bindings, so new
+//! decoder settings need no interface change. Results and events are typed
+//! records; they are filled from the decoder's JSON, so new fields there do
+//! not break this crate (they show up in `json`, and unknown event kinds as
+//! `StreamEvent::Other`).
+
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum MorseError {
+    /// Invalid configuration or arguments.
+    #[error("{msg}")]
+    Config { msg: String },
+    /// The file could not be read or decoded.
+    #[error("{msg}")]
+    Io { msg: String },
+}
+
+fn config_err(msg: String) -> MorseError {
+    MorseError::Config { msg }
+}
+
+/// Result of a batch decode.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DecodeResult {
+    pub text: String,
+    /// Code groups as sent, e.g. `[".-", "-...", " "]`; `" "` is a word break.
+    pub raw: Vec<String>,
+    pub carrier_hz: Option<f32>,
+    pub wpm: Option<f32>,
+    pub snr_db: Option<f32>,
+    pub timing_misfit: Option<f32>,
+    /// `ok`, `no_signal` or `low_confidence`.
+    pub status: String,
+    /// The full result as JSON (includes fields added later).
+    pub json: String,
+}
+
+/// Streaming event. Host contract: keep the final text and a map
+/// seg -> text of provisional segments; show final text + map values in seg
+/// order. `Partial` adds a segment, `Revise` replaces its text (empty:
+/// removed), `Final` removes it and appends its text to the final text.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum StreamEvent {
+    Partial { seg: u64, text: String, raw: String, start_s: f64, end_s: f64 },
+    Revise { seg: u64, text: String, raw: String },
+    Final { seg: u64, text: String, raw: String },
+    Meta { status: String, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
+    /// An event kind this binding does not know yet, as JSON.
+    Other { json: String },
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+}
+
+fn f(v: &Value, k: &str) -> Option<f32> {
+    v.get(k).and_then(Value::as_f64).map(|x| x as f32)
+}
+
+fn result_from(v: Value) -> DecodeResult {
+    DecodeResult {
+        text: s(&v, "text"),
+        raw: v.get("raw").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        carrier_hz: f(&v, "carrier_hz"),
+        wpm: f(&v, "wpm"),
+        snr_db: f(&v, "snr_db"),
+        timing_misfit: f(&v, "timing_misfit"),
+        status: s(&v, "status"),
+        json: v.to_string(),
+    }
+}
+
+fn event_from(v: Value) -> StreamEvent {
+    let seg = v.get("seg").and_then(Value::as_u64).unwrap_or_default();
+    match v.get("kind").and_then(Value::as_str) {
+        Some("partial") => StreamEvent::Partial {
+            seg,
+            text: s(&v, "text"),
+            raw: s(&v, "raw"),
+            start_s: v.get("start_s").and_then(Value::as_f64).unwrap_or_default(),
+            end_s: v.get("end_s").and_then(Value::as_f64).unwrap_or_default(),
+        },
+        Some("revise") => StreamEvent::Revise { seg, text: s(&v, "text"), raw: s(&v, "raw") },
+        Some("final") => StreamEvent::Final { seg, text: s(&v, "text"), raw: s(&v, "raw") },
+        Some("meta") => StreamEvent::Meta { status: s(&v, "status"), carrier_hz: f(&v, "carrier_hz"), wpm: f(&v, "wpm"), snr_db: f(&v, "snr_db") },
+        _ => StreamEvent::Other { json: v.to_string() },
+    }
+}
+
+fn to_value<T: serde::Serialize>(x: &T) -> Value {
+    serde_json::from_str(&morse_bind::to_json(x)).unwrap_or(Value::Null)
+}
+
+fn events(ev: &[morse_bind::StreamEvent]) -> Vec<StreamEvent> {
+    match to_value(&ev) {
+        Value::Array(a) => a.into_iter().map(event_from).collect(),
+        _ => vec![],
+    }
+}
+
+/// Library version.
+#[uniffi::export]
+pub fn version() -> String {
+    morse_bind::VERSION.to_string()
+}
+
+/// Default configuration as JSON (stream keys, decoder keys under `decoder`).
+#[uniffi::export]
+pub fn default_config_json() -> String {
+    morse_bind::default_config_json()
+}
+
+/// Batch-decode mono PCM at `sample_rate` Hz.
+#[uniffi::export]
+pub fn decode_pcm(samples: Vec<f32>, sample_rate: u32, config_json: Option<String>) -> Result<DecodeResult, MorseError> {
+    morse_bind::decode_samples(samples, sample_rate, config_json.as_deref()).map(|r| result_from(to_value(&r))).map_err(config_err)
+}
+
+/// Batch-decode an audio file (WAV).
+#[uniffi::export]
+pub fn decode_file(path: String, config_json: Option<String>) -> Result<DecodeResult, MorseError> {
+    morse_bind::decoder_config(config_json.as_deref()).map_err(config_err)?;
+    morse_bind::decode_path(&path, config_json.as_deref()).map(|r| result_from(to_value(&r))).map_err(|msg| MorseError::Io { msg })
+}
+
+/// Streaming decoder. Thread-safe (calls are serialised); feed it from one
+/// audio thread for meaningful stream time.
+#[derive(uniffi::Object)]
+pub struct StreamDecoder {
+    inner: Mutex<morse_bind::StreamDecoder>,
+}
+
+impl StreamDecoder {
+    fn with<T>(&self, f: impl FnOnce(&mut morse_bind::StreamDecoder) -> T) -> T {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut g)
+    }
+}
+
+#[uniffi::export]
+impl StreamDecoder {
+    /// `config_json` may include `pin_hz` to fix the carrier.
+    #[uniffi::constructor]
+    pub fn new(sample_rate: u32, config_json: Option<String>) -> Result<Arc<Self>, MorseError> {
+        let d = morse_bind::new_stream(sample_rate, config_json.as_deref()).map_err(config_err)?;
+        Ok(Arc::new(Self { inner: Mutex::new(d) }))
+    }
+
+    /// Feed samples; returns the events since the last call.
+    pub fn push(&self, samples: Vec<f32>) -> Vec<StreamEvent> {
+        self.with(|d| {
+            d.push(&samples);
+            events(&d.poll())
+        })
+    }
+
+    /// End of input: finalise everything (stream time continues).
+    pub fn flush(&self) -> Vec<StreamEvent> {
+        self.with(|d| events(&d.flush()))
+    }
+
+    /// Final text followed by the provisional segments.
+    pub fn text(&self) -> String {
+        self.with(|d| d.text())
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.with(|d| d.sample_rate())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_and_silence() {
+        assert!(matches!(decode_pcm(vec![0.0; 10], 8000, Some(r#"{"x":1}"#.into())), Err(MorseError::Config { .. })));
+        assert!(matches!(decode_file("/nonexistent.wav".into(), None), Err(MorseError::Io { .. })));
+        let r = decode_pcm(vec![0.0; 8000], 8000, None).unwrap();
+        assert_eq!(r.status, "no_signal");
+        assert!(StreamDecoder::new(0, None).is_err());
+    }
+
+    #[test]
+    fn unknown_event_kind_is_kept() {
+        let e = event_from(serde_json::json!({"kind": "alphabet", "name": "latin"}));
+        assert!(matches!(e, StreamEvent::Other { json } if json.contains("alphabet")));
+    }
+}

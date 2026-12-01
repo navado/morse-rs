@@ -5,7 +5,7 @@ mod ingest;
 mod types;
 
 pub use ingest::read_wav;
-pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
+pub use types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status};
 
 mod frontend;
 pub use frontend::{
@@ -29,11 +29,15 @@ mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
 pub use pipeline::{
     analyse, decode_carrier, decode_file, decode_pcm, decode_tone, evidence_for, fading, non_morse,
-    non_morse_verdict, read_tokens, Analysis, DetectorParams,
+    non_morse_verdict, read_hyp, read_tokens, segments, Analysis, DetectorParams,
 };
 
+mod american;
+pub use american::{decode_american, read_american};
 mod lattice;
+mod pack;
 mod prior;
+pub use pack::{find_pack, pack, register_pack, registered_packs, ActivePacks, NgramLm, Pack, PackError, PackId, MAX_ACTIVE, MAX_PACK_BYTES, PACK_VERSION};
 pub use lattice::{
     decode_lattice, decode_lattice_nbest, decode_lattice_soft, DurClass, DurationModel, Hyp,
     LatticeConfig,

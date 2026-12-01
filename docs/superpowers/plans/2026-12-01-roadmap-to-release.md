@@ -60,3 +60,15 @@
     - CI (test, clippy, wasm, python); release workflow building CLI binaries for Linux, macOS and Windows; local build script.
     - Screenshots and short videos of the web tools (headless, fake media) and a synthetic decode video; history and licence audit.
 11. **Independent review (Fable)** of the whole repository and results; fix the findings; final tracker update.
+
+## Phase 4 (M7) results
+
+Done; details in `2026-12-01-m7-alphabets.md`.
+
+- **Tables**: 17 in `morse-core`, including Wabun shifts, SKATS composition, American Morse (own timing and decoder) and the Chinese telegraph codebook.
+- **Packs**: 14 `MPK1` packs, 37–233 KB each.
+- **Held-out CER, alphabet locked** (and with ITU Latin also active): 0.00 % at clean and 12 dB for every language.
+- **Mixed traffic**: alphabet sequence right in 100 % of cases.
+- **American Morse**: 0.16 % CER.
+- **Default path unchanged**: held-out ≥ 3 dB 4.52 % batch, 4.55 % stream; M1 28.31 %.
+- **Taps, both orientations**: m5 12 dB unchanged at 12.64 %; tuning seed 19.6 → 15.3 %.

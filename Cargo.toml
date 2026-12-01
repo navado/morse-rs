@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "bindings/core", "bindings/c", "bindings/python", "bindings/uniffi"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ rust-version = "1.80"
 morse-core = { path = "crates/morse-core" }
 morse-synth = { path = "crates/morse-synth" }
 morse-decoder = { path = "crates/morse-decoder" }
+morse-bind = { path = "bindings/core" }
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -27,6 +28,15 @@ tempfile = "3"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Small builds for the browser and phones: `--profile lite` (see
+# scripts/build-bindings.sh). Size over speed, panics abort.
+[profile.lite]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"
+strip = true
 
 [profile.dev]
 opt-level = 1

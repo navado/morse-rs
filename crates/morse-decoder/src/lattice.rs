@@ -11,10 +11,11 @@
 
 use std::collections::BTreeMap;
 
-use morse_core::decode_code;
+use morse_core::{decode_code, TableKind, WABUN_SHIFT_IN, WABUN_SHIFT_OUT};
 
 use crate::detector::KeyEvent;
 use crate::lookup::{Token, UNKNOWN};
+use crate::pack::{ActivePacks, Pack};
 use crate::prior::{sym_of, Prior, SYMBOLS};
 use crate::timing::TimingEstimate;
 
@@ -159,11 +160,16 @@ pub struct LatticeConfig {
     /// noise blip as part of a gap, a fade gap as part of a mark), on top of
     /// the event's own evidence; `None` disables flips.
     pub flip_base: Option<f64>,
+    /// Alphabets (language packs) to read with; empty: ITU Latin with the
+    /// prior passed to the search.
+    pub packs: ActivePacks,
+    /// Cost (nats) of switching alphabet at a word gap.
+    pub switch_penalty: f64,
 }
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None }
+        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 3.0 }
     }
 }
 
@@ -181,6 +187,7 @@ const NONE: usize = usize::MAX;
 
 struct Node {
     tok: Token,
+    alpha: u8,
     prev: usize,
 }
 
@@ -241,6 +248,8 @@ impl PartialOrd for Code {
 #[derive(Clone)]
 struct State {
     score: f64,
+    /// Alphabet (index into the search's packs).
+    alpha: u8,
     ctx: (usize, usize),
     group: Code,
     gstart: f64,
@@ -252,45 +261,93 @@ struct State {
     open: (bool, f64, f64),
 }
 
+/// One alphabet of the search: a pack, read with its own table and model
+/// (the built-in `en` with the compiled prior, exactly as without packs).
+struct Alpha<'a> {
+    pack: &'a Pack,
+    /// Prior of the built-in pack.
+    prior: Option<&'a Prior>,
+    builtin: bool,
+}
+
 struct Search<'a> {
     nodes: Vec<Node>,
-    prior: Option<&'a Prior>,
+    alphas: Vec<Alpha<'a>>,
+    /// The Wabun alphabet, if active, and the one `SN` returns to.
+    wabun: Option<u8>,
+    home: u8,
     cfg: LatticeConfig,
 }
 
 impl Search<'_> {
-    fn push(&mut self, prev: usize, tok: Token) -> usize {
-        self.nodes.push(Node { tok, prev });
+    fn push(&mut self, prev: usize, tok: Token, alpha: u8) -> usize {
+        self.nodes.push(Node { tok, alpha, prev });
         self.nodes.len() - 1
     }
 
-    fn lm(&self, ctx: (usize, usize), c: usize) -> f64 {
-        match self.prior {
-            Some(p) if self.cfg.lm_weight > 0.0 => {
-                let lp = p.logp(ctx.0, ctx.1, c) as f64;
-                let u = self.cfg.prior_uniform;
-                let lp = if u > 0.0 { ((1.0 - u) * lp.exp() + u / SYMBOLS as f64).ln() } else { lp };
-                self.cfg.lm_weight as f64 * lp
-            }
-            _ => 0.0,
+    fn lm(&self, alpha: u8, ctx: (usize, usize), c: usize) -> f64 {
+        if self.cfg.lm_weight <= 0.0 {
+            return 0.0;
+        }
+        let a = &self.alphas[alpha as usize];
+        let (lp, n) = match (a.builtin, &a.pack.lm, a.prior) {
+            (true, _, Some(p)) => (p.logp(ctx.0, ctx.1, c) as f64, SYMBOLS),
+            (false, Some(lm), _) => (lm.logp(ctx.0, ctx.1, c) as f64, lm.symbols()),
+            _ => return 0.0,
+        };
+        let u = self.cfg.prior_uniform;
+        let lp = if u > 0.0 { ((1.0 - u) * lp.exp() + u / n as f64).ln() } else { lp };
+        self.cfg.lm_weight as f64 * lp
+    }
+
+    fn sym(&self, alpha: u8, text: &str) -> usize {
+        let a = &self.alphas[alpha as usize];
+        match (&a.pack.lm, a.builtin) {
+            (Some(lm), false) => lm.sym(text),
+            _ => sym_of(text),
         }
     }
 
-    /// Close the current code group into a character token.
+    /// Close the current code group into a character token. In Wabun's
+    /// presence, `DO` switches any other alphabet to Wabun and `SN` leaves it.
     fn flush(&mut self, s: &mut State) {
         if s.group.is_empty() {
             return;
         }
         let raw = s.group.to_string();
         s.group = Code::default();
-        let (text, valid) = match decode_code(&raw) {
+        if let Some(w) = self.wabun {
+            let shift = if s.alpha != w && raw == WABUN_SHIFT_IN {
+                Some(("<DO>", w))
+            } else if s.alpha == w && raw == WABUN_SHIFT_OUT {
+                Some(("<SN>", self.home))
+            } else {
+                None
+            };
+            if let Some((text, to)) = shift {
+                let tok = Token { text: text.into(), raw, start_s: s.gstart, end_s: s.gend };
+                if to == w {
+                    s.alpha = to;
+                    s.last = self.push(s.last, tok, to);
+                } else {
+                    s.last = self.push(s.last, tok, s.alpha);
+                    s.alpha = to;
+                }
+                s.ctx = (0, 0);
+                s.chars = true;
+                return;
+            }
+        }
+        let a = &self.alphas[s.alpha as usize];
+        let text = if a.builtin { decode_code(&raw) } else { a.pack.table.decode(&raw) };
+        let (text, valid) = match text {
             Some(t) => (t, true),
             None => (UNKNOWN.to_string(), false),
         };
-        let c = sym_of(&text);
-        s.score += self.lm(s.ctx, c) - if valid { 0.0 } else { self.cfg.invalid_penalty };
+        let c = self.sym(s.alpha, &text);
+        s.score += self.lm(s.alpha, s.ctx, c) - if valid { 0.0 } else { self.cfg.invalid_penalty };
         s.ctx = (s.ctx.1, c);
-        s.last = self.push(s.last, Token { text, raw, start_s: s.gstart, end_s: s.gend });
+        s.last = self.push(s.last, Token { text, raw, start_s: s.gstart, end_s: s.gend }, s.alpha);
         s.chars = true;
     }
 
@@ -298,9 +355,30 @@ impl Search<'_> {
         if !s.chars {
             return;
         }
-        s.score += self.lm(s.ctx, 0);
+        s.score += self.lm(s.alpha, s.ctx, 0);
         s.ctx = (s.ctx.1, 0);
-        s.last = self.push(s.last, Token { text: " ".into(), raw: " ".into(), start_s, end_s });
+        s.last = self.push(s.last, Token { text: " ".into(), raw: " ".into(), start_s, end_s }, s.alpha);
+    }
+
+    /// The state after a word gap read in each other alphabet (not into
+    /// or out of Wabun, which only its shifts switch).
+    fn switches(&self, s: &State, out: &mut Vec<State>) {
+        if self.alphas.len() < 2 || !s.chars {
+            return;
+        }
+        // Wabun is entered and left by its shifts only (DO / SN), as sent
+        if self.wabun == Some(s.alpha) {
+            return;
+        }
+        for j in 0..self.alphas.len() as u8 {
+            if j != s.alpha && self.wabun != Some(j) {
+                let mut n = s.clone();
+                n.alpha = j;
+                n.ctx = (0, 0);
+                n.score -= self.cfg.switch_penalty;
+                out.push(n);
+            }
+        }
     }
 }
 
@@ -308,13 +386,13 @@ impl Search<'_> {
 /// an ordered map, and the stable sort keeps the key order among equal
 /// scores (a hash map here gave different text on each run of the same
 /// input whenever scores tied).
-/// (prior context, open group, open run polarity and length in 10 us).
-type StateKey = ((usize, usize), Code, (bool, i64));
+/// (alphabet, prior context, open group, open run polarity and length in 10 us).
+type StateKey = (u8, (usize, usize), Code, (bool, i64));
 
 fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
     let mut best: BTreeMap<StateKey, State> = BTreeMap::new();
     for s in states {
-        let k = (s.ctx, s.group, (s.open.0, (s.open.2 * 1e5).round() as i64));
+        let k = (s.alpha, s.ctx, s.group, (s.open.0, (s.open.2 * 1e5).round() as i64));
         match best.get(&k) {
             Some(b) if b.score >= s.score => {}
             _ => {
@@ -324,7 +402,12 @@ fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
     }
     let mut v: Vec<State> = best.into_values().collect();
     v.sort_by(|a, b| b.score.total_cmp(&a.score));
-    v.truncate(beam.max(1));
+    // the beam is per alphabet, so a slower-starting alphabet survives
+    let mut count = [0usize; 256];
+    v.retain(|s| {
+        count[s.alpha as usize] += 1;
+        count[s.alpha as usize] <= beam.max(1)
+    });
     v
 }
 
@@ -347,6 +430,9 @@ pub fn decode_lattice(events: &[KeyEvent], est: &TimingEstimate, prior: Option<&
 pub struct Hyp {
     pub score: f64,
     pub tokens: Vec<Token>,
+    /// Alphabet of each token: an index into `LatticeConfig::packs`
+    /// (0 = the built-in `en` when no packs are set).
+    pub alphas: Vec<u8>,
 }
 
 /// The `n` best distinct end states of the beam, best first, read with a
@@ -367,9 +453,14 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
     if first >= last {
         return vec![];
     }
-    let mut search = Search { nodes: Vec::new(), prior, cfg };
+    let packs = cfg.packs.packs();
+    let alphas: Vec<Alpha> = packs.iter().map(|p| Alpha { pack: p, prior, builtin: p.is_builtin() }).collect();
+    let wabun = packs.iter().position(|p| p.kind() == TableKind::Wabun).map(|i| i as u8);
+    let home = packs.iter().position(|p| p.kind() != TableKind::Wabun).unwrap_or(0) as u8;
+    let mut search = Search { nodes: Vec::new(), alphas, wabun, home, cfg };
     let e0 = events[first];
-    let mut states = vec![State { score: 0.0, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s) }];
+    let states: Vec<State> = (0..search.alphas.len() as u8).map(|alpha| State { score: 0.0, alpha, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s) }).collect();
+    let mut states = states;
     let max_flip = FLIP_MAX_DITS * model.marks[0].mean_s;
     // close each state's open run into its readings; the new open run is `then`
     let close = |search: &mut Search, states: &[State], then: Option<(bool, f64, f64)>, out: &mut Vec<State>| {
@@ -412,6 +503,9 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
                     }
                     if let Some(t) = then {
                         n.open = t;
+                    }
+                    if k == 2 {
+                        search.switches(&n, out);
                     }
                     out.push(n);
                 }
@@ -484,13 +578,16 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
         .take(n.max(1))
         .map(|st| {
             let mut out = Vec::new();
+            let mut alphas = Vec::new();
             let mut i = st.last;
             while i != NONE {
                 out.push(search.nodes[i].tok.clone());
+                alphas.push(search.nodes[i].alpha);
                 i = search.nodes[i].prev;
             }
             out.reverse();
-            Hyp { score: st.score, tokens: out }
+            alphas.reverse();
+            Hyp { score: st.score, tokens: out, alphas }
         })
         .collect()
 }

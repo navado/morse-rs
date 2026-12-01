@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use morse_decoder::live::{LiveConfig, LiveEvent, LiveSession, LiveText};
-use morse_decoder::read_wav;
+use morse_decoder::{read_wav, DecoderConfig, StreamConfig};
 
 pub struct ListenOpts {
     pub wav: Option<PathBuf>,
@@ -23,6 +23,7 @@ pub struct ListenOpts {
     pub no_redecode: bool,
     pub window_s: f64,
     pub seconds: Option<f64>,
+    pub decoder: DecoderConfig,
 }
 
 struct Printer {
@@ -70,7 +71,8 @@ impl Printer {
 }
 
 pub fn run(o: ListenOpts) -> Result<()> {
-    let cfg = LiveConfig { redecode: !o.no_redecode, window_s: o.window_s.max(1.0), ..Default::default() };
+    let stream = StreamConfig { decoder: o.decoder, ..Default::default() };
+    let cfg = LiveConfig { stream, redecode: !o.no_redecode, window_s: o.window_s.max(1.0), ..Default::default() };
     let mut s = LiveSession::new(cfg);
     let mut p = Printer { json: o.json, host: LiveText::default(), out: std::io::stdout() };
     match &o.wav {

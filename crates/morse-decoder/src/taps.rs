@@ -770,42 +770,56 @@ const CANDIDATE_STRENGTH: f32 = 0.6;
 /// Key-down intervals of a tap recording (straight-key mode) and the
 /// median press strength in dB over the detection level.
 pub fn tap_marks(pcm: &Pcm) -> (Vec<(f64, f64)>, f32) {
+    let (mut r, snr) = tap_readings(pcm);
+    (if r.is_empty() { vec![] } else { r.swap_remove(0).0 }, snr)
+}
+
+/// Key-down intervals with their segmental score (lower is better).
+type Reading = (Vec<(f64, f64)>, f64);
+
+/// The best reading of each orientation (press/release as labelled, and
+/// swapped), best segmental score first, with that score.
+fn tap_readings(pcm: &Pcm) -> (Vec<Reading>, f32) {
     let Some(det) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, None) else { return (vec![], 0.0) };
     let onsets = &det.onsets;
     let labels = label_onsets(onsets);
     let mut st: Vec<f32> = onsets.iter().zip(&labels).filter(|(_, l)| **l == TapLabel::Press).map(|(o, _)| o.strength).collect();
     let snr = 10.0 * median(&mut st).max(1.0).log10();
     let pairs = pair_onsets(onsets, &labels);
-    let (Some(u), Some(model)) = (unit_of(onsets, &labels), ClassModel::fit(onsets, &labels)) else { return (pairs, snr) };
+    let (Some(u), Some(model)) = (unit_of(onsets, &labels), ClassModel::fit(onsets, &labels)) else { return (vec![(pairs, 0.0)], snr) };
     let p = DpParams::default();
     // the unit from the first labelling can be off by a factor of two:
     // try a few around it and keep the best-scoring reading
     // and the first labelling may have press and release the wrong way
     // round: try the swapped class model too
-    let mut best = (vec![], f64::INFINITY);
     let swapped = (Detection { onsets: vec![], zp: det.zr.clone(), zr: det.zp.clone(), hop_s: det.hop_s }, model.swapped());
+    let mut out = vec![];
     for (d, m) in [(&det, &model), (&swapped.0, &swapped.1)] {
+        let mut best = (vec![], f64::INFINITY);
         for f in [0.5, 0.71, 1.0, 1.41, 2.0] {
             let r = segment_dp(d, m, u * f, &p);
             if r.1 < best.1 {
                 best = r;
             }
         }
-    }
-    let mut marks = orient_marks(best.0);
-    // re-learn both key sounds, the class model and the unit from the
-    // decoded marks (many more clicks than the first pass), then search again
-    for _ in 0..p.iters {
-        let mut m: Vec<f64> = marks.iter().map(|(a, b)| b - a).collect();
-        if m.len() < 8 {
-            break;
+        let score = best.1;
+        let mut marks = orient_marks(best.0);
+        // re-learn both key sounds, the class model and the unit from the
+        // decoded marks (many more clicks than the first pass), then search again
+        for _ in 0..p.iters {
+            let mut m: Vec<f64> = marks.iter().map(|(a, b)| b - a).collect();
+            if m.len() < 8 {
+                break;
+            }
+            m.sort_by(|a, b| a.total_cmp(b));
+            let Some(d2) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, Some(&marks)) else { break };
+            let Some(m2) = ClassModel::fit_marks(&d2, &marks) else { break };
+            marks = orient_marks(segment_dp(&d2, &m2, m[m.len() / 4], &p).0);
         }
-        m.sort_by(|a, b| a.total_cmp(b));
-        let Some(d2) = detect(&pcm.samples, pcm.sr, CANDIDATE_STRENGTH, Some(&marks)) else { break };
-        let Some(m2) = ClassModel::fit_marks(&d2, &marks) else { break };
-        marks = orient_marks(segment_dp(&d2, &m2, m[m.len() / 4], &p).0);
+        out.push((marks, score));
     }
-    (marks, snr)
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    (out, snr)
 }
 
 /// Word gaps (7 units) are the longest silences and no mark is that long.
@@ -1020,14 +1034,41 @@ fn segment_dp(d: &Detection, m: &ClassModel, u: f64, p: &DpParams) -> (Vec<(f64,
     (marks, score)
 }
 
-/// Decode keyboard taps (straight-key mode).
-pub fn decode_taps(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
-    let (marks, snr) = tap_marks(pcm);
-    if marks.len() < 2 {
-        return DecodeResult::no_signal(None);
+/// How much better (nats per character) the inverted reading must score.
+const INVERT_MARGIN: f32 = 0.3;
+
+/// Mean language-model log-probability per character of a result's text
+/// under the active packs (best pack), with unknown groups as a heavy
+/// penalty; no text scores lowest.
+fn text_score(r: &DecodeResult, cfg: &DecoderConfig) -> f32 {
+    if r.text.trim().is_empty() {
+        return f32::NEG_INFINITY;
     }
-    let bb = tap_baseband(&marks, pcm.duration_s() + 0.2);
-    let mut r = decode_carrier(&bb, Carrier { freq_hz: 0.0, peak_db: snr, threshold_db: 0.0 }, cfg);
+    let n = r.text.chars().filter(|c| !c.is_whitespace()).count().max(1) as f32;
+    let unknown = r.text.matches(crate::lookup::UNKNOWN).count() as f32;
+    let lm = cfg.packs.packs().iter().filter_map(|p| p.score_text(&r.text)).fold(f32::NEG_INFINITY, f32::max);
+    lm - 6.0 * unknown / n
+}
+
+/// Decode keyboard taps (straight-key mode). Press and release clicks can
+/// sound alike, and then the segmental search may read the whole clip
+/// inverted (gaps as marks): both orientations are decoded and the one the
+/// language prior scores higher is kept (ties: the better segmental score).
+pub fn decode_taps(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
+    let (readings, snr) = tap_readings(pcm);
+    let carrier = Carrier { freq_hz: 0.0, peak_db: snr, threshold_db: 0.0 };
+    let mut best: Option<(f32, DecodeResult)> = None;
+    for (i, (marks, _)) in readings.iter().enumerate() {
+        if marks.len() < 2 {
+            continue;
+        }
+        let r = decode_carrier(&tap_baseband(marks, pcm.duration_s() + 0.2), carrier, cfg);
+        let sc = text_score(&r, cfg) - if i == 0 { 0.0 } else { INVERT_MARGIN };
+        if best.as_ref().is_none_or(|b| sc > b.0) {
+            best = Some((sc, r));
+        }
+    }
+    let Some((_, mut r)) = best else { return DecodeResult::no_signal(None) };
     r.carrier_hz = None;
     if r.status == Status::NoSignal {
         r.snr_db = Some(snr);

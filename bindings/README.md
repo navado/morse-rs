@@ -1,0 +1,46 @@
+# Host bindings
+
+One Rust API, four wrappers. All of them take the configuration as a JSON
+object merged over the defaults (see `bindings/core/src/lib.rs`), so a new
+decoder setting reaches every host without an interface change.
+
+| Directory | Crate | Host | Artifacts |
+|-----------|-------|------|-----------|
+| `core/`   | `morse-bind` | shared glue: config JSON, batch/stream helpers, test fixtures | rlib |
+| `c/`      | `morse-ffi`  | C / C++ / any FFI (server, CLI) | `libmorse.{a,so,dylib}`, `include/morse.h` |
+| `python/` | `morse-py`   | Python ≥ 3.9 (PyO3, maturin), package `morse_rs` | abi3 wheel |
+| `wasm/`   | (`crates/morse-wasm`) | browser, Node (ES module + d.ts) | `morse.wasm`, `morse.js` |
+| `uniffi/` | `morse-uniffi` | Swift (iOS), Kotlin (Android) via UniFFI | `libmorse_uniffi.{a,so,dylib}` + generated sources |
+
+Build everything, and with `--test` run each binding's tests:
+
+```sh
+scripts/build-bindings.sh --test            # or: ... --test c python wasm uniffi
+```
+
+## Configuration keys
+
+`default_config()` (every binding has one) returns the defaults:
+
+```json
+{"decoder": {"min_peak_db": 2.0, "beam": 32, "lm_weight": 1.0, "channels": "all", ...},
+ "history_s": 30.0, "analysis_hop_s": 0.05, ...}
+```
+
+Pass any of these back, flat (`{"beam": 16}`) or nested
+(`{"decoder": {"beam": 16}}`). Stream decoders also take `pin_hz` (fix the
+carrier, as in a band view). Unknown keys are errors. Batch decoding ignores
+the stream-only keys.
+
+## Tests
+
+Every binding runs the same synthetic fixtures (`cargo run -p morse-bind
+--features fixtures --example fixtures -- DIR`, "PARIS CQ DE W1ABC K" at 20
+and 40 WPM clean and 20 WPM at 12 dB) and the same streaming latency rule as
+`crates/morse-decoder/tests/stream_latency.rs`: once the decoder is warm
+(letter gap after 3 s), each letter must be shown within 200 ms of its
+letter gap closing.
+
+On-device latency on real phones has not been measured (no hardware in this
+run). The UniFFI layer is exercised through its generated Python bindings and
+a Swift program on macOS; Kotlin sources are generated but not compiled here.

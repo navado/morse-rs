@@ -3,12 +3,64 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{read_wav, DecoderConfig, MediumMode, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_american, read_wav, register_pack, registered_packs, ActivePacks, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder};
 
 #[path = "../cli/media.rs"]
 mod media;
 #[path = "../cli/listen.rs"]
 mod listen;
+
+mod bundled {
+    include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
+}
+
+/// Language pack options shared by `decode`, `stream` and `listen`.
+#[derive(clap::Args)]
+struct PackArgs {
+    /// Language packs to read with, comma-separated (e.g. `ru,el`; see
+    /// `morse packs list`). The built-in `en` (ITU Latin, ham English) is
+    /// added unless `--no-latin`; each segment takes the best alphabet.
+    #[arg(long, value_delimiter = ',')]
+    packs: Vec<String>,
+    /// Extra pack files (.mpk) to load.
+    #[arg(long)]
+    pack_file: Vec<PathBuf>,
+    /// Do not add the built-in `en` to `--packs`.
+    #[arg(long)]
+    no_latin: bool,
+    /// Cost of an alphabet switch at a word gap, nats.
+    #[arg(long)]
+    switch_penalty: Option<f32>,
+}
+
+/// Register the bundled packs and any `--pack-file`.
+fn load_packs(files: &[PathBuf]) -> Result<()> {
+    for (name, bytes) in bundled::BUNDLED {
+        let p = Pack::from_bytes(bytes).map_err(|e| anyhow::anyhow!("bundled pack {name}: {e}"))?;
+        register_pack(p);
+    }
+    for f in files {
+        let p = Pack::from_bytes(&std::fs::read(f)?).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+        register_pack(p);
+    }
+    Ok(())
+}
+
+impl PackArgs {
+    fn config(&self) -> Result<DecoderConfig> {
+        load_packs(&self.pack_file)?;
+        let mut cfg = DecoderConfig::default();
+        if !self.packs.is_empty() {
+            let mut ids: Vec<String> = if self.no_latin { vec![] } else { vec!["en".into()] };
+            ids.extend(self.packs.iter().cloned());
+            cfg.packs = ActivePacks::from_ids(&ids).map_err(|e| anyhow::anyhow!("{e} (see `morse packs list`)"))?;
+        }
+        if let Some(p) = self.switch_penalty {
+            cfg.switch_penalty = p;
+        }
+        Ok(cfg)
+    }
+}
 
 /// Morse decoder.
 #[derive(Parser)]
@@ -33,6 +85,11 @@ enum Cmd {
         /// or `taps` forces a front end.
         #[arg(long, default_value = "auto")]
         medium: MediumMode,
+        #[command(flatten)]
+        packs: PackArgs,
+        /// Read American (railroad) Morse timing and codes (tone .wav input).
+        #[arg(long)]
+        american: bool,
     },
     /// Feed a WAV file through the streaming decoder and print each event as
     /// a JSON line (as fast as possible, not paced to real time). Tone input
@@ -42,6 +99,8 @@ enum Cmd {
         /// Chunk size pushed between polls, milliseconds.
         #[arg(long, default_value_t = 20)]
         chunk_ms: u32,
+        #[command(flatten)]
+        packs: PackArgs,
     },
     /// Live decoding with a rolling window and background re-decode: the
     /// default microphone (builds with `--features capture`), or a WAV file
@@ -73,13 +132,47 @@ enum Cmd {
         /// Stop after this many seconds of audio.
         #[arg(long)]
         seconds: Option<f64>,
+        #[command(flatten)]
+        packs: PackArgs,
+    },
+    /// Language packs.
+    Packs {
+        #[command(subcommand)]
+        cmd: PacksCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum PacksCmd {
+    /// List the available packs (built in, bundled, and `--pack-file`).
+    List {
+        #[arg(long)]
+        pack_file: Vec<PathBuf>,
     },
 }
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Decode { file, json, medium } => {
-            let r = media::decode_media(&file, &DecoderConfig::default(), medium)?;
+        Cmd::Packs { cmd: PacksCmd::List { pack_file } } => {
+            load_packs(&pack_file)?;
+            println!("{:<4} {:<12} {:<10} {:>8}  name", "id", "table", "kind", "bytes");
+            for p in registered_packs() {
+                let size = if p.is_builtin() { "built-in".to_string() } else { p.to_bytes().len().to_string() };
+                println!("{:<4} {:<12} {:<10} {:>8}  {}", p.id, p.table.id, format!("{:?}", p.kind()).to_lowercase(), size, p.name);
+            }
+        }
+        Cmd::Decode { file, json, medium, packs, american } => {
+            let cfg = packs.config()?;
+            if american {
+                let r = decode_american(&read_wav(&file)?, &cfg);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&r)?);
+                } else {
+                    println!("{}", r.text);
+                }
+                return Ok(());
+            }
+            let r = media::decode_media(&file, &cfg, medium)?;
             if json {
                 let v = serde_json::to_value(&r)?;
                 println!("{}", serde_json::to_string_pretty(&v)?);
@@ -93,9 +186,10 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Stream { file, chunk_ms } => {
+        Cmd::Stream { file, chunk_ms, packs } => {
+            let cfg = packs.config()?;
             let pcm = read_wav(&file)?;
-            let mut d = StreamDecoder::new(pcm.sr, StreamConfig::default());
+            let mut d = StreamDecoder::new(pcm.sr, StreamConfig { decoder: cfg, ..Default::default() });
             let chunk = ((pcm.sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
             let mut out = std::io::stdout().lock();
             let mut emit = |t: f64, evs: Vec<morse_decoder::StreamEvent>| -> Result<()> {
@@ -115,8 +209,9 @@ fn main() -> Result<()> {
             emit(n as f64 / pcm.sr as f64, d.flush())?;
             eprintln!("{}", d.final_text());
         }
-        Cmd::Listen { wav, realtime, speed, chunk_ms, json, no_redecode, window, seconds } => {
-            listen::run(listen::ListenOpts { wav, realtime, speed, chunk_ms, json, no_redecode, window_s: window, seconds })?;
+        Cmd::Listen { wav, realtime, speed, chunk_ms, json, no_redecode, window, seconds, packs } => {
+            let decoder = packs.config()?;
+            listen::run(listen::ListenOpts { wav, realtime, speed, chunk_ms, json, no_redecode, window_s: window, seconds, decoder })?;
         }
     }
     Ok(())

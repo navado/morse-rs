@@ -10,3 +10,6 @@
 /tools/light/morse.wasm
 /tools/live/morse.wasm
 /tools/live/test/*.png
+/bindings/wasm/morse.wasm
+/bindings/uniffi/out/
+__pycache__/

@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use morse_decoder::{decode_pcm, CarrierSearch, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_pcm, register_pack, ActivePacks, CarrierSearch, DecoderConfig, Pack, Pcm, StreamConfig, StreamDecoder};
 
 pub struct Handle {
     dec: StreamDecoder,
@@ -16,6 +16,68 @@ pub struct Handle {
 
 thread_local! {
     static OUT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Packs active for decoders created from now on (`md_set_packs`).
+    static PACKS: RefCell<ActivePacks> = RefCell::new(ActivePacks::default());
+}
+
+fn decoder_config() -> DecoderConfig {
+    DecoderConfig { packs: PACKS.with(|p| *p.borrow()), ..Default::default() }
+}
+
+fn stream_config() -> StreamConfig {
+    StreamConfig { decoder: decoder_config(), ..Default::default() }
+}
+
+/// Allocate `n` bytes (zeroed), e.g. for a pack file. Free with `md_free_u8`.
+#[no_mangle]
+pub extern "C" fn md_alloc_u8(n: usize) -> *mut u8 {
+    let mut v = vec![0u8; n];
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `ptr` must come from `md_alloc_u8(n)` with the same `n`.
+#[no_mangle]
+pub unsafe extern "C" fn md_free_u8(ptr: *mut u8, n: usize) {
+    if !ptr.is_null() {
+        drop(Vec::from_raw_parts(ptr, n, n));
+    }
+}
+
+/// Load a language pack (`.mpk` bytes). Returns its registry index, or -1
+/// if the bytes are not a valid pack. The pack's id can then be named in
+/// `md_set_packs`.
+/// # Safety
+/// `ptr` points to `n` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_pack_load(ptr: *const u8, n: usize) -> i32 {
+    if ptr.is_null() {
+        return -1;
+    }
+    match Pack::from_bytes(std::slice::from_raw_parts(ptr, n)) {
+        Ok(p) => register_pack(p) as i32,
+        Err(_) => -1,
+    }
+}
+
+/// Set the active packs for later `md_decode` calls and new handles:
+/// comma-separated ids (UTF-8, e.g. `en,ru`); empty restores the default
+/// (built-in ITU Latin + English). Returns 0, or -1 if an id is not loaded.
+/// # Safety
+/// `ptr` points to `n` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_set_packs(ptr: *const u8, n: usize) -> i32 {
+    let s = if ptr.is_null() { "" } else { std::str::from_utf8(std::slice::from_raw_parts(ptr, n)).unwrap_or("") };
+    let ids: Vec<&str> = s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
+    match ActivePacks::from_ids(&ids) {
+        Ok(a) => {
+            PACKS.with(|p| *p.borrow_mut() = a);
+            0
+        }
+        Err(_) => -1,
+    }
 }
 
 fn set_out(s: String) -> usize {
@@ -45,7 +107,7 @@ pub unsafe extern "C" fn md_free(ptr: *mut f32, n: usize) {
 
 #[no_mangle]
 pub extern "C" fn md_new(sr: u32) -> *mut Handle {
-    Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, StreamConfig::default()), out: String::new() }))
+    Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, stream_config()), out: String::new() }))
 }
 
 /// A stream decoder fixed to one carrier (band view, one per station).
@@ -54,7 +116,7 @@ pub extern "C" fn md_new(sr: u32) -> *mut Handle {
 /// `history_s / hop_s`, so a band view with many channels shortens them.
 #[no_mangle]
 pub extern "C" fn md_new_pinned(sr: u32, freq_hz: f32, hop_s: f32, history_s: f32) -> *mut Handle {
-    let mut cfg = StreamConfig::default();
+    let mut cfg = stream_config();
     if hop_s > 0.0 {
         cfg.analysis_hop_s = hop_s as f64;
     }
@@ -117,13 +179,99 @@ pub unsafe extern "C" fn md_out_ptr(h: *const Handle) -> *const u8 {
 #[no_mangle]
 pub unsafe extern "C" fn md_decode(ptr: *const f32, n: usize, sr: u32) -> usize {
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
-    let r = decode_pcm(&Pcm { sr, samples }, &DecoderConfig::default());
+    let r = decode_pcm(&Pcm { sr, samples }, &decoder_config());
     set_out(serde_json::to_string(&r).unwrap_or_default())
 }
 
 #[no_mangle]
 pub extern "C" fn md_global_ptr() -> *const u8 {
     OUT.with(|o| o.borrow().as_ptr())
+}
+
+// ---- Config-aware API (M8, used by bindings/wasm). Additive: the exports
+// above keep their signatures for tools/light and tools/band-live.
+
+/// Length of the global output (`md_global_ptr`).
+#[no_mangle]
+pub extern "C" fn md_global_len() -> usize {
+    OUT.with(|o| o.borrow().len())
+}
+
+/// Library version into the global output; returns its length.
+#[no_mangle]
+pub extern "C" fn md_version() -> usize {
+    set_out(morse_bind::VERSION.to_string())
+}
+
+/// Default configuration JSON into the global output; returns its length.
+#[no_mangle]
+pub extern "C" fn md_default_config() -> usize {
+    set_out(morse_bind::default_config_json())
+}
+
+/// Allocate `n` bytes (for config JSON). Free with `md_free_bytes(ptr, n)`.
+#[no_mangle]
+pub extern "C" fn md_alloc_bytes(n: usize) -> *mut u8 {
+    let mut v = vec![0u8; n];
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `ptr` must come from `md_alloc_bytes(n)` with the same `n`.
+#[no_mangle]
+pub unsafe extern "C" fn md_free_bytes(ptr: *mut u8, n: usize) {
+    if !ptr.is_null() {
+        drop(Vec::from_raw_parts(ptr, n, n));
+    }
+}
+
+/// # Safety
+/// `ptr` is null (with `len == 0`) or points to `len` readable bytes.
+unsafe fn cfg_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, String> {
+    if ptr.is_null() || len == 0 {
+        return Ok(None);
+    }
+    std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).map(Some).map_err(|_| "config is not valid UTF-8".to_string())
+}
+
+/// Stream decoder from a JSON config (see `morse-bind`; `pin_hz` pins the
+/// carrier). Null on error, with the message in the global output.
+/// # Safety
+/// `cfg_ptr` is null or points to `cfg_len` bytes of UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn md_new_cfg(sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> *mut Handle {
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::new_stream(sr, c)) {
+        Ok(dec) => Box::into_raw(Box::new(Handle { dec, out: String::new() })),
+        Err(e) => {
+            set_out(e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Batch decode with a JSON config. Returns the result's length (> 0) in the
+/// global output, or minus the length of an error message there.
+/// # Safety
+/// `ptr` points to `n` readable f32; `cfg_ptr` is null or `cfg_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_decode_cfg(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> isize {
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_samples(samples, sr, c)) {
+        Ok(r) => set_out(morse_bind::to_json(&r)) as isize,
+        Err(e) => -(set_out(e) as isize),
+    }
+}
+
+/// Current text (final + provisional) into the handle's output; its length.
+/// # Safety
+/// `h` from `md_new` / `md_new_cfg`.
+#[no_mangle]
+pub unsafe extern "C" fn md_text(h: *mut Handle) -> usize {
+    let Some(h) = h.as_mut() else { return 0 };
+    h.out = h.dec.text();
+    h.out.len()
 }
 
 /// Band scanner: a carrier search with forgetting, polled for every station.
@@ -203,24 +351,6 @@ pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize 
 
 // ---------------------------------------------------------------- live capture (M9)
 
-/// Allocate `n` bytes (zeroed), for video frames. Free with `md_free_u8(ptr, n)`.
-#[no_mangle]
-pub extern "C" fn md_alloc_u8(n: usize) -> *mut u8 {
-    let mut v = vec![0u8; n];
-    let p = v.as_mut_ptr();
-    std::mem::forget(v);
-    p
-}
-
-/// # Safety
-/// `ptr` must come from `md_alloc_u8(n)` with the same `n`.
-#[no_mangle]
-pub unsafe extern "C" fn md_free_u8(ptr: *mut u8, n: usize) {
-    if !ptr.is_null() {
-        drop(Vec::from_raw_parts(ptr, n, n));
-    }
-}
-
 /// Re-decode a window of `n` samples at `sr` that starts at host time `t0`
 /// (seconds, the host's clock) with the batch pipeline; the window's end is
 /// open (a character still being sent is left out) and a character cut by
@@ -235,7 +365,7 @@ pub unsafe extern "C" fn md_redecode(ptr: *const f32, n: usize, sr: u32, t0: f64
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
     let pcm = Pcm { sr: sr.max(1), samples };
     let hint = (hint_hz > 0.0).then_some(hint_hz);
-    let v = match morse_decoder::live::redecode_window(&pcm, t0, hint, &DecoderConfig::default()) {
+    let v = match morse_decoder::live::redecode_window(&pcm, t0, hint, &decoder_config()) {
         Some(r) => serde_json::json!({
             "ok": true, "carrier_hz": r.carrier_hz, "wpm": r.wpm, "misfit": r.misfit,
             "tokens": r.tokens.iter().map(|t| serde_json::json!({"text": t.text, "start_s": t.start_s, "end_s": t.end_s})).collect::<Vec<_>>(),
@@ -246,7 +376,7 @@ pub unsafe extern "C" fn md_redecode(ptr: *const f32, n: usize, sr: u32, t0: f64
 }
 
 /// Look for a keyed light in `frames` grey frames of `w * h` bytes each
-/// (concatenated) at `fps`: the video front end over the window. Global
+/// (concatenated, in memory from `md_alloc_u8`) at `fps`: the video front end over the window. Global
 /// output: JSON `{"status","text","wpm","roi":[x,y,w,h]|null,"polarity"}`.
 /// # Safety
 /// `ptr` points to `w * h * frames` readable bytes.
@@ -259,7 +389,7 @@ pub unsafe extern "C" fn md_video_find(ptr: *const u8, w: usize, h: usize, frame
     }
     let data = std::slice::from_raw_parts(ptr, fsz * frames);
     let vcfg = VideoConfig { grid_w: w, ..Default::default() };
-    let d = decode_frames(data.chunks_exact(fsz), w, h, fps.max(1.0), &DecoderConfig::default(), &vcfg);
+    let d = decode_frames(data.chunks_exact(fsz), w, h, fps.max(1.0), &decoder_config(), &vcfg);
     let v = serde_json::json!({ "status": d.result.status, "text": d.result.text, "wpm": d.result.wpm, "roi": d.video.roi, "polarity": d.video.polarity });
     set_out(v.to_string())
 }

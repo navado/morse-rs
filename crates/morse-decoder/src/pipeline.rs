@@ -5,11 +5,12 @@ use std::path::Path;
 use crate::detector::{detect_adaptive_levels, detect_levels, event_evidence, events_soft, fade_stats, floor_peak, merge_glitches, soft_levels, soft_window_s, KeyEvent};
 use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier, Envelope};
 use crate::ingest::read_wav;
-use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
+use crate::lattice::{decode_lattice_soft, DurationModel, Hyp, FLIP_MAX_DITS};
+use crate::pack::ActivePacks;
 use crate::lookup::{elements_to_text, tokens, Token};
 use crate::prior::Prior;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
-use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Status};
+use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status};
 
 /// Output of the S2+S3 passes over a baseband.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,14 +159,68 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
 /// Characters and word breaks of an analysis, read as `cfg` says: the
 /// lattice (duration model, beam, prior) or the fixed thresholds.
 pub fn read_tokens(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Vec<Token> {
+    read_hyp(a, cfg, closed).tokens
+}
+
+/// `read_tokens` with the alphabet of each token (lattice only; the fixed
+/// thresholds read ITU Latin).
+pub fn read_hyp(a: &Analysis, cfg: &DecoderConfig, closed: bool) -> Hyp {
     if cfg.lattice {
         let lc = cfg.lattice_config();
         let model = DurationModel::fit(&a.events, &a.est);
         let ev = (!a.evidence.is_empty()).then_some(a.evidence.as_slice());
-        decode_lattice_soft(&a.events, ev, &model, Prior::builtin(), lc, closed, 1).into_iter().next().map_or(vec![], |h| h.tokens)
+        decode_lattice_soft(&a.events, ev, &model, Prior::builtin(), lc, closed, 1).into_iter().next().unwrap_or(Hyp { score: 0.0, tokens: vec![], alphas: vec![] })
     } else {
-        tokens(&a.events, &a.est, closed)
+        let tokens = tokens(&a.events, &a.est, closed);
+        Hyp { score: 0.0, alphas: vec![0; tokens.len()], tokens }
     }
+}
+
+/// Text and alphabet segments of a reading: tokens are grouped by
+/// alphabet and each group's text composed by its pack (kana, Hangul,
+/// Hanzi). Word breaks at a switch stay with the segment they end.
+pub fn segments(h: &Hyp, packs: &ActivePacks) -> (String, Vec<Segment>) {
+    let list = packs.packs();
+    let mut segs: Vec<Segment> = vec![];
+    let mut raw = String::new();
+    let mut cur: Option<u8> = None;
+    let close = |segs: &mut Vec<Segment>, raw: &mut String, alpha: Option<u8>| {
+        if let Some(i) = alpha {
+            let p = list[i as usize];
+            let text = p.compose(raw.trim());
+            if !text.is_empty() {
+                if let Some(last) = segs.last_mut() {
+                    last.text.push(' ');
+                }
+                segs.push(Segment { alphabet: p.id.clone(), table: p.table.id.clone(), text, start_s: 0.0, end_s: 0.0 });
+            }
+        }
+        raw.clear();
+    };
+    let mut times: Vec<(f64, f64)> = vec![];
+    for (t, &al) in h.tokens.iter().zip(&h.alphas) {
+        if cur != Some(al) && t.text != " " {
+            close(&mut segs, &mut raw, cur);
+            cur = Some(al);
+            times.push((t.start_s, t.end_s));
+        }
+        if t.text != " " {
+            if let Some(x) = times.last_mut() {
+                x.1 = t.end_s;
+            }
+        }
+        raw.push_str(&t.text);
+    }
+    close(&mut segs, &mut raw, cur);
+    // segments that composed to nothing were skipped: times follow the kept ones
+    for (s, (a, b)) in segs.iter_mut().zip(times) {
+        (s.start_s, s.end_s) = (a, b);
+    }
+    let text: String = segs.iter().map(|s| s.text.as_str()).collect::<String>().trim_end().to_string();
+    if let Some(s) = segs.last_mut() {
+        s.text = s.text.trim_end().to_string();
+    }
+    (text, segs)
 }
 
 /// Decode a recording, routing it to the tone or the tap front end by
@@ -231,11 +286,17 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     if cfg.non_morse_gate && non_morse(&a) {
         return DecodeResult { status: Status::LowConfidence, wpm: Some(a.est.wpm), carrier_hz: Some(carrier.freq_hz), timing_misfit: Some(a.misfit), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
     }
-    let (mut text, raw) = if cfg.lattice {
-        let t = read_tokens(&a, cfg, true);
-        (t.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), t.into_iter().map(|t| t.raw).collect())
+    let (mut text, raw, segs) = if cfg.lattice {
+        let h = read_hyp(&a, cfg, true);
+        let (text, segs) = if cfg.packs.is_empty() {
+            (h.tokens.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), vec![])
+        } else {
+            segments(&h, &cfg.packs)
+        };
+        (text, h.tokens.into_iter().map(|t| t.raw).collect(), segs)
     } else {
-        elements_to_text(&classify(&a.events, &a.est))
+        let (t, r) = elements_to_text(&classify(&a.events, &a.est));
+        (t, r, vec![])
     };
     let status = if text.is_empty() || a.misfit > cfg.max_misfit { Status::LowConfidence } else { Status::Ok };
     if status == Status::LowConfidence && !cfg.emit_low_confidence {
@@ -249,6 +310,7 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
         wpm: Some(a.est.wpm),
         snr_db: Some(carrier.peak_db),
         timing_misfit: Some(a.misfit),
+        segments: if status == Status::LowConfidence && !cfg.emit_low_confidence { vec![] } else { segs },
     }
 }
 
