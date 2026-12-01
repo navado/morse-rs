@@ -122,18 +122,23 @@ fn untrusted_counts_are_bounded_by_the_input() {
 
 #[test]
 fn registering_the_same_pack_again_reuses_its_slot() {
-    let a = register_pack(ru_pack());
+    // an id of its own: the other tests register `ru-test` in parallel
+    let mine = || {
+        let mut p = ru_pack();
+        p.id = "ru-dedupe-test".into();
+        p
+    };
+    let a = register_pack(mine());
     for _ in 0..50 {
-        assert_eq!(morse_decoder::try_register_pack(ru_pack()), Ok(a));
+        assert_eq!(morse_decoder::try_register_pack(mine()), Ok(a));
     }
-    let n = morse_decoder::registered_packs().len();
-    let mut other = ru_pack();
+    let mut other = mine();
     other.notes = "other build".into();
     let b = register_pack(other);
     assert_ne!(a, b);
-    assert_eq!(morse_decoder::find_pack("ru-test"), Some(b));
+    assert_eq!(morse_decoder::find_pack("ru-dedupe-test"), Some(b));
     // switching back makes the first one current again, without a new slot
-    assert_eq!(register_pack(ru_pack()), a);
-    assert_eq!(morse_decoder::find_pack("ru-test"), Some(a));
-    assert_eq!(morse_decoder::registered_packs().len(), n);
+    assert_eq!(register_pack(mine()), a);
+    assert_eq!(morse_decoder::find_pack("ru-dedupe-test"), Some(a));
+    assert_eq!(morse_decoder::registered_packs().iter().filter(|p| p.id == "ru-dedupe-test").count(), 1);
 }
