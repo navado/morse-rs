@@ -82,3 +82,22 @@ Done; details in `2026-12-01-m11-code-packs.md`.
 - **Code eval (report seed)**: ≥ 3 dB CER 0.68 → 0.61 %, call signs found 97.1 → 97.9 %. Held-out ham 3.73 → 3.32 %.
 - **Off by default**: English CER at 0 dB rises 0.44 pp and random groups 0.12–0.18 pp (stream, and on the tuning seed). The default path is unchanged (4.52 / 4.55 %).
 - **Real check**: 171 → 173 confirmed, 7.20 → 7.41 unconfirmed/min.
+
+## Phase 9 (M12) results
+
+Done; details in `2026-12-01-m12-neural.md`.
+
+- **Step 0 fixes.**
+  - Batch decoding lost an over after about 4 s of exact digital silence. The drift tracker accepted all-zero frames as a carrier and walked off.
+  - The stream decoder emitted a spurious `E` (or split a `T`) when a silence reset fired at the next over's first mark.
+  - Effect: M1 batch 28.31 → 28.10 % (clean 5 WPM cases); held-out unchanged (4.52 / 4.55 %).
+- **Net.** A dilated 1-D CNN gives P(key down) per 4 ms frame: 4,273 parameters, a 17 KB `MNN1` asset. It is trained in pure Rust on morse-synth output only (`train-neural`, deterministic, 52 s).
+- **In the decoder.** Its LLR is the lattice's soft evidence. Its events are a detector candidate when the clip is noisy for the net, inside the net's training range, and not fading.
+- **Adopted as the batch default** (`neural`). The decision rule is met.
+  - Held-out ≥ 3 dB 4.52 → 4.48 %; 0 dB 31.94 → 22.66 % (WER 58.1 → 61.1 %: text with errors where there was none).
+  - Jitter 0.25: 11.60 → 11.57 %.
+  - M4 15.47 → 15.02 %, QSB 46.6 % unchanged.
+  - M1 28.10 → 26.53 %.
+  - Non-Morse chars/min unchanged.
+- **Not covered.** Streaming does not use the net yet: held-out stream is unchanged at 4.55 / 30.52 %, and the live session's background re-decode does use it. Tap and video front ends are also off.
+- **WASM** 1.37 → 1.41 MB. The tools' `morse.wasm` copies were refreshed; they are git-ignored. The bindings/wasm Node tests and the tools/live browser test pass.
