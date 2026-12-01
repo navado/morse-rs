@@ -56,16 +56,29 @@ pub(crate) fn envelope(spans: &[KeySpan], rise_s: f32, sr: u32, lead_s: f64, n: 
 
 /// Phase-continuous tone with optional linear drift, multiplied by `env`.
 pub(crate) fn oscillate(env: &[f32], tone: &ToneParams, sr: u32, t0: f64) -> Vec<f32> {
+    oscillate_iq(env, tone, sr, t0, false).0
+}
+
+/// `oscillate`, and with `quadrature` also the same tone shifted by 90
+/// degrees (cosine), for a complex channel gain (flat fading).
+pub(crate) fn oscillate_iq(env: &[f32], tone: &ToneParams, sr: u32, t0: f64, quadrature: bool) -> (Vec<f32>, Vec<f32>) {
     let mut phase = 0.0f64;
     let srf = sr as f64;
-    env.iter()
+    let mut q = Vec::with_capacity(if quadrature { env.len() } else { 0 });
+    let i = env
+        .iter()
         .enumerate()
         .map(|(i, &e)| {
             let f = tone.freq_hz as f64 + tone.drift_hz_per_s as f64 * (t0 + i as f64 / srf);
             phase = (phase + 2.0 * PI * f / srf) % (2.0 * PI);
-            (tone.amplitude as f64 * e as f64 * phase.sin()) as f32
+            let a = tone.amplitude as f64 * e as f64;
+            if quadrature {
+                q.push((a * phase.cos()) as f32);
+            }
+            (a * phase.sin()) as f32
         })
-        .collect()
+        .collect();
+    (i, q)
 }
 
 pub(crate) fn validate_tone(tone: &ToneParams, sr: u32) -> Result<(), SynthError> {
@@ -95,8 +108,8 @@ pub fn render_audio(spans: &[KeySpan], tone: &ToneParams, ch: &ChannelParams, sr
     let n = ((2.0 * lead + end) * sr as f64).round() as usize;
     let rise = effective_rise(tone.rise_s, spans);
     let env = envelope(spans, rise, sr, lead, n);
-    let mut x = oscillate(&env, tone, sr, 0.0);
-    apply_channel(&mut x, tone, ch, sr, lead)?;
+    let (mut x, q) = oscillate_iq(&env, tone, sr, 0.0, ch.flat_fading.is_some());
+    apply_channel(&mut x, &q, tone, ch, sr, lead)?;
     let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     if peak > 1.0 {
         let g = 0.99 / peak;

@@ -97,6 +97,7 @@ fn seeded_and_bounded() {
         impulse_rate_hz: 5.0,
         qrm: vec![QrmTone { freq_hz: 900.0, rel_db: -3.0, wpm: 18.0, text: "TEST".into() }],
         seed: 11,
+        ..Default::default()
     };
     let a = render_audio(&s, &tone, &ch, SR, 0.3).unwrap();
     let b = render_audio(&s, &tone, &ch, SR, 0.3).unwrap();
@@ -113,4 +114,65 @@ fn invalid_params_are_errors() {
     assert!(render_audio(&s, &bad_freq, &clean(), SR, 0.1).is_err());
     let bad_snr = ChannelParams { snr_db: Some(-40.0), ..Default::default() };
     assert!(render_audio(&s, &ToneParams::default(), &bad_snr, SR, 0.1).is_err());
+}
+
+#[test]
+fn flat_fading_keeps_mean_power_and_fades() {
+    use morse_synth::FlatFading;
+    let s = spans("TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT", 5.0);
+    let tone = ToneParams::default();
+    let x0 = render_audio(&s, &tone, &clean(), SR, 0.2).unwrap();
+    let mut powers = vec![];
+    for seed in 0..8 {
+        let ch = ChannelParams { flat_fading: Some(FlatFading { doppler_hz: 1.0, k_db: None }), seed, ..Default::default() };
+        let x = render_audio(&s, &tone, &ch, SR, 0.2).unwrap();
+        powers.push(x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x0.iter().map(|v| (*v as f64).powi(2)).sum::<f64>());
+        // the envelope over 0.2 s blocks spreads by well over 10 dB
+        let blocks: Vec<f64> = x.chunks(1600).map(|c| c.iter().map(|v| (*v as f64).powi(2)).sum::<f64>()).filter(|p| *p > 1e-3).collect();
+        let (lo, hi) = blocks.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &p| (a.min(p), b.max(p)));
+        assert!(10.0 * (hi / lo).log10() > 10.0, "seed {seed}: spread {:.1} dB", 10.0 * (hi / lo).log10());
+    }
+    let mean = powers.iter().sum::<f64>() / powers.len() as f64;
+    assert!((0.5..1.6).contains(&mean), "mean power {mean}");
+}
+
+#[test]
+fn rx_filter_and_agc() {
+    use morse_synth::Agc;
+    let s = spans("PARIS PARIS", 20.0);
+    let tone = ToneParams { freq_hz: 700.0, ..Default::default() };
+    let ch = ChannelParams { snr_db: Some(10.0), rx_filter_hz: Some(300.0), seed: 3, ..Default::default() };
+    let x = render_audio(&s, &tone, &ch, SR, 0.5).unwrap();
+    assert!(goertzel(&x, 700.0, SR) > 100.0 * goertzel(&x, 1500.0, SR));
+    // AGC: the noise in the lead (no signal) comes up to the signal's level
+    let plain = render_audio(&s, &tone, &ChannelParams { snr_db: Some(20.0), seed: 4, ..Default::default() }, SR, 1.0).unwrap();
+    let agc = render_audio(&s, &tone, &ChannelParams { snr_db: Some(20.0), seed: 4, agc: Some(Agc::default()), ..Default::default() }, SR, 1.0).unwrap();
+    let rms = |v: &[f32]| (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+    let (n0, n1) = (rms(&plain[1000..7000]) / rms(&plain), rms(&agc[1000..7000]) / rms(&agc));
+    assert!(n1 > 1.8 * n0, "lead noise relative to the whole: plain {n0:.4}, agc {n1:.4}");
+}
+
+#[test]
+fn bug_fist_dits_regular_dahs_long() {
+    use morse_synth::{apply_fist, Fist};
+    let s = spans("TEST DE SM5XYZ SM5XYZ 599 5NN TU", 20.0);
+    let f = apply_fist(&s, 20.0, &Fist { bug: true, seed: 1, ..Default::default() }).unwrap();
+    assert_eq!(f.len(), s.len());
+    let u = dit_s(20.0);
+    let dits: Vec<f64> = f.iter().zip(&s).filter(|(_, o)| o.on && o.dur_s < 2.0 * u).map(|(n, _)| n.dur_s / u).collect();
+    let dahs: Vec<f64> = f.iter().zip(&s).filter(|(_, o)| o.on && o.dur_s >= 2.0 * u).map(|(n, _)| n.dur_s / u).collect();
+    let sd = |v: &[f64]| {
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        (m, (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt() / m)
+    };
+    let ((dm, ds), (hm, hs)) = (sd(&dits), sd(&dahs));
+    assert!(dm < 0.95 && ds < 0.05, "dits mean {dm:.2} rel sd {ds:.3}");
+    assert!(hm > 3.3 && hs > 0.06, "dahs mean {hm:.2} rel sd {hs:.3}");
+    // contiguous from 0
+    assert!(f.windows(2).all(|w| (w[0].start_s + w[0].dur_s - w[1].start_s).abs() < 1e-9));
+    // weighting moves time from spaces to marks
+    let w = apply_fist(&s, 20.0, &Fist { weight_dits: 0.3, ..Default::default() }).unwrap();
+    assert!((w[0].dur_s - s[0].dur_s - 0.3 * u).abs() < 1e-9 && (w[1].dur_s - s[1].dur_s + 0.3 * u).abs() < 1e-9);
+    let d = apply_fist(&s, 20.0, &Fist { drift_sd: 0.1, seed: 2, ..Default::default() }).unwrap();
+    assert!(d.iter().zip(&s).any(|(a, b)| (a.dur_s / b.dur_s - 1.0).abs() > 0.02));
 }
