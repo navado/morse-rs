@@ -17,7 +17,8 @@
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-use morse_decoder::{decode_file, decode_pcm, DecodeResult, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_file, decode_pcm, Pcm};
+pub use morse_decoder::{DecodeResult, DecoderConfig, StreamConfig, StreamDecoder, StreamEvent};
 use serde_json::{Map, Value};
 
 /// Version of the bindings (the workspace version).
