@@ -304,12 +304,34 @@ impl StreamDecoder {
             return;
         }
         let l = self.locked.as_ref().expect("locked");
-        if self.now() - l.active_t > self.cfg.reset_silence_s {
+        if self.now() - l.active_t > self.cfg.reset_silence_s && !self.keying_now() {
             self.update(true);
             self.reset(false);
             return;
         }
         self.trim();
+    }
+
+    /// A mark that began within the last few dits is still down at the end
+    /// of the input: the onset of the next over. A silence reset now would
+    /// close it as a short mark (a spurious `E`, or `T` split from its
+    /// word), so the reset waits until the mark ends (and counts as
+    /// activity) or has lasted too long to be one (a steady carrier).
+    fn keying_now(&mut self) -> bool {
+        let now = self.now();
+        let Some(l) = self.locked.as_mut() else {
+            return false;
+        };
+        let (Some(est), Some(det)) = (l.est, l.full.as_ref().filter(|f| f.confident).map(|f| f.det)) else {
+            return false;
+        };
+        Self::refresh_envelope(l);
+        let recent = (8.0 * est.dit_s).max(0.5);
+        let rate = l.bb.rate_hz;
+        let ts = l.env.len().saturating_sub(((recent + 0.5) * rate) as usize);
+        let env = Envelope { rate_hz: rate as f32, values: l.env[ts..].to_vec() };
+        let ev = det.events(&env, l.bb.start_s + ts as f64 / rate);
+        ev.last().is_some_and(|e| e.on && e.start_s >= now - recent)
     }
 
     /// Early in a lock, before anything is final, a carrier that has become

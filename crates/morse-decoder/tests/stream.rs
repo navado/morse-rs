@@ -231,3 +231,49 @@ fn pinned_decoder_on_an_empty_frequency_stays_silent() {
     d.flush();
     assert_eq!(d.final_text().trim(), "");
 }
+
+/// Two messages around `gap_s` of silence: exact digital zeros, or a
+/// receiver's low noise floor (about -54 dB).
+fn two_messages(gap_s: f32, snr: Option<f32>, zeros: bool) -> Pcm {
+    let (a, _) = render("CQ DE W1ABC", 20.0, 700.0, snr, 8000);
+    let (b, _) = render("TEST K", 20.0, 700.0, snr, 8000);
+    let mut seed = 9u64;
+    let gap = (0..(gap_s * 8000.0) as usize).map(|_| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        if zeros { 0.0 } else { 0.002 * ((seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0) as f32 }
+    });
+    let mut s = a.samples;
+    s.extend(gap);
+    s.extend_from_slice(&b.samples);
+    Pcm { sr: 8000, samples: s }
+}
+
+fn words(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn digital_silence_inside_a_stream_does_not_drop_the_rest() {
+    for gap in [4.0f32, 6.0, 8.0] {
+        for snr in [None, Some(12.0)] {
+            let (_, d) = stream_all(&two_messages(gap, snr, true), 160, StreamConfig::default());
+            assert_eq!(words(d.final_text()), "CQ DE W1ABC TEST K", "gap {gap} s, snr {snr:?}");
+        }
+    }
+}
+
+/// The silence reset (5 s after the last mark) used to fire while the
+/// first mark of the next over was still down and finalise it as a short
+/// mark: `CQ DE W1ABC E TEST K` or `... T EST K`.
+#[test]
+fn a_silence_reset_at_the_next_overs_onset_adds_no_character() {
+    for gi in 0..8 {
+        let gap = 3.7 + 0.1 * gi as f32;
+        for snr in [Some(20.0), Some(6.0)] {
+            for zeros in [false, true] {
+                let (_, d) = stream_all(&two_messages(gap, snr, zeros), 200, StreamConfig::default());
+                assert_eq!(words(d.final_text()), "CQ DE W1ABC TEST K", "gap {gap} s, snr {snr:?}, zeros {zeros}");
+            }
+        }
+    }
+}
