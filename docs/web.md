@@ -4,7 +4,8 @@ The browser pages in [`web/`](../web/) use the WebAssembly build of the
 decoder. Build it with `scripts/build-wasm.sh` (rustup target
 `wasm32-unknown-unknown`). How to serve each page is in
 [web/README.md](../web/README.md). Everything runs in the browser, and no
-audio or video leaves it.
+audio or video leaves it. The light link's relay is the one exception for
+data other than media; see below.
 
 ## Playground
 
@@ -28,6 +29,27 @@ text with the received envelope.
 
 `scripts/light-serve.py` serves both pages with a small relay, so the
 receiver can drive and time the sender.
+
+What the relay carries: no audio or video, but the plan of every run (the
+message text and its key timing), the timing of every switch, the phone's
+browser user agent (first 120 characters) and the decoded result summaries.
+They go from page to page through the relay on this computer, and with
+`tailscale serve` they also cross the tailnet to and from the phone
+(encrypted by Tailscale). The relay keeps them in memory only. Anyone who
+knows the session id (16 random letters in the link) can join the session.
+
+The relay answers only to its own names (`127.0.0.1:<port>`,
+`localhost:<port>`, the Tailscale name, and any listed in
+`LIGHT_ALLOWED_HOSTS`), refuses requests whose `Origin` is another site, and
+limits sessions and listeners.
+
+`send.html` does nothing on the receiver's commands until **Arm** is tapped
+on the phone, and only that tap opens the camera for the torch. Remote
+flashes and gaps are at least 30 ms. For photosensitivity, screen flashes
+the receiver asks for are kept under 3 a second unless Screen was selected
+when Arm was tapped: Morse at usual speeds flashes the whole screen 5 to 10
+times a second, so only arm the screen when nobody nearby is sensitive to
+flashing light. (The calibration pattern stays under that limit.)
 
 ![Camera page](media/light-camera.webp)
 
@@ -70,7 +92,7 @@ real-world test data for the video decoder.
 
 ```sh
 scripts/build-wasm.sh
-node scripts/capture-media.mjs /tmp/raw   # headless Chromium, ports 8082-8089
+node scripts/capture-media.mjs /tmp/raw   # headless Chromium, ports 8082-8089 (CAPTURE_STATIC_PORT, CAPTURE_RELAY_PORT)
 scripts/encode-media.sh /tmp/raw          # webp + mp4 + GIF into docs/media
 ```
 
