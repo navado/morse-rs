@@ -42,34 +42,42 @@ cargo build --release -p morse-synth -p morse-eval -p morse-cli
 
 ## Reproducing the reports
 
+Times in the comments are wall-clock on an 8-core laptop (Apple M-series)
+with the release build; the tools use every core.
+
 ```sh
 # M1 / M2: generate and score (audio; add kind=video for the M6 video path)
-target/release/morse-synth --matrix datasets/m1-matrix.json --out out/m1
-target/release/morse-eval --data out/m1 --decoder m2 --filter kind=audio --out out/m1-m2.md
-target/release/morse-eval --data out/m1 --decoder m3-stream --filter kind=audio --out out/m1-stream.md
-target/release/morse-eval --data out/m1 --decoder m2 --filter kind=video --out out/m1-video.md
+target/release/morse-synth --matrix datasets/m1-matrix.json --out out/m1                            # 10 s
+target/release/morse-eval --data out/m1 --decoder m2 --filter kind=audio --out out/m1-m2.md         # 5 s
+target/release/morse-eval --data out/m1 --decoder m3-stream --filter kind=audio --out out/m1-stream.md  # 70 s
+target/release/morse-eval --data out/m1 --decoder m2 --filter kind=video --out out/m1-video.md      # 5 s
 
-# held-out synthetic set (batch and stream), and the non-Morse noise set
-target/release/morse-heldout --out out/heldout.md --set all
+# held-out synthetic set: batch (plus the non-Morse noise set), then stream.
+# The README's "batch / stream" pairs are band >=3dB all and band 0dB all
+# from these two reports.
+target/release/morse-heldout --out out/heldout.md --set all                      # 25 s
+target/release/morse-heldout --out out/heldout-stream.md --set synth --stream    # 70 s
 
 # M4 robust audio
-target/release/morse-synth --matrix datasets/m4-matrix.json --out out/m4
-target/release/morse-eval --data out/m4 --decoder m2 --out out/m4.md
+target/release/morse-synth --matrix datasets/m4-matrix.json --out out/m4        # 5 s
+target/release/morse-eval --data out/m4 --decoder m2 --out out/m4.md             # 10 s
 target/release/morse-eval --data out/m4 --decoder m3-stream --out out/m4-stream.md
 
 # M5 keyboard taps
-target/release/morse-synth --matrix datasets/m5-matrix.json --out out/m5
-target/release/morse-eval --data out/m5 --decoder m2 --out out/m5.md
+target/release/morse-synth --matrix datasets/m5-matrix.json --out out/m5        # 5 s
+target/release/morse-eval --data out/m5 --decoder m2 --out out/m5.md             # 30 s
 
 # M6 video
-target/release/morse-synth --matrix datasets/m6-matrix.json --out out/m6
-target/release/morse-eval --data out/m6 --decoder m2 --out out/m6.md
+target/release/morse-synth --matrix datasets/m6-matrix.json --out out/m6        # 1.5 min
+target/release/morse-eval --data out/m6 --decoder m2 --out out/m6.md             # 1.5 min
 
-# M7 languages: needs the cleaned corpora in data/lm (scripts/fetch-corpora.sh);
-# the held-out texts it draws are those in datasets/m7-heldout.json
-target/release/morse-langs --packs packs --corpora data/lm --out out/m7-langs.md
+# M7 languages. Needs the cleaned corpora in data/lm, which are not in git:
+# run `bash scripts/fetch-corpora.sh` first (downloads and cleans them; see
+# packs/SOURCES.md). Without them morse-langs stops and names the missing
+# path. The held-out texts it draws are those in datasets/m7-heldout.json.
+target/release/morse-langs --packs packs --corpora data/lm --out out/m7-langs.md   # 75 s
 
-# M10 session state, M11 code packs
+# M10 session state (over 3 min: about 4 min), M11 code packs
 target/release/morse-session --out out/m10-session.md
 target/release/morse-codes --out out/m11-codes.md
 
@@ -103,7 +111,7 @@ these numbers; the latest are in the README.
 | M3 streaming | median −40 ms, worst +10 ms after the letter gap; same accuracy as batch | yes |
 | M4 robust audio | ≥ 6 dB without QSB 0.66 %; jitter 15 % at ≥ 6 dB 0.00–0.67 %; M4 matrix batch 15.5 %, stream 15.1 %; QSB at 12 dB 24–30 %; 0 dB 32–34 % | partly (QSB, 0 dB not met) |
 | M5 keyboard taps | clean and 20 dB 0–0.3 %, 14 dB 1.2 %, 12 dB 12.6 %, 6 dB undecodable | no at 12 dB |
-| M6 video | m6 matrix 0.44 %; M1 video 27.6 % (failures all below 1.5 frames per dit) | yes on m6 |
+| M6 video | m6 matrix 0.44 %; M1 video 27.6 % (31.5 % at 0.1.0; failures all below 1.5 frames per dit) | yes on m6 |
 | M7 languages | 0.00 % at clean and 12 dB for all 14 packs with the alphabet locked; alphabet ID 100 %; mixed traffic 0.4 % / 0 %; American Morse 0.16 % | yes |
 | M8 bindings | streaming latency ≤ 200 ms in C, Python, WASM and UniFFI (worst +10 ms) | yes (no on-device phone runs) |
 | M9 live capture | ring bounded under 2 MB over a simulated hour; browser page tested headless with a fake mic and camera | yes (no real-hardware runs) |

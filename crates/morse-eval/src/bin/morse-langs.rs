@@ -101,11 +101,22 @@ fn main() -> Result<()> {
     all_ids.extend(loaded.iter().cloned());
     let modes: Vec<&str> = if a.no_all { vec!["locked", "auto"] } else { vec!["locked", "auto", "all"] };
 
+    // the held-out texts come from the cleaned corpora (not in git)
+    anyhow::ensure!(
+        a.corpora.is_dir(),
+        "corpus directory {} not found: morse-langs draws its held-out texts from the cleaned corpora. Run `bash scripts/fetch-corpora.sh` (writes data/lm) or pass --corpora DIR",
+        a.corpora.display()
+    );
+    let corpus = |lang: &str| -> Result<String> {
+        let path = a.corpora.join(format!("{lang}.txt"));
+        std::fs::read_to_string(&path).with_context(|| format!("corpus {} missing or unreadable (scripts/fetch-corpora.sh writes data/lm)", path.display()))
+    };
+
     // cases per language
     let mut cases: Vec<LangCase> = vec![];
     for l in &langs {
         let p = packs.iter().find(|p| p.id == *l).with_context(|| format!("pack {l} not loaded"))?;
-        let text = std::fs::read_to_string(a.corpora.join(format!("{}.txt", p.lang))).with_context(|| format!("corpus of {l}"))?;
+        let text = corpus(&p.lang)?;
         let (_, held) = split_corpus(&text);
         let words = usable_words(p, held);
         anyhow::ensure!(words.len() > 100, "{l}: only {} usable held-out words", words.len());
@@ -119,7 +130,7 @@ fn main() -> Result<()> {
         let mut m = serde_json::Map::new();
         for l in &langs {
             let p = packs.iter().find(|p| p.id == *l).expect("pack");
-            let text = std::fs::read_to_string(a.corpora.join(format!("{}.txt", p.lang)))?;
+            let text = corpus(&p.lang)?;
             let words = usable_words(p, split_corpus(&text).1);
             let mut r = StdRng::seed_from_u64(LANG_SEED ^ 0xda7a ^ l.len() as u64);
             let texts: Vec<String> = (0..12)
@@ -147,7 +158,7 @@ fn main() -> Result<()> {
         for wpm in LANG_WPMS {
             for _ in 0..a.repeats.max(1) * 2 {
                 if has("ru") {
-                    let held = std::fs::read_to_string(a.corpora.join("ru.txt"))?;
+                    let held = corpus("ru")?;
                     let w = usable_words(packs.iter().find(|p| p.id == "ru").expect("ru"), split_corpus(&held).1);
                     let (n1, n2) = (rng.gen_range(3..=6), rng.gen_range(3..=6));
                     let parts = vec![
@@ -158,7 +169,7 @@ fn main() -> Result<()> {
                     mixed.push(LangCase { lang: "mix-ru".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.gen(), american: false });
                 }
                 if has("ja") {
-                    let held = std::fs::read_to_string(a.corpora.join("ja.txt"))?;
+                    let held = corpus("ja")?;
                     let w = usable_words(packs.iter().find(|p| p.id == "ja").expect("ja"), split_corpus(&held).1);
                     let n = rng.gen_range(4..=8);
                     let call = calls[rng.gen_range(0..calls.len())];
