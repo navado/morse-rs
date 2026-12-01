@@ -547,7 +547,7 @@ pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize 
         return set_out(error_json(&serde_json::from_str::<serde_json::Value>(&none).unwrap_or_default()));
     }
     ok();
-    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    let samples = if ptr.is_null() { vec![] } else { morse_decoder::clip_outliers(std::slice::from_raw_parts(ptr, n), sr).into_owned() };
     let pcm = Pcm { sr: sr.max(1), samples };
     let cfg = DecoderConfig::default();
     let Some(c) = find_carrier_with(&pcm, cfg.min_peak_db).filter(|c| c.present()) else { return set_out(none) };

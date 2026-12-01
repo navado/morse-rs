@@ -244,6 +244,8 @@ pub struct StreamDecoder {
     last_alpha: Option<u8>,
     /// Start and end of the final word being collected (code packs).
     word_t: Option<(f64, f64)>,
+    /// Input hygiene: non-finite samples and huge outliers (`sanitize`).
+    clip: crate::sanitize::Clipper,
 }
 
 impl StreamDecoder {
@@ -272,6 +274,7 @@ impl StreamDecoder {
             alpha_counts: vec![0.0; cfg.decoder.packs.packs().len()],
             last_alpha: None,
             word_t: None,
+            clip: crate::sanitize::Clipper::new(sr),
         }
     }
 
@@ -391,8 +394,12 @@ impl StreamDecoder {
         self.n as f64 / self.sr as f64
     }
 
-    /// Feed mono samples at the decoder's sample rate.
-    pub fn push(&mut self, mut samples: &[f32]) {
+    /// Feed mono samples at the decoder's sample rate. NaN and infinite
+    /// samples count as 0 and single huge outliers are clipped
+    /// (`Clipper`).
+    pub fn push(&mut self, samples: &[f32]) {
+        let clean = self.clip.apply(samples);
+        let mut samples: &[f32] = &clean;
         while !samples.is_empty() {
             let to_tick = (self.hop - self.n % self.hop) as usize;
             let take = to_tick.min(samples.len());
@@ -534,6 +541,10 @@ impl StreamDecoder {
         if l.prior_lock && (now - l.lock_t < PRIOR_JUDGE_S || ours >= c.threshold_db.min(0.5 * c.peak_db)) {
             return false;
         }
+        // a stronger steady tone (hum, a birdie) is not a station
+        if crate::frontend::keying_depth(&self.raw, self.sr, c.freq_hz) < crate::frontend::STEADY_DEPTH {
+            return false;
+        }
         for seg in self.shown.drain(..) {
             self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
         }
@@ -562,9 +573,9 @@ impl StreamDecoder {
         let min_peak = self.cfg.decoder.min_peak_db;
         let found = match (self.pin, prior_hz) {
             (Some(f), _) | (None, Some(f)) => Some(Carrier { freq_hz: f, peak_db: f32::NAN, threshold_db: f32::NAN }),
-            (None, None) => {
-                self.search.current(min_peak).filter(|c| c.present()).map(|c| self.priors.as_ref().and_then(|p| p.prefer_carrier(&self.search, min_peak, &c)).unwrap_or(c))
-            }
+            (None, None) => crate::frontend::pick_carrier(&self.search, &self.raw, self.sr, min_peak)
+                .filter(|c| c.present())
+                .map(|c| self.priors.as_ref().and_then(|p| p.prefer_carrier(&self.search, min_peak, &c)).unwrap_or(c)),
         };
         let Some(c) = found else {
             return;

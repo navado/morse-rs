@@ -1046,6 +1046,7 @@ fn text_score(r: &DecodeResult, cfg: &DecoderConfig) -> f32 {
 /// inverted (gaps as marks): both orientations are decoded and the one the
 /// language prior scores higher is kept (ties: the better segmental score).
 pub fn decode_taps(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
+    let pcm = &*crate::sanitize::finite_pcm(pcm);
     let (readings, snr) = tap_readings(pcm);
     let carrier = Carrier { freq_hz: 0.0, peak_db: snr, threshold_db: 0.0 };
     let mut best: Option<(f32, DecodeResult)> = None;
@@ -1139,7 +1140,9 @@ const TRANSIENT_SHARE: f32 = 0.4;
 /// when it already shows a carrier.
 pub fn medium_evidence(samples: &[f32], sr: u32) -> MediumEvidence {
     let mut ev = MediumEvidence::default();
-    if let Some((c, w)) = tonal_peak(samples, sr) {
+    let samples = &*crate::sanitize::finite_samples(samples);
+    // the spectrum as the tone path sees it (one huge outlier clipped)
+    if let Some((c, w)) = tonal_peak(&crate::sanitize::clip_outliers(samples, sr), sr) {
         ev.peak_contrast_db = c;
         ev.peak_width_hz = w;
         if c >= TONE_CONTRAST_DB && w <= TONE_WIDTH_HZ {
@@ -1168,6 +1171,7 @@ pub fn classify_medium(samples: &[f32], sr: u32) -> Medium {
 
 /// Decode with the front end `mode` selects; returns the medium used.
 pub fn decode_pcm_as(pcm: &Pcm, cfg: &DecoderConfig, mode: MediumMode) -> (Medium, DecodeResult) {
+    let pcm = &*crate::sanitize::finite_pcm(pcm);
     let medium = match mode {
         MediumMode::Tone => Medium::Tone,
         MediumMode::Taps => Medium::Taps,

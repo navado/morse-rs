@@ -74,15 +74,15 @@ impl Y4mHeader {
         let (w, h) = (self.width, self.height);
         let cs = self.colorspace.as_str();
         let n = match cs {
-            "mono" => 0,
-            "420" | "420jpeg" | "420paldv" | "420mpeg2" => 2 * w.div_ceil(2) * h.div_ceil(2),
-            "422" => 2 * w.div_ceil(2) * h,
-            "444" => 2 * w * h,
-            "444alpha" => 3 * w * h,
-            "411" => 2 * w.div_ceil(4) * h,
+            "mono" => Some(0),
+            "420" | "420jpeg" | "420paldv" | "420mpeg2" => w.div_ceil(2).checked_mul(h.div_ceil(2)).and_then(|p| p.checked_mul(2)),
+            "422" => w.div_ceil(2).checked_mul(h).and_then(|p| p.checked_mul(2)),
+            "444" => w.checked_mul(h).and_then(|p| p.checked_mul(2)),
+            "444alpha" => w.checked_mul(h).and_then(|p| p.checked_mul(3)),
+            "411" => w.div_ceil(4).checked_mul(h).and_then(|p| p.checked_mul(2)),
             _ => return Err(DecodeError::Unsupported(format!("y4m colour space {cs} (8-bit 420/422/444/411/mono only)"))),
         };
-        Ok(n)
+        n.ok_or_else(|| bad(format!("frame size {w}x{h} overflows")))
     }
 }
 
@@ -90,7 +90,11 @@ fn bad(msg: impl Into<String>) -> DecodeError {
     DecodeError::Unsupported(format!("y4m: {}", msg.into()))
 }
 
-/// Parse the header line (without the trailing newline).
+/// Largest frame width and height accepted, pixels.
+pub const MAX_VIDEO_DIM: usize = 8192;
+
+/// Parse the header line (without the trailing newline). Frames larger
+/// than `MAX_VIDEO_DIM` either way are refused.
 pub fn parse_y4m_header(line: &str) -> Result<Y4mHeader, DecodeError> {
     let mut it = line.split(' ').filter(|t| !t.is_empty());
     if it.next() != Some("YUV4MPEG2") {
@@ -118,6 +122,9 @@ pub fn parse_y4m_header(line: &str) -> Result<Y4mHeader, DecodeError> {
         (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
         _ => return Err(bad("missing or zero W/H")),
     };
+    if width > MAX_VIDEO_DIM || height > MAX_VIDEO_DIM {
+        return Err(bad(format!("frame size {width}x{height} is over the {MAX_VIDEO_DIM}x{MAX_VIDEO_DIM} limit")));
+    }
     let (fps_num, fps_den) = fps.ok_or_else(|| bad("missing frame rate F"))?;
     let hd = Y4mHeader { width, height, fps_num, fps_den, colorspace: cs };
     hd.extra_plane_bytes()?;
@@ -265,8 +272,13 @@ impl Grid {
         self.gw * self.gh
     }
 
+    /// Fold in one frame; a frame too small for the grid (`luma` shorter
+    /// than the rows it covers, or `width` narrower) is skipped.
     fn push(&mut self, luma: &[u8], width: usize) {
         let (gw, gh, c) = (self.gw, self.gh, self.cell);
+        if gw * c > width || luma.len() < gh * c * width {
+            return;
+        }
         let mut g = vec![0f32; gw * gh];
         for cy in 0..gh {
             for y in cy * c..(cy + 1) * c {
@@ -773,6 +785,9 @@ where
     I: IntoIterator<Item = &'a [u8]>,
 {
     let mut g = Grid::new(width, height, vcfg.grid_w);
+    if width == 0 || height == 0 || width > MAX_VIDEO_DIM || height > MAX_VIDEO_DIM {
+        return decode_grid(g, width, height, fps, cfg, vcfg);
+    }
     for f in frames {
         g.push(f, width);
     }

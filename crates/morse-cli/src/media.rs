@@ -195,11 +195,7 @@ fn ffmpeg_audio(ffmpeg: &Path, file: &Path, cfg: &DecoderConfig, mode: MediumMod
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let tmp = std::env::temp_dir().join(format!("morse-{}-{nanos}.wav", std::process::id()));
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-v", "error", "-nostdin", "-y", "-i"])
-        .arg(file)
-        .args(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-c:a", "pcm_s16le", "-f", "wav"])
-        .arg(&tmp)
-        .stdout(Stdio::null());
+    cmd.args(["-v", "error", "-nostdin", "-y", "-i"]).arg(file).args(["-map", "0:a:0", "-ar", "8000", "-c:a", "pcm_s16le", "-f", "wav"]).arg(&tmp).stdout(Stdio::null());
     let run = Supervised::spawn(&mut cmd, ffmpeg_timeout()).and_then(|(p, _)| p.finish("audio decode"));
     let res = match run {
         Ok((st, _)) if st.success() => read_wav(&tmp).map(|p| decode_pcm_as(&p, cfg, mode)).map_err(anyhow::Error::from),

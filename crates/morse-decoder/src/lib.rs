@@ -2,16 +2,18 @@
 //! function so the streaming decoder (M3) can wrap them with state.
 
 mod ingest;
+mod sanitize;
 mod types;
+pub use sanitize::{clip_outliers, finite_samples, Clipper, CLIP_RATIO};
 
 pub use hound::Error as HoundError;
-pub use ingest::read_wav;
+pub use ingest::{downmix, read_wav};
 pub use types::{check_carrier, check_sample_rate, DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 mod frontend;
 pub use frontend::{
-    baseband, baseband_tracked, carrier_offset, envelope, envelope_bb, envelope_bb_k, find_carrier, find_carrier_with, retune, track_carrier, Baseband, Carrier, CarrierSearch,
-    Envelope, FreqTrack, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ, MIN_DRIFT_HZ,
+    baseband, baseband_tracked, carrier_offset, envelope, envelope_bb, envelope_bb_k, find_carrier, find_carrier_with, find_keyed_carrier, keying_depth, pick_carrier, retune,
+    track_carrier, Baseband, Carrier, CarrierSearch, Envelope, FreqTrack, Mixer, ENVELOPE_RATE_HZ, MIN_CARRIER_HZ, MIN_DRIFT_HZ,
 };
 pub use rustfft::num_complex::Complex;
 
@@ -56,14 +58,15 @@ pub use session::{
     config_hash, decay, decode_pcm_with_priors, migrate, migrate_with, now_unix_ms, resolve_alphabet, AlphabetBelief, ChannelBelief, DetectorBelief, FrontEnd, Priors,
     SessionError, SessionHeader, SessionState, SnapshotOptions, TimingBelief, DEFAULT_HALF_LIFE_S, SESSION_MAGIC, SESSION_VERSION,
 };
-pub use timing::{estimate_with, SpeedPrior};
+pub use timing::{estimate_with, wide_unit, SpeedPrior};
 
 mod channels;
 pub use channels::{decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult, MIN_CHANNEL_SPACING_HZ};
 
 mod video;
 pub use video::{
-    decode_frames, decode_y4m, decode_y4m_file, is_y4m, max_wpm, parse_y4m_header, Polarity, VideoConfig, VideoDecode, VideoMeta, Y4mHeader, Y4mReader, MIN_FRAMES_PER_DIT,
+    decode_frames, decode_y4m, decode_y4m_file, is_y4m, max_wpm, parse_y4m_header, Polarity, VideoConfig, VideoDecode, VideoMeta, Y4mHeader, Y4mReader, MAX_VIDEO_DIM,
+    MIN_FRAMES_PER_DIT,
 };
 
 mod taps;

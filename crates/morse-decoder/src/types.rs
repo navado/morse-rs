@@ -43,6 +43,11 @@ pub struct DecodeResult {
     /// abbreviations, call signs with their country, contest numbers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tokens: Vec<crate::codes::TokenInfo>,
+    /// Conditions the decoder detected but cannot handle, e.g. keying
+    /// faster than the supported 60 WPM (then the status is
+    /// `LowConfidence`: the text would be garbage).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// A stretch of the text read with one alphabet (language pack).
@@ -60,7 +65,18 @@ pub struct Segment {
 
 impl DecodeResult {
     pub fn no_signal(snr_db: Option<f32>) -> Self {
-        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal, segments: vec![], tokens: vec![] }
+        Self {
+            text: String::new(),
+            raw: vec![],
+            carrier_hz: None,
+            wpm: None,
+            snr_db,
+            timing_misfit: None,
+            status: Status::NoSignal,
+            segments: vec![],
+            tokens: vec![],
+            warnings: vec![],
+        }
     }
 }
 

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::codes::{annotate, annotate_text};
 use crate::detector::{detect_adaptive_levels, detect_levels, event_evidence, events_soft, fade_stats, floor_peak, merge_glitches, soft_levels, soft_window_s, KeyEvent};
-use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier, Envelope};
+use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_keyed_carrier, Baseband, Carrier, Envelope};
 use crate::ingest::read_wav;
 use crate::lattice::{decode_lattice_soft, DurationModel, Hyp, FLIP_MAX_DITS};
 use crate::lookup::{elements_to_text, tokens, Token};
@@ -284,7 +284,8 @@ pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
 
 /// The tone path (S1a carrier search and baseband) without medium routing.
 pub fn decode_tone(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
-    let Some(carrier) = find_carrier_with(pcm, cfg.min_peak_db) else {
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
+    let Some(carrier) = find_keyed_carrier(pcm, cfg.min_peak_db) else {
         return DecodeResult::no_signal(None);
     };
     if !carrier.present() {
@@ -331,6 +332,34 @@ pub fn non_morse_verdict(a: &Analysis, min_marks: usize) -> Option<bool> {
     Some(share >= 0.25 || (share >= 0.12 && a.misfit >= 0.11))
 }
 
+/// Keying faster than `MAX_WPM` (with margin): a fine pass (3 ms
+/// smoothing) resolves marks the analysis merged, and their timing fits
+/// Morse at a speed above the range better than the analysis did. Slower
+/// than `MIN_WPM`: the analysis sits at the slow end of its range with a
+/// poor fit, and a wider search fits well below it. Returns the speed.
+pub fn speed_out_of_range(bb: &Baseband, a: &Analysis) -> Option<f32> {
+    use morse_core::{MAX_WPM, MIN_WPM};
+    let (hi, lo) = (MAX_WPM as f64 * 1.1, MIN_WPM as f64 * 0.9);
+    let marks = a.events.iter().filter(|e| e.on).count();
+    let (fine, _) = pass(bb, 0.003, 0.0015, 1, 0.0, false);
+    let fine_marks = fine.iter().filter(|e| e.on).count();
+    if fine_marks >= 8 && fine_marks as f64 >= 1.3 * marks as f64 {
+        if let Some((u, score)) = crate::timing::wide_unit(&fine, 2.0, 250.0) {
+            if 1.2 / u > hi && score < 0.1 && score < a.misfit as f64 {
+                return Some((1.2 / u) as f32);
+            }
+        }
+    }
+    if a.est.wpm <= MIN_WPM * 1.05 && marks >= 4 {
+        if let Some((u, score)) = crate::timing::wide_unit(&a.events, 1.0, 250.0) {
+            if 1.2 / u < lo && score < 0.1 && score < a.misfit as f64 {
+                return Some((1.2 / u) as f32);
+            }
+        }
+    }
+    None
+}
+
 /// Decode one carrier from its baseband.
 pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> DecodeResult {
     decode_carrier_with(bb, carrier, cfg, None)
@@ -364,7 +393,11 @@ pub fn decode_carrier_with(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig,
         let toks = codes.map(|c| annotate_text(&t, c)).unwrap_or_default();
         (t, r, vec![], toks)
     };
-    let status = if text.is_empty() || a.misfit > cfg.max_misfit { Status::LowConfidence } else { Status::Ok };
+    let mut warnings = vec![];
+    if let Some(w) = speed_out_of_range(bb, &a) {
+        warnings.push(format!("keying at about {w:.0} WPM is outside the supported {:.0}-{:.0} WPM; the text is not reliable", morse_core::MIN_WPM, morse_core::MAX_WPM));
+    }
+    let status = if text.is_empty() || a.misfit > cfg.max_misfit || !warnings.is_empty() { Status::LowConfidence } else { Status::Ok };
     if status == Status::LowConfidence && !cfg.emit_low_confidence {
         text.clear();
         toks.clear();
@@ -379,6 +412,7 @@ pub fn decode_carrier_with(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig,
         timing_misfit: Some(a.misfit),
         segments: if status == Status::LowConfidence && !cfg.emit_low_confidence { vec![] } else { segs },
         tokens: toks,
+        warnings,
     }
 }
 

@@ -300,6 +300,9 @@ fn run(cli: Cli) -> Result<()> {
                 if explain {
                     print_tokens(&r.primary.tokens)?;
                 }
+                for w in &r.primary.warnings {
+                    eprintln!("warning: {w}");
+                }
                 if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
                     eprintln!("warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)", v.fps, v.max_wpm);
                 }

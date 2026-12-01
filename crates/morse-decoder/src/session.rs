@@ -584,6 +584,7 @@ pub fn decode_pcm_with_priors(pcm: &Pcm, cfg: &DecoderConfig, priors: &Priors) -
     }
     let mut cfg = *cfg;
     priors.apply_lenient(&mut cfg);
+    let pcm = &*crate::sanitize::finite_pcm(pcm);
     let medium = match priors.front_end {
         Some(FrontEnd::Taps) => crate::taps::Medium::Taps,
         Some(FrontEnd::Tone) => crate::taps::Medium::Tone,
@@ -592,9 +593,10 @@ pub fn decode_pcm_with_priors(pcm: &Pcm, cfg: &DecoderConfig, priors: &Priors) -
     if medium == crate::taps::Medium::Taps {
         return crate::taps::decode_taps(pcm, &cfg);
     }
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
     let mut cs = CarrierSearch::new(pcm.sr, None);
     cs.push(&pcm.samples);
-    let Some(best) = cs.current(cfg.min_peak_db) else {
+    let Some(best) = crate::frontend::pick_carrier(&cs, &pcm.samples, pcm.sr, cfg.min_peak_db) else {
         return DecodeResult::no_signal(None);
     };
     let carrier = priors.prefer_carrier(&cs, cfg.min_peak_db, &best).unwrap_or(best);

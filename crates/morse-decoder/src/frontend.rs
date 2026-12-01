@@ -88,7 +88,8 @@ impl CarrierSearch {
             src = &src[take..];
             if self.pending.len() == n {
                 for ((b, &x), &w) in buf.iter_mut().zip(&self.pending).zip(&self.win) {
-                    *b = Complex::new(x as f64 * w, 0.0);
+                    // a NaN or infinite sample would poison the average for good
+                    *b = Complex::new(if x.is_finite() { x as f64 * w } else { 0.0 }, 0.0);
                 }
                 self.fft.process(&mut buf);
                 let d = self.decay.unwrap_or(1.0);
@@ -122,6 +123,7 @@ impl CarrierSearch {
         let threshold_db = min_peak_db.max(noise_peak_db(eff, hi - lo + 1));
         let half = ((min_spacing_hz as f64 / bin_hz).ceil() as usize).max(1);
         let mut cand: Vec<usize> = (lo..=hi)
+            .filter(|&k| !self.edge_leak(k, lo, hi))
             .filter(|&k| {
                 let (a, b) = (k.saturating_sub(half).max(lo), (k + half).min(hi));
                 (a..=b).all(|j| j == k || acc[j] < acc[k] || (acc[j] == acc[k] && j > k))
@@ -141,6 +143,13 @@ impl CarrierSearch {
             out.push((k, Carrier { freq_hz: ((k as f64 + delta) * bin_hz) as f32, peak_db: (10.0 * (acc[k] / floor).log10()) as f32, threshold_db }));
         }
         out.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// A bin at the edge of the searched band that rises towards the bin
+    /// outside it: leakage of a carrier beyond the band (e.g. 3.7 kHz at
+    /// 8 kHz), not a carrier in it.
+    fn edge_leak(&self, k: usize, lo: usize, hi: usize) -> bool {
+        (k == lo && self.acc[k - 1] > self.acc[k]) || (k == hi && self.acc[k + 1] > self.acc[k])
     }
 
     /// Level of the average spectrum at `freq_hz` (nearest bin) over the
@@ -173,6 +182,12 @@ impl CarrierSearch {
         let floor = sorted[sorted.len() / 2];
         let (k_rel, &peak) = band.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
         let k = lo + k_rel;
+        if self.edge_leak(k, lo, hi) {
+            // the strongest component is a carrier outside the band (3.7 kHz
+            // at 8 kHz), seen through its skirt: what is left in the band is
+            // its leakage and distortion products, not a station
+            return Some(Carrier { freq_hz: (k as f64 * bin_hz) as f32, peak_db: 0.0, threshold_db: min_peak_db.max(noise_peak_db(self.frames as f64, band.len())) });
+        }
         // noise-only peak: averaged periodogram bins have relative std ~ 1/sqrt(frames)
         let eff = match self.decay {
             Some(d) => (self.frames as f64).min((1.0 + d) / (1.0 - d)),
@@ -209,6 +224,57 @@ pub fn find_carrier_with(pcm: &Pcm, min_peak_db: f32) -> Option<Carrier> {
     let mut cs = CarrierSearch::new(pcm.sr, None);
     cs.push(&pcm.samples);
     cs.current(min_peak_db)
+}
+
+/// Peaks of the long-term spectrum examined for keying.
+pub const KEYED_CANDIDATES: usize = 4;
+/// Below this keying depth (`keying_depth`) a carrier is steady: hum, a
+/// birdie, an unkeyed carrier. Keyed CW at 0 dB SNR reaches about 3.
+pub const STEADY_DEPTH: f32 = 2.0;
+
+/// Keying depth of the carrier at `freq_hz`: the 90th over the 10th
+/// percentile of its 20 ms envelope (a steady carrier in noise: 1.1-1.5;
+/// keying: the mark-to-gap ratio). At most the last 60 s are read.
+pub fn keying_depth(samples: &[f32], sr: u32, freq_hz: f32) -> f32 {
+    let from = samples.len().saturating_sub(60 * sr as usize);
+    let mut values = Vec::with_capacity((samples.len() - from) / block_len(sr) + 1);
+    Mixer::new(sr, freq_hz).push(&samples[from..], &mut values);
+    let mut env = envelope_bb_k(&Baseband { rate_hz: Mixer::rate_hz(sr), start_s: 0.0, values }, 0.02, 2).values;
+    if env.len() < 20 {
+        return f32::INFINITY;
+    }
+    let k = |p: f64| ((env.len() - 1) as f64 * p).round() as usize;
+    let (k10, k90) = (k(0.1), k(0.9));
+    let p90 = *env.select_nth_unstable_by(k90, |a, b| a.total_cmp(b)).1;
+    let p10 = *env[..k90].select_nth_unstable_by(k10, |a, b| a.total_cmp(b)).1;
+    if p10 <= 0.0 {
+        return if p90 > 0.0 { f32::INFINITY } else { 0.0 };
+    }
+    p90 / p10
+}
+
+/// The carrier to decode in `cs`: the strongest of its first
+/// `KEYED_CANDIDATES` peaks that is keyed (`keying_depth` at least
+/// `STEADY_DEPTH` on `samples`), so a stronger steady tone (hum harmonic,
+/// birdie) does not win; the strongest peak when none is keyed, as before.
+pub fn pick_carrier(cs: &CarrierSearch, samples: &[f32], sr: u32, min_peak_db: f32) -> Option<Carrier> {
+    let best = cs.current(min_peak_db)?;
+    if !best.present() {
+        return Some(best);
+    }
+    let peaks = cs.peaks(min_peak_db, crate::channels::MIN_CHANNEL_SPACING_HZ);
+    if peaks.len() < 2 {
+        return Some(best);
+    }
+    let keyed = peaks.iter().take(KEYED_CANDIDATES).find(|c| keying_depth(samples, sr, c.freq_hz) >= STEADY_DEPTH).copied();
+    Some(keyed.unwrap_or(best))
+}
+
+/// `find_carrier_with`, preferring a keyed carrier (`pick_carrier`).
+pub fn find_keyed_carrier(pcm: &Pcm, min_peak_db: f32) -> Option<Carrier> {
+    let mut cs = CarrierSearch::new(pcm.sr, None);
+    cs.push(&pcm.samples);
+    pick_carrier(&cs, &pcm.samples, pcm.sr, min_peak_db)
 }
 
 /// Complex baseband: the input mixed down by the carrier and averaged over
@@ -251,6 +317,7 @@ impl Mixer {
 
     pub fn push(&mut self, samples: &[f32], out: &mut Vec<Complex<f32>>) {
         for &x in samples {
+            let x = if x.is_finite() { x } else { 0.0 };
             self.acc += self.osc * x as f64;
             self.osc *= self.rot;
             if self.index.is_multiple_of(1024) {

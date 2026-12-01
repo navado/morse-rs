@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use morse_core::{AMERICAN, AMERICAN_UNITS};
 
 use crate::detector::KeyEvent;
-use crate::frontend::{baseband, baseband_tracked, find_carrier_with};
+use crate::frontend::{baseband, baseband_tracked, find_keyed_carrier};
 use crate::lookup::UNKNOWN;
 use crate::pipeline::analyse;
 use crate::prior::{sym, Prior};
@@ -173,7 +173,8 @@ pub fn read_american(events: &[KeyEvent]) -> (String, Vec<String>) {
 
 /// Decode a recording sent in American Morse (tone input).
 pub fn decode_american(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
-    let Some(carrier) = find_carrier_with(pcm, cfg.min_peak_db) else {
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
+    let Some(carrier) = find_keyed_carrier(pcm, cfg.min_peak_db) else {
         return DecodeResult::no_signal(None);
     };
     if !carrier.present() {
@@ -195,5 +196,6 @@ pub fn decode_american(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
         timing_misfit: None,
         segments: vec![],
         tokens: vec![],
+        warnings: vec![],
     }
 }

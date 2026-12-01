@@ -1,7 +1,7 @@
 //! Window re-decode (batch pipeline over the ring, with token times) and
 //! audio/video envelope alignment.
 
-use crate::frontend::{baseband, baseband_tracked, envelope, find_carrier_with};
+use crate::frontend::{baseband, baseband_tracked, envelope, find_keyed_carrier};
 use crate::lookup::Token;
 use crate::pipeline::{analyse, non_morse, read_tokens};
 use crate::types::{DecoderConfig, Pcm};
@@ -26,9 +26,10 @@ pub fn redecode_window(pcm: &Pcm, t0: f64, hint_hz: Option<f32>, cfg: &DecoderCo
     if pcm.samples.is_empty() {
         return None;
     }
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
     let carrier = match hint_hz {
         Some(f) => f,
-        None => find_carrier_with(pcm, cfg.min_peak_db).filter(|c| c.present())?.freq_hz,
+        None => find_keyed_carrier(pcm, cfg.min_peak_db).filter(|c| c.present())?.freq_hz,
     };
     let bb = if cfg.track_drift { baseband_tracked(pcm, carrier).0 } else { baseband(pcm, carrier) };
     let a = analyse(&bb, cfg, None, true)?;

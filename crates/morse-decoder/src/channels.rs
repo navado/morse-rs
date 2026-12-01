@@ -46,7 +46,7 @@ pub struct ChannelResult {
 /// Carriers present in the whole input, strongest first, filtered by `mode`.
 pub fn find_channels(pcm: &Pcm, mode: ChannelMode, min_peak_db: f32) -> Vec<Carrier> {
     let mut cs = CarrierSearch::new(pcm.sr, None);
-    cs.push(&pcm.samples);
+    cs.push(&crate::sanitize::clip_outliers(&pcm.samples, pcm.sr));
     let all = cs.peaks(min_peak_db, MIN_CHANNEL_SPACING_HZ);
     match mode {
         ChannelMode::All => all,
@@ -88,6 +88,7 @@ pub fn decode_pcm_channels(pcm: &Pcm, cfg: &DecoderConfig) -> Vec<ChannelResult>
 }
 
 fn decode_all(pcm: &Pcm, cfg: &DecoderConfig) -> Vec<(Carrier, ChannelResult)> {
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
     let carriers = find_channels(pcm, cfg.channels, cfg.min_peak_db);
     let mut kept: Vec<(Carrier, Option<FreqTrack>, crate::frontend::Baseband)> = Vec::new();
     for c in carriers {

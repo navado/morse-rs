@@ -438,10 +438,14 @@ impl LiveSession {
     }
 
     /// Mono audio captured from shared time `t0` (first sample) at `sr`.
+    /// Ignored when `sr` is outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`
+    /// (bindings report that as an error) or `t0` is not finite. NaN and
+    /// infinite samples count as 0.
     pub fn push_audio(&mut self, t0: f64, samples: &[f32], sr: u32) {
-        if samples.is_empty() || sr == 0 || !t0.is_finite() {
+        if samples.is_empty() || crate::types::check_sample_rate(sr).is_err() || !t0.is_finite() {
             return;
         }
+        let samples = &*crate::sanitize::finite_samples(samples);
         let cfg = self.cfg;
         let out_sr = cfg.sample_rate;
         let ain = self.audio_in.get_or_insert_with(|| AudioIn {
