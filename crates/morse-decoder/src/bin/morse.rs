@@ -7,12 +7,14 @@ use morse_decoder::{decode_american, read_wav, register_code_pack, register_pack
 
 #[path = "../cli/media.rs"]
 mod media;
+#[path = "../cli/listen.rs"]
+mod listen;
 
 mod bundled {
     include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 }
 
-/// Language pack options shared by `decode` and `stream`.
+/// Language pack options shared by `decode`, `stream` and `listen`.
 #[derive(clap::Args)]
 struct PackArgs {
     /// Language packs to read with, comma-separated (e.g. `ru,el`; see
@@ -125,6 +127,39 @@ enum Cmd {
         #[command(flatten)]
         packs: PackArgs,
     },
+    /// Live decoding with a rolling window and background re-decode: the
+    /// default microphone (builds with `--features capture`), or a WAV file
+    /// through the same live path. Prints partial and final text (or every
+    /// session event as a JSON line with --json). Enter re-decodes the
+    /// window; Ctrl-D stops.
+    Listen {
+        /// Read this WAV file instead of the microphone.
+        #[arg(long)]
+        wav: Option<PathBuf>,
+        /// Pace the file in real time (see --speed).
+        #[arg(long)]
+        realtime: bool,
+        /// With --realtime: play the file at this multiple of real time.
+        #[arg(long, default_value_t = 1.0)]
+        speed: f64,
+        /// File chunk size, milliseconds.
+        #[arg(long, default_value_t = 20)]
+        chunk_ms: u32,
+        /// One JSON object per event, then {"kind":"done","text":...}.
+        #[arg(long)]
+        json: bool,
+        /// Live decoder only (no window re-decode).
+        #[arg(long)]
+        no_redecode: bool,
+        /// Rolling window, seconds; older text is final.
+        #[arg(long, default_value_t = 30.0)]
+        window: f64,
+        /// Stop after this many seconds of audio.
+        #[arg(long)]
+        seconds: Option<f64>,
+        #[command(flatten)]
+        packs: PackArgs,
+    },
     /// Language and code packs.
     Packs {
         #[command(subcommand)]
@@ -219,6 +254,10 @@ fn main() -> Result<()> {
             }
             emit(n as f64 / pcm.sr as f64, d.flush())?;
             eprintln!("{}", d.final_text());
+        }
+        Cmd::Listen { wav, realtime, speed, chunk_ms, json, no_redecode, window, seconds, packs } => {
+            let decoder = packs.config()?;
+            listen::run(listen::ListenOpts { wav, realtime, speed, chunk_ms, json, no_redecode, window_s: window, seconds, decoder })?;
         }
     }
     Ok(())
