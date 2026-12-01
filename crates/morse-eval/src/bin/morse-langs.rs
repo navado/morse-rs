@@ -122,10 +122,12 @@ fn main() -> Result<()> {
             let text = std::fs::read_to_string(a.corpora.join(format!("{}.txt", p.lang)))?;
             let words = usable_words(p, split_corpus(&text).1);
             let mut r = StdRng::seed_from_u64(LANG_SEED ^ 0xda7a ^ l.len() as u64);
-            let texts: Vec<String> = (0..12).map(|_| {
-                let n = r.gen_range(8..=12);
-                pick_words(&words, &mut r, n)
-            }).collect();
+            let texts: Vec<String> = (0..12)
+                .map(|_| {
+                    let n = r.gen_range(8..=12);
+                    pick_words(&words, &mut r, n)
+                })
+                .collect();
             m.insert(l.clone(), texts.into());
         }
         let doc = serde_json::json!({
@@ -148,7 +150,11 @@ fn main() -> Result<()> {
                     let held = std::fs::read_to_string(a.corpora.join("ru.txt"))?;
                     let w = usable_words(packs.iter().find(|p| p.id == "ru").expect("ru"), split_corpus(&held).1);
                     let (n1, n2) = (rng.gen_range(3..=6), rng.gen_range(3..=6));
-                    let parts = vec![("ru".into(), pick_words(&w, &mut rng, n1)), ("en".into(), format!("DE {}", calls[rng.gen_range(0..calls.len())])), ("ru".into(), pick_words(&w, &mut rng, n2))];
+                    let parts = vec![
+                        ("ru".into(), pick_words(&w, &mut rng, n1)),
+                        ("en".into(), format!("DE {}", calls[rng.gen_range(0..calls.len())])),
+                        ("ru".into(), pick_words(&w, &mut rng, n2)),
+                    ];
                     mixed.push(LangCase { lang: "mix-ru".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.gen(), american: false });
                 }
                 if has("ja") {
@@ -156,7 +162,8 @@ fn main() -> Result<()> {
                     let w = usable_words(packs.iter().find(|p| p.id == "ja").expect("ja"), split_corpus(&held).1);
                     let n = rng.gen_range(4..=8);
                     let call = calls[rng.gen_range(0..calls.len())];
-                    let parts = vec![("en".into(), format!("CQ DE {call}")), ("ja".into(), format!("<DO> {} <SN>", pick_words(&w, &mut rng, n))), ("en".into(), format!("{call} K"))];
+                    let parts =
+                        vec![("en".into(), format!("CQ DE {call}")), ("ja".into(), format!("<DO> {} <SN>", pick_words(&w, &mut rng, n))), ("en".into(), format!("{call} K"))];
                     mixed.push(LangCase { lang: "mix-ja".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.gen(), american: false });
                 }
                 // American Morse, English held-out text
@@ -202,11 +209,22 @@ fn main() -> Result<()> {
     md.push_str("| lang | mode | clean | 12 dB | 6 dB | all |\n|---|---|---|---|---|---|\n");
     for l in &langs {
         for mode in &modes {
-            let cell = |s: &str| acc.get(&(l.clone(), mode.to_string(), s.to_string())).map_or("-".into(), |x| if *mode == "locked" { format!("{:.2}", 100.0 * x.cer / x.n as f64) } else { format!("{:.2} ({:.0})", 100.0 * x.cer / x.n as f64, 100.0 * x.id_ok as f64 / x.n as f64) });
+            let cell = |s: &str| {
+                acc.get(&(l.clone(), mode.to_string(), s.to_string())).map_or("-".into(), |x| {
+                    if *mode == "locked" {
+                        format!("{:.2}", 100.0 * x.cer / x.n as f64)
+                    } else {
+                        format!("{:.2} ({:.0})", 100.0 * x.cer / x.n as f64, 100.0 * x.id_ok as f64 / x.n as f64)
+                    }
+                })
+            };
             writeln!(md, "| {l} | {mode} | {} | {} | {} | {} |", cell("clean"), cell("12"), cell("6"), cell("all"))?;
         }
     }
-    let rows: Vec<serde_json::Value> = acc.iter().map(|((l, m, s), x)| serde_json::json!({"lang": l, "mode": m, "snr": s, "n": x.n, "cer": x.cer / x.n as f64, "alphabet_id": x.id_ok as f64 / x.n as f64})).collect();
+    let rows: Vec<serde_json::Value> = acc
+        .iter()
+        .map(|((l, m, s), x)| serde_json::json!({"lang": l, "mode": m, "snr": s, "n": x.n, "cer": x.cer / x.n as f64, "alphabet_id": x.id_ok as f64 / x.n as f64}))
+        .collect();
     json.insert("languages".into(), rows.into());
 
     // mixed traffic and American: auto with en + the pack (American: its own path)
@@ -243,10 +261,12 @@ fn main() -> Result<()> {
     md.push_str("\n## Mixed traffic and American Morse\n\nCER % (segment-sequence accuracy % in brackets: the decoded alphabet sequence equals the sent one, e.g. ru, en, ru). `mix-ru`: Russian text with `DE <Latin call>` inside; `mix-ja`: `CQ DE <call>`, `<DO>` kana `<SN>`, `<call> K`; packs en + the language. `american`: English held-out text in American Morse timing (jitter 0 and 0.1), decoded by `decode_american`.\n\n| case | clean | 12 dB | 6 dB | all |\n|---|---|---|---|---|\n");
     let kinds: Vec<String> = macc.keys().map(|k| k.0.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     for k in &kinds {
-        let cell = |s: &str| macc.get(&(k.clone(), s.to_string())).map_or("-".into(), |x| format!("{:.2} ({:.0})", 100.0 * x.cer / x.n as f64, 100.0 * x.id_ok as f64 / x.n as f64));
+        let cell =
+            |s: &str| macc.get(&(k.clone(), s.to_string())).map_or("-".into(), |x| format!("{:.2} ({:.0})", 100.0 * x.cer / x.n as f64, 100.0 * x.id_ok as f64 / x.n as f64));
         writeln!(md, "| {k} | {} | {} | {} | {} |", cell("clean"), cell("12"), cell("6"), cell("all"))?;
     }
-    let rows: Vec<serde_json::Value> = macc.iter().map(|((l, s), x)| serde_json::json!({"case": l, "snr": s, "n": x.n, "cer": x.cer / x.n as f64, "segments_ok": x.id_ok as f64 / x.n as f64})).collect();
+    let rows: Vec<serde_json::Value> =
+        macc.iter().map(|((l, s), x)| serde_json::json!({"case": l, "snr": s, "n": x.n, "cer": x.cer / x.n as f64, "segments_ok": x.id_ok as f64 / x.n as f64})).collect();
     json.insert("mixed".into(), rows.into());
     md.push_str("\n## Examples (first error at 12 dB)\n\n");
     for (k, (w, g)) in &examples {

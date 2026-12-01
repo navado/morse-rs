@@ -240,7 +240,11 @@ fn two_messages(gap_s: f32, snr: Option<f32>, zeros: bool) -> Pcm {
     let mut seed = 9u64;
     let gap = (0..(gap_s * 8000.0) as usize).map(|_| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        if zeros { 0.0 } else { 0.002 * ((seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0) as f32 }
+        if zeros {
+            0.0
+        } else {
+            0.002 * ((seed >> 11) as f64 / (1u64 << 52) as f64 - 1.0) as f32
+        }
     });
     let mut s = a.samples;
     s.extend(gap);

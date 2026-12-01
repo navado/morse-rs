@@ -149,7 +149,32 @@ pub struct DecoderConfig {
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0, codes: crate::codes::ActiveCodes::default(), code_weight: 2.0, neural: true }
+        Self {
+            min_peak_db: 2.0,
+            first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05],
+            smooth_dits: 0.5,
+            refine_passes: 4,
+            max_misfit: 0.14,
+            emit_low_confidence: false,
+            smooth_stages: 3,
+            adaptive_window_dits: 12.0,
+            lattice: true,
+            lm_weight: 1.0,
+            beam: 32,
+            prior_uniform: 0.1,
+            track_drift: true,
+            soft: false,
+            soft_auto: true,
+            soft_flips: true,
+            flip_base: -3.0,
+            non_morse_gate: true,
+            channels: ChannelMode::All,
+            packs: crate::pack::ActivePacks::default(),
+            switch_penalty: 3.0,
+            codes: crate::codes::ActiveCodes::default(),
+            code_weight: 2.0,
+            neural: true,
+        }
     }
 }
 

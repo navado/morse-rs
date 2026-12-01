@@ -403,10 +403,7 @@ pub type CodeId = u16;
 fn code_registry() -> &'static RwLock<Vec<&'static CodePack>> {
     static R: OnceLock<RwLock<Vec<&'static CodePack>>> = OnceLock::new();
     R.get_or_init(|| {
-        let v = BUILTIN_CODE_PACKS
-            .iter()
-            .map(|(name, b)| &*Box::leak(Box::new(CodePack::from_bytes(b).unwrap_or_else(|e| panic!("built-in code pack {name}: {e}")))))
-            .collect();
+        let v = BUILTIN_CODE_PACKS.iter().map(|(name, b)| &*Box::leak(Box::new(CodePack::from_bytes(b).unwrap_or_else(|e| panic!("built-in code pack {name}: {e}"))))).collect();
         RwLock::new(v)
     })
 }

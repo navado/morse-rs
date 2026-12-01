@@ -85,13 +85,7 @@ pub(crate) fn validate_tone(tone: &ToneParams, sr: u32) -> Result<(), SynthError
 /// Render keyed tone plus channel impairments. Output length is
 /// `lead + timeline + lead` seconds. If the mix would clip, the whole signal
 /// is scaled down so it peaks at 0.99 (SNR is preserved).
-pub fn render_audio(
-    spans: &[KeySpan],
-    tone: &ToneParams,
-    ch: &ChannelParams,
-    sr: u32,
-    lead_s: f32,
-) -> Result<Vec<f32>, SynthError> {
+pub fn render_audio(spans: &[KeySpan], tone: &ToneParams, ch: &ChannelParams, sr: u32, lead_s: f32) -> Result<Vec<f32>, SynthError> {
     if !(4000..=192_000).contains(&sr) {
         return Err(SynthError::InvalidParam(format!("sample rate {sr}")));
     }

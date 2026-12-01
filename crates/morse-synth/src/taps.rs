@@ -74,8 +74,7 @@ fn click(c: &Colour, var: f64, sr: u32, rng: &mut StdRng) -> Vec<f32> {
     let srf = sr as f64;
     let nrm = Normal::new(0.0, var.max(0.0)).expect("finite");
     let vary = |x: f64, rng: &mut StdRng| x * (1.0 + nrm.sample(rng)).clamp(0.5, 1.5);
-    let modes: Vec<(f64, f64, f64, f64)> =
-        c.modes.iter().map(|&(f, d, g)| (vary(f, rng).min(0.45 * srf), vary(d, rng), vary(g, rng), rng.gen_range(0.0..2.0 * PI))).collect();
+    let modes: Vec<(f64, f64, f64, f64)> = c.modes.iter().map(|&(f, d, g)| (vary(f, rng).min(0.45 * srf), vary(d, rng), vary(g, rng), rng.gen_range(0.0..2.0 * PI))).collect();
     let bd = vary(c.burst_decay_s, rng);
     let bg = vary(c.burst_gain, rng);
     let longest = modes.iter().map(|m| m.1).fold(bd, f64::max);

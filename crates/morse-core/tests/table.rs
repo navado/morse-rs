@@ -18,10 +18,7 @@ fn itu_table_basics() {
 fn encodes_paris() {
     let e = enc("PARIS").unwrap();
     // P .--.  A .-  R .-.  I ..  S ...
-    let expect = vec![
-        Dit, Gap1, Dah, Gap1, Dah, Gap1, Dit, Gap3, Dit, Gap1, Dah, Gap3, Dit, Gap1, Dah, Gap1,
-        Dit, Gap3, Dit, Gap1, Dit, Gap3, Dit, Gap1, Dit, Gap1, Dit,
-    ];
+    let expect = vec![Dit, Gap1, Dah, Gap1, Dah, Gap1, Dit, Gap3, Dit, Gap1, Dah, Gap3, Dit, Gap1, Dah, Gap1, Dit, Gap3, Dit, Gap1, Dit, Gap3, Dit, Gap1, Dit, Gap1, Dit];
     assert_eq!(e, expect);
 }
 

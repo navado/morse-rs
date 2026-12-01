@@ -134,9 +134,7 @@ fn stft(samples: &[f32], sr: u32) -> Option<Stft> {
     floor.iter_mut().for_each(|f| *f = f.max(eps));
     // log-spaced bands between 150 Hz and 0.45 sr
     let (l0, l1) = (((k0 as f64) * bin_hz).ln(), ((k1 as f64 + 1.0) * bin_hz).ln());
-    let band_of = (k0..=k1)
-        .map(|k| ((((k as f64 + 0.5) * bin_hz).ln() - l0) / (l1 - l0) * TAP_BANDS as f64).clamp(0.0, TAP_BANDS as f64 - 1.0) as usize)
-        .collect();
+    let band_of = (k0..=k1).map(|k| ((((k as f64 + 0.5) * bin_hz).ln() - l0) / (l1 - l0) * TAP_BANDS as f64).clamp(0.0, TAP_BANDS as f64 - 1.0) as usize).collect();
     Some(Stft { hop_s: hop as f64 / sr, lag: (w / hop).max(1), power, floor, band_of })
 }
 
@@ -264,14 +262,7 @@ impl<'a> Flux<'a> {
                     .collect()
             })
             .collect();
-        (0..nf)
-            .map(|f| {
-                offs.iter()
-                    .zip(&w)
-                    .map(|(&o, wk)| self.white[at(f, o)].iter().zip(&noise).zip(wk).map(|((&x, &n), &g)| g * (x - n)).sum::<f32>())
-                    .sum()
-            })
-            .collect()
+        (0..nf).map(|f| offs.iter().zip(&w).map(|(&o, wk)| self.white[at(f, o)].iter().zip(&noise).zip(wk).map(|((&x, &n), &g)| g * (x - n)).sum::<f32>()).sum()).collect()
     }
 
     fn onset(&self, i: usize, strength: f32, class_strength: [f32; 2]) -> Onset {
@@ -656,11 +647,8 @@ fn orient(onsets: &[Onset], labels: &mut [TapLabel]) {
 /// (press to the next release), most of which are dits.
 fn unit_of(onsets: &[Onset], labels: &[TapLabel]) -> Option<f64> {
     let kept: Vec<usize> = (0..onsets.len()).filter(|&i| labels[i] != TapLabel::Spurious).collect();
-    let mut marks: Vec<f64> = kept
-        .windows(2)
-        .filter(|w| labels[w[0]] == TapLabel::Press && labels[w[1]] == TapLabel::Release)
-        .map(|w| onsets[w[1]].t_s - onsets[w[0]].t_s)
-        .collect();
+    let mut marks: Vec<f64> =
+        kept.windows(2).filter(|w| labels[w[0]] == TapLabel::Press && labels[w[1]] == TapLabel::Release).map(|w| onsets[w[1]].t_s - onsets[w[0]].t_s).collect();
     if marks.len() < 8 {
         return None;
     }

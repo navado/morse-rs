@@ -1,7 +1,7 @@
 mod common;
 use common::render;
-use morse_decoder::{decode_file, decode_pcm, elements_to_text, DecoderConfig, Pcm, Status};
 use morse_core::{encode, EncodeOpts};
+use morse_decoder::{decode_file, decode_pcm, elements_to_text, DecoderConfig, Pcm, Status};
 
 #[test]
 fn lookup_roundtrip() {
@@ -10,7 +10,33 @@ fn lookup_roundtrip() {
     assert_eq!(text, "CQ DE W1ABC <SK>");
     assert_eq!(raw[0], "-.-.");
     assert_eq!(raw[2], " ");
-    let (t, _) = elements_to_text(&encode("E", EncodeOpts::default()).unwrap()[..1].iter().chain([morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dit, morse_core::Element::Gap1, morse_core::Element::Dah].iter()).copied().collect::<Vec<_>>());
+    let (t, _) = elements_to_text(
+        &encode("E", EncodeOpts::default()).unwrap()[..1]
+            .iter()
+            .chain(
+                [
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dit,
+                    morse_core::Element::Gap1,
+                    morse_core::Element::Dah,
+                ]
+                .iter(),
+            )
+            .copied()
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(t, "*");
 }
 

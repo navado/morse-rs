@@ -105,11 +105,7 @@ fn call_shaped(t: &str) -> bool {
 /// unconfirmed calls. Unique, in order of first appearance.
 pub fn unreadable_call_tokens(text: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    text.split_whitespace()
-        .filter(|t| t.contains('*') && ["A", "0"].iter().any(|r| call_shaped(&t.replace('*', r))))
-        .filter(|t| seen.insert(*t))
-        .map(str::to_string)
-        .collect()
+    text.split_whitespace().filter(|t| t.contains('*') && ["A", "0"].iter().any(|r| call_shaped(&t.replace('*', r)))).filter(|t| seen.insert(*t)).map(str::to_string).collect()
 }
 
 /// How loose "confirmed by an RBN spot that day" is: the share of single

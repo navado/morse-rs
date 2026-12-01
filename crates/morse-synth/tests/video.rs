@@ -2,7 +2,19 @@ use morse_core::KeySpan;
 use morse_synth::{frames_per_dit, render_frames, write_y4m, VideoParams};
 
 fn params() -> VideoParams {
-    VideoParams { fps: 10.0, width: 160, height: 120, roi: (70, 50, 20, 20), on_level: 230, off_level: 30, background: 60, exposure_drift: 0.0, noise_std: 0.0, seed: 1, ..Default::default() }
+    VideoParams {
+        fps: 10.0,
+        width: 160,
+        height: 120,
+        roi: (70, 50, 20, 20),
+        on_level: 230,
+        off_level: 30,
+        background: 60,
+        exposure_drift: 0.0,
+        noise_std: 0.0,
+        seed: 1,
+        ..Default::default()
+    }
 }
 
 fn roi_mean(f: &[u8], p: &VideoParams) -> f64 {
@@ -20,10 +32,7 @@ fn roi_mean(f: &[u8], p: &VideoParams) -> f64 {
 fn partial_exposure_gives_midlevel() {
     let p = params();
     // frame 0 [0,0.1): off; frame 1 [0.1,0.2): half on; frame 2 fully on
-    let spans = vec![
-        KeySpan { on: false, start_s: 0.0, dur_s: 0.15 },
-        KeySpan { on: true, start_s: 0.15, dur_s: 0.15 },
-    ];
+    let spans = vec![KeySpan { on: false, start_s: 0.0, dur_s: 0.15 }, KeySpan { on: true, start_s: 0.15, dur_s: 0.15 }];
     let f = render_frames(&spans, &p, 0.0).unwrap();
     assert_eq!(f.len(), 3);
     assert!((roi_mean(&f[0], &p) - 30.0).abs() < 1.0);

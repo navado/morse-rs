@@ -29,7 +29,13 @@ fn main() {
         let el = t0.elapsed().as_secs_f64();
         let batch = decode_pcm(&pcm, &DecoderConfig::default()).text;
         let cer = |h: &str| morse_decoder_cer(t.trim(), h);
-        println!("{wpm} WPM snr {snr:?}: {:.0} s audio, stream {:.0}x real time; CER stream {:.2} % batch {:.2} %", pcm.duration_s(), pcm.duration_s() / el, 100.0 * cer(d.final_text().trim()), 100.0 * cer(&batch));
+        println!(
+            "{wpm} WPM snr {snr:?}: {:.0} s audio, stream {:.0}x real time; CER stream {:.2} % batch {:.2} %",
+            pcm.duration_s(),
+            pcm.duration_s() / el,
+            100.0 * cer(d.final_text().trim()),
+            100.0 * cer(&batch)
+        );
         total.0 += pcm.duration_s();
         total.1 += el;
     }

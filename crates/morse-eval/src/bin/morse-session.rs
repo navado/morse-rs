@@ -140,7 +140,18 @@ fn median(mut xs: Vec<f64>) -> f64 {
     xs[xs.len() / 2]
 }
 
-const MODES: [&str; 10] = ["cold", "resume fresh", "resume 15 min", "manual wpm+carrier", "wrong wpm x2", "wrong wpm x0.5", "wrong carrier +300 Hz", "wrong both, 2 h old", "QRM: cold", "QRM: resume fresh"];
+const MODES: [&str; 10] = [
+    "cold",
+    "resume fresh",
+    "resume 15 min",
+    "manual wpm+carrier",
+    "wrong wpm x2",
+    "wrong wpm x0.5",
+    "wrong carrier +300 Hz",
+    "wrong both, 2 h old",
+    "QRM: cold",
+    "QRM: resume fresh",
+];
 
 fn main() -> Result<()> {
     let a = Args::parse();

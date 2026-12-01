@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
-use morse_core::{Codebook, CodeTable, TableKind, Unit};
+use morse_core::{CodeTable, Codebook, TableKind, Unit};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::prior::Prior;

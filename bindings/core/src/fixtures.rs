@@ -66,7 +66,14 @@ pub fn write_all(out: &Path) -> Result<Vec<Fixture>, Box<dyn std::error::Error>>
         write_wav(&out.join(format!("{name}.wav")), &x, SR)?;
         let bytes: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(out.join(format!("{name}.f32")), bytes)?;
-        fx.push(Fixture { name: name.clone(), text: TEXT.into(), sr: SR, gap_ends: gap_ends(&spans, dit), f32_path: out.join(format!("{name}.f32")), wav_path: out.join(format!("{name}.wav")) });
+        fx.push(Fixture {
+            name: name.clone(),
+            text: TEXT.into(),
+            sr: SR,
+            gap_ends: gap_ends(&spans, dit),
+            f32_path: out.join(format!("{name}.f32")),
+            wav_path: out.join(format!("{name}.wav")),
+        });
         list.push(serde_json::json!({
             "name": name, "text": TEXT, "wpm": wpm, "snr_db": snr, "sr": SR,
             "gap_ends": gap_ends(&spans, dit),

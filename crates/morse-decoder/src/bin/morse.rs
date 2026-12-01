@@ -3,13 +3,16 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use morse_decoder::{
+    decode_american, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks, CodePack, DecoderConfig, MediumMode, Pack,
+    StreamConfig, StreamDecoder, TokenInfo,
+};
 use morse_decoder::{now_unix_ms, Priors, SessionState, SnapshotOptions, DEFAULT_HALF_LIFE_S};
-use morse_decoder::{decode_american, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks, CodePack, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder, TokenInfo};
 
-#[path = "../cli/media.rs"]
-mod media;
 #[path = "../cli/listen.rs"]
 mod listen;
+#[path = "../cli/media.rs"]
+mod media;
 
 mod bundled {
     include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
@@ -279,10 +282,7 @@ fn main() -> Result<()> {
                     print_tokens(&r.primary.tokens);
                 }
                 if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
-                    eprintln!(
-                        "warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)",
-                        v.fps, v.max_wpm
-                    );
+                    eprintln!("warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)", v.fps, v.max_wpm);
                 }
             }
         }

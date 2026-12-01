@@ -123,7 +123,9 @@ fn main() -> Result<()> {
             }
             ours.extend(call_tokens(&r.text));
             // speed agreement with the nearest spot in frequency
-            if let (Some(wpm), Some(s)) = (r.wpm, expected.iter().filter(|s| (s.freq_khz - rf).abs() <= 0.3).min_by(|a, b| (a.freq_khz - rf).abs().total_cmp(&(b.freq_khz - rf).abs()))) {
+            if let (Some(wpm), Some(s)) =
+                (r.wpm, expected.iter().filter(|s| (s.freq_khz - rf).abs() <= 0.3).min_by(|a, b| (a.freq_khz - rf).abs().total_cmp(&(b.freq_khz - rf).abs())))
+            {
                 if let (Some(sw), false) = (s.wpm, r.text.is_empty()) {
                     speed_err.push((wpm - sw).abs() as f64);
                 }

@@ -372,7 +372,11 @@ fn envelope_levels(xs: &[f32], min_switches: usize) -> Option<(f32, f32)> {
         let flip = if on { v < lo + 0.25 * span } else { v > hi - 0.25 * span };
         if flip {
             if let Some(l) = last {
-                if on { hi_runs.push(i - l) } else { lo_runs.push(i - l) }
+                if on {
+                    hi_runs.push(i - l)
+                } else {
+                    lo_runs.push(i - l)
+                }
             }
             on = !on;
             sw += 1;
@@ -724,7 +728,11 @@ fn roi_box(g: &Grid, s: &Seed) -> [usize; 4] {
     let mid = 0.5 * (s.lo + s.hi);
     let (mut on, mut off) = (Vec::new(), Vec::new());
     for t in s.t0..s.t1 {
-        if g.s3_at(t, s.j) >= mid { on.push(t) } else { off.push(t) }
+        if g.s3_at(t, s.j) >= mid {
+            on.push(t)
+        } else {
+            off.push(t)
+        }
     }
     let cells = g.cells();
     let mean_at = |ts: &[usize], q: usize| ts.iter().map(|&t| g.raw[t * cells + q]).sum::<f32>() / ts.len().max(1) as f32;

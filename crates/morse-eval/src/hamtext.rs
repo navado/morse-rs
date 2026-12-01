@@ -9,13 +9,71 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 const PREFIXES: &[&str] = &[
-    "W", "K", "N", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AI", "KA", "KB", "KC", "KD", "KE", "KF", "KG", "KI", "KJ", "KK", "KN", "KO", "KQ", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NJ", "NN", "NP", "NQ", "NR", "NS", "NT", "NU", "NV", "NX", "NY", "VE", "VA", "VO", "VY", "G", "M", "GM", "GW", "GI", "MM", "MW", "EI", "F", "DL", "DJ", "DK", "DM", "DO", "DG", "DF", "DA", "DR", "ON", "OO", "OR", "PA", "PD", "PE", "PH", "PI", "OK", "OL", "OM", "SP", "SN", "SQ", "SO", "HA", "HG", "YO", "LZ", "S5", "9A", "YU", "YT", "E7", "Z3", "SV", "TA", "4X", "CT", "CR", "EA", "EB", "EC", "ED", "EE", "EF", "I", "IK", "IZ", "IW", "IU", "II", "IQ", "HB", "HB9", "OE", "OH", "OG", "SM", "SA", "SE", "SK", "LA", "LB", "OZ", "OU", "ES", "YL", "LY", "UA", "RA", "RK", "RN", "RU", "RW", "RX", "RZ", "R", "UT", "UR", "US", "UX", "UY", "EU", "EW", "UN", "JA", "JH", "JR", "JE", "BY", "BG", "HL", "DS", "VK", "ZL", "PY", "PP", "PU", "LU", "CE", "CX", "OA", "HK", "YV", "XE", "ZS", "CN", "EA8", "CT3", "TF", "OY", "KP4", "KH6", "KL7", "VU", "9M2", "YB", "DU", "HS", "4Z", "A6", "A7",
+    "W", "K", "N", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AI", "KA", "KB", "KC", "KD", "KE", "KF", "KG", "KI", "KJ", "KK", "KN", "KO", "KQ", "NA", "NB", "NC", "ND", "NE",
+    "NF", "NG", "NJ", "NN", "NP", "NQ", "NR", "NS", "NT", "NU", "NV", "NX", "NY", "VE", "VA", "VO", "VY", "G", "M", "GM", "GW", "GI", "MM", "MW", "EI", "F", "DL", "DJ", "DK",
+    "DM", "DO", "DG", "DF", "DA", "DR", "ON", "OO", "OR", "PA", "PD", "PE", "PH", "PI", "OK", "OL", "OM", "SP", "SN", "SQ", "SO", "HA", "HG", "YO", "LZ", "S5", "9A", "YU", "YT",
+    "E7", "Z3", "SV", "TA", "4X", "CT", "CR", "EA", "EB", "EC", "ED", "EE", "EF", "I", "IK", "IZ", "IW", "IU", "II", "IQ", "HB", "HB9", "OE", "OH", "OG", "SM", "SA", "SE", "SK",
+    "LA", "LB", "OZ", "OU", "ES", "YL", "LY", "UA", "RA", "RK", "RN", "RU", "RW", "RX", "RZ", "R", "UT", "UR", "US", "UX", "UY", "EU", "EW", "UN", "JA", "JH", "JR", "JE", "BY",
+    "BG", "HL", "DS", "VK", "ZL", "PY", "PP", "PU", "LU", "CE", "CX", "OA", "HK", "YV", "XE", "ZS", "CN", "EA8", "CT3", "TF", "OY", "KP4", "KH6", "KL7", "VU", "9M2", "YB", "DU",
+    "HS", "4Z", "A6", "A7",
 ];
 const NAMES: &[&str] = &[
-    "ALEX", "ANDY", "ANNA", "BEN", "BILL", "CARL", "CHRIS", "DAN", "DAVE", "DIRK", "ED", "ERIC", "EVA", "FRANK", "FRED", "GARY", "GEORGE", "HANS", "HARRY", "IAN", "IVAN", "JACK", "JAN", "JIM", "JOE", "JOSE", "KARL", "KEN", "LARS", "LEO", "LUC", "MARC", "MARIA", "MARK", "MIKE", "NICK", "OLE", "PAUL", "PETE", "PIET", "RAY", "RICK", "ROB", "RON", "SAM", "STEVE", "TOM", "TONY", "VIC", "WIM", "YURI",
+    "ALEX", "ANDY", "ANNA", "BEN", "BILL", "CARL", "CHRIS", "DAN", "DAVE", "DIRK", "ED", "ERIC", "EVA", "FRANK", "FRED", "GARY", "GEORGE", "HANS", "HARRY", "IAN", "IVAN", "JACK",
+    "JAN", "JIM", "JOE", "JOSE", "KARL", "KEN", "LARS", "LEO", "LUC", "MARC", "MARIA", "MARK", "MIKE", "NICK", "OLE", "PAUL", "PETE", "PIET", "RAY", "RICK", "ROB", "RON", "SAM",
+    "STEVE", "TOM", "TONY", "VIC", "WIM", "YURI",
 ];
 const QTHS: &[&str] = &[
-    "PARIS", "MADRID", "ROME", "VIENNA", "PRAGUE", "OSLO", "STOCKHOLM", "HELSINKI", "DUBLIN", "LISBON", "WARSAW", "BUDAPEST", "ATHENS", "MUNICH", "HAMBURG", "AMSTERDAM", "ROTTERDAM", "UTRECHT", "BRUSSELS", "ZURICH", "GENEVA", "MILAN", "LYON", "SEVILLE", "PORTO", "KRAKOW", "RIGA", "TALLINN", "KIEV", "SOFIA", "ZAGREB", "TORONTO", "OTTAWA", "MONTREAL", "CHICAGO", "DALLAS", "DENVER", "SEATTLE", "MIAMI", "OHIO", "TEXAS", "MAINE", "TOKYO", "OSAKA", "SYDNEY", "PERTH", "AUCKLAND", "CAPE TOWN", "NEAR THE COAST", "IN THE MOUNTAINS", "NR",
+    "PARIS",
+    "MADRID",
+    "ROME",
+    "VIENNA",
+    "PRAGUE",
+    "OSLO",
+    "STOCKHOLM",
+    "HELSINKI",
+    "DUBLIN",
+    "LISBON",
+    "WARSAW",
+    "BUDAPEST",
+    "ATHENS",
+    "MUNICH",
+    "HAMBURG",
+    "AMSTERDAM",
+    "ROTTERDAM",
+    "UTRECHT",
+    "BRUSSELS",
+    "ZURICH",
+    "GENEVA",
+    "MILAN",
+    "LYON",
+    "SEVILLE",
+    "PORTO",
+    "KRAKOW",
+    "RIGA",
+    "TALLINN",
+    "KIEV",
+    "SOFIA",
+    "ZAGREB",
+    "TORONTO",
+    "OTTAWA",
+    "MONTREAL",
+    "CHICAGO",
+    "DALLAS",
+    "DENVER",
+    "SEATTLE",
+    "MIAMI",
+    "OHIO",
+    "TEXAS",
+    "MAINE",
+    "TOKYO",
+    "OSAKA",
+    "SYDNEY",
+    "PERTH",
+    "AUCKLAND",
+    "CAPE TOWN",
+    "NEAR THE COAST",
+    "IN THE MOUNTAINS",
+    "NR",
 ];
 const RIGS: &[&str] = &["IC7300", "IC7610", "K3", "K4", "KX3", "FT991", "FTDX10", "FT817", "TS590", "TS890", "HOMEBREW", "QRP RIG", "5W", "10W", "50W", "100W", "400W", "KW"];
 const ANTS: &[&str] = &["DIPOLE", "VERTICAL", "YAGI", "3 EL YAGI", "LOOP", "EFHW", "INV V", "G5RV", "WIRE", "BEAM", "QUAD", "LONG WIRE", "HEXBEAM"];
@@ -47,13 +105,24 @@ pub fn call(r: &mut StdRng) -> String {
 
 fn rst(r: &mut StdRng) -> String {
     let s = format!("{}{}9", r.gen_range(3..=5), r.gen_range(3..=9));
-    if r.gen_bool(0.3) { s.replace('9', "N") } else { s }
+    if r.gen_bool(0.3) {
+        s.replace('9', "N")
+    } else {
+        s
+    }
 }
 
 /// Contest number with occasional cut digits (0 = T, 1 = A, 9 = N).
 fn cut(n: &str, r: &mut StdRng) -> String {
     if r.gen_bool(0.35) {
-        n.chars().map(|c| match c { '0' => 'T', '1' => 'A', '9' => 'N', c => c }).collect()
+        n.chars()
+            .map(|c| match c {
+                '0' => 'T',
+                '1' => 'A',
+                '9' => 'N',
+                c => c,
+            })
+            .collect()
     } else {
         n.to_string()
     }
@@ -67,7 +136,16 @@ fn qso(r: &mut StdRng, out: &mut String) {
         format!("CQ CQ CQ DE {a} {a} {a} K"),
         format!("{a} DE {b} {b} K"),
         format!("{b} DE {a} {greet} OM TNX FER CALL UR RST {} {} NAME {n} {n} QTH {q} {q} HW? {b} DE {a} KN", rst(r), rst(r)),
-        format!("R R {a} DE {b} FB {n} TNX FER RPT UR RST {} NAME {} QTH {} RIG {} ANT {} WX {} TEMP {}C BK", rst(r), pick(r, NAMES), pick(r, QTHS), pick(r, RIGS), pick(r, ANTS), pick(r, WX), r.gen_range(0..35)),
+        format!(
+            "R R {a} DE {b} FB {n} TNX FER RPT UR RST {} NAME {} QTH {} RIG {} ANT {} WX {} TEMP {}C BK",
+            rst(r),
+            pick(r, NAMES),
+            pick(r, QTHS),
+            pick(r, RIGS),
+            pick(r, ANTS),
+            pick(r, WX),
+            r.gen_range(0..35)
+        ),
         format!("R TNX {n} FB QSO PSE QSL VIA BURO 73 ES GL {b} DE {a} SK"),
         format!("TU {} 73 GB DE {b} SK EE", pick(r, NAMES)),
     ];
@@ -75,7 +153,10 @@ fn qso(r: &mut StdRng, out: &mut String) {
         out.push_str(l);
         out.push('\n');
     }
-    let extras = ["QRZ?", "QRL?", "QRS PSE", "QRM", "QRN", "QSB", "AGN?", "PSE AGN", "CL", "QRT", "QSY", "QRP", "QTH?", "NAME?", "RST?", "CFM", "SRI", "OK", "FB", "UR", "ES", "HR", "WID", "ANT", "PWR", "VY", "73", "88", "CUAGN", "CUL", "BK", "K", "KN", "AR", "SK", "BT", "="];
+    let extras = [
+        "QRZ?", "QRL?", "QRS PSE", "QRM", "QRN", "QSB", "AGN?", "PSE AGN", "CL", "QRT", "QSY", "QRP", "QTH?", "NAME?", "RST?", "CFM", "SRI", "OK", "FB", "UR", "ES", "HR", "WID",
+        "ANT", "PWR", "VY", "73", "88", "CUAGN", "CUL", "BK", "K", "KN", "AR", "SK", "BT", "=",
+    ];
     for _ in 0..r.gen_range(0..4) {
         out.push_str(pick(r, &extras));
         out.push(' ');

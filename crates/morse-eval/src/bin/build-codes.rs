@@ -163,7 +163,16 @@ fn main() -> Result<()> {
             }
             patterns.push(CodePattern::new(&p.name, &p.kind, &p.meaning, &p.expr, flags, p.boost.unwrap_or(1.0))?);
         }
-        let pack = CodePack { id: s.id.clone(), name: s.name.clone(), locale: s.locale.clone(), alphabet: s.alphabet.clone(), notes: s.notes.clone(), tokens, patterns, prefixes: ranges(s)? };
+        let pack = CodePack {
+            id: s.id.clone(),
+            name: s.name.clone(),
+            locale: s.locale.clone(),
+            alphabet: s.alphabet.clone(),
+            notes: s.notes.clone(),
+            tokens,
+            patterns,
+            prefixes: ranges(s)?,
+        };
         let bytes = pack.to_bytes();
         let back = CodePack::from_bytes(&bytes)?;
         if back.tokens.len() != pack.tokens.len() || back.prefixes != pack.prefixes {
@@ -171,7 +180,15 @@ fn main() -> Result<()> {
         }
         let path = a.out.join(format!("{}.mcp", s.id));
         std::fs::write(&path, &bytes)?;
-        println!("{:<9} {:>4} tokens {:>2} patterns {:>3} prefixes {:>6} bytes -> {}", s.id, pack.tokens.len(), pack.patterns.len(), pack.prefixes.len(), bytes.len(), path.display());
+        println!(
+            "{:<9} {:>4} tokens {:>2} patterns {:>3} prefixes {:>6} bytes -> {}",
+            s.id,
+            pack.tokens.len(),
+            pack.patterns.len(),
+            pack.prefixes.len(),
+            bytes.len(),
+            path.display()
+        );
     }
     Ok(())
 }

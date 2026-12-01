@@ -175,7 +175,17 @@ pub struct LatticeConfig {
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 3.0, codes: ActiveCodes::default(), code_weight: 0.0 }
+        Self {
+            lm_weight: 0.0,
+            beam: 32,
+            invalid_penalty: 6.0,
+            prior_uniform: 0.0,
+            flip_base: None,
+            packs: ActivePacks::default(),
+            switch_penalty: 3.0,
+            codes: ActiveCodes::default(),
+            code_weight: 0.0,
+        }
     }
 }
 
@@ -500,7 +510,20 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
     let codes = if cfg.code_weight != 0.0 { cfg.codes.set() } else { None };
     let mut search = Search { nodes: Vec::new(), alphas, wabun, home, cfg, codes };
     let e0 = events[first];
-    let states: Vec<State> = (0..search.alphas.len() as u8).map(|alpha| State { score: 0.0, alpha, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s), code: 0 }).collect();
+    let states: Vec<State> = (0..search.alphas.len() as u8)
+        .map(|alpha| State {
+            score: 0.0,
+            alpha,
+            ctx: (0, 0),
+            group: Code::default(),
+            gstart: 0.0,
+            gend: 0.0,
+            last: NONE,
+            chars: false,
+            open: (true, e0.start_s, e0.dur_s),
+            code: 0,
+        })
+        .collect();
     let mut states = states;
     let max_flip = FLIP_MAX_DITS * model.marks[0].mean_s;
     // close each state's open run into its readings; the new open run is `then`

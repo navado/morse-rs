@@ -2,15 +2,15 @@
 
 use std::path::Path;
 
+use crate::codes::{annotate, annotate_text};
 use crate::detector::{detect_adaptive_levels, detect_levels, event_evidence, events_soft, fade_stats, floor_peak, merge_glitches, soft_levels, soft_window_s, KeyEvent};
 use crate::frontend::{baseband, baseband_tracked, envelope_bb_k, find_carrier_with, Baseband, Carrier, Envelope};
 use crate::ingest::read_wav;
 use crate::lattice::{decode_lattice_soft, DurationModel, Hyp, FLIP_MAX_DITS};
-use crate::pack::ActivePacks;
 use crate::lookup::{elements_to_text, tokens, Token};
+use crate::pack::ActivePacks;
 use crate::prior::Prior;
 use crate::timing::{classify, estimate_with, fit_score, SpeedPrior, TimingEstimate};
-use crate::codes::{annotate, annotate_text};
 use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status};
 
 /// Output of the S2+S3 passes over a baseband.
@@ -49,7 +49,11 @@ impl DetectorParams {
     pub fn events(&self, env: &Envelope, t0_s: f64) -> Vec<KeyEvent> {
         let ev = if self.soft {
             events_soft(env, &soft_levels(env, self.window_s))
-        } else if self.window_s > 0.0 { detect_adaptive_levels(env, self.window_s, self.floor, self.peak) } else { detect_levels(env, self.floor, self.peak) };
+        } else if self.window_s > 0.0 {
+            detect_adaptive_levels(env, self.window_s, self.floor, self.peak)
+        } else {
+            detect_levels(env, self.floor, self.peak)
+        };
         let mut ev = merge_glitches(&ev, self.glitch_s);
         for e in &mut ev {
             e.start_s += t0_s;
@@ -340,16 +344,19 @@ pub fn decode_carrier_with(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig,
     // the gate is tuned on the soft detector's evidence
     let gate = |a: &Analysis| if cfg.neural && cfg.soft_flips { non_morse(&Analysis { evidence: evidence_for(bb, &a.events, &a.det, &a.est), ..a.clone() }) } else { non_morse(a) };
     if cfg.non_morse_gate && gate(&a) {
-        return DecodeResult { status: Status::LowConfidence, wpm: Some(a.est.wpm), carrier_hz: Some(carrier.freq_hz), timing_misfit: Some(a.misfit), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
+        return DecodeResult {
+            status: Status::LowConfidence,
+            wpm: Some(a.est.wpm),
+            carrier_hz: Some(carrier.freq_hz),
+            timing_misfit: Some(a.misfit),
+            ..DecodeResult::no_signal(Some(carrier.peak_db))
+        };
     }
     let codes = cfg.codes.set();
     let (mut text, raw, segs, mut toks) = if cfg.lattice {
         let h = read_hyp(&a, cfg, true);
-        let (text, segs) = if cfg.packs.is_empty() {
-            (h.tokens.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), vec![])
-        } else {
-            segments(&h, &cfg.packs)
-        };
+        let (text, segs) =
+            if cfg.packs.is_empty() { (h.tokens.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), vec![]) } else { segments(&h, &cfg.packs) };
         let toks = codes.map(|c| annotate(&h.tokens, c)).unwrap_or_default();
         (text, h.tokens.into_iter().map(|t| t.raw).collect(), segs, toks)
     } else {

@@ -216,7 +216,13 @@ fn main() -> Result<()> {
     let train = par(a.clips, |i| make_clip(TRAIN_SEED + i as u64));
     let valid = par(a.valid_clips, |i| make_clip(VALID_SEED + i as u64));
     let frames: usize = train.iter().map(|c| c.y.len()).sum();
-    eprintln!("{} training clips ({:.0} s of audio), {} validation; generated in {:.1} s", train.len(), frames as f64 * NN_FRAME as f64 / 1000.0, valid.len(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "{} training clips ({:.0} s of audio), {} validation; generated in {:.1} s",
+        train.len(),
+        frames as f64 * NN_FRAME as f64 / 1000.0,
+        valid.len(),
+        t0.elapsed().as_secs_f64()
+    );
     let mut rng = StdRng::seed_from_u64(INIT_SEED);
     let mut net = init(&mut rng);
     let (mut m, mut v) = (vec![0.0f32; NN_PARAMS], vec![0.0f32; NN_PARAMS]);
@@ -261,7 +267,14 @@ fn main() -> Result<()> {
         net = Net::from_params(&p).context("params")?;
         if (step + 1) % 250 == 0 || step + 1 == a.steps {
             let (vl, ve) = eval(&net, &valid);
-            eprintln!("step {:>5}: train loss {:.4}, valid loss {:.4}, valid frame error {:.2} % ({:.0} s)", step + 1, loss / total as f64, vl, 100.0 * ve, t1.elapsed().as_secs_f64());
+            eprintln!(
+                "step {:>5}: train loss {:.4}, valid loss {:.4}, valid frame error {:.2} % ({:.0} s)",
+                step + 1,
+                loss / total as f64,
+                vl,
+                100.0 * ve,
+                t1.elapsed().as_secs_f64()
+            );
             if best.as_ref().is_none_or(|b| vl < b.0) {
                 best = Some((vl, net.clone()));
             }
@@ -269,7 +282,15 @@ fn main() -> Result<()> {
     }
     let (vl, best) = best.context("no evaluation")?;
     std::fs::write(&a.out, best.to_bytes())?;
-    eprintln!("wrote {} ({} parameters, {} bytes), best valid loss {:.4}; training {:.1} s, total {:.1} s", a.out.display(), NN_PARAMS, 8 + 4 * NN_PARAMS, vl, t1.elapsed().as_secs_f64(), t0.elapsed().as_secs_f64());
+    eprintln!(
+        "wrote {} ({} parameters, {} bytes), best valid loss {:.4}; training {:.1} s, total {:.1} s",
+        a.out.display(),
+        NN_PARAMS,
+        8 + 4 * NN_PARAMS,
+        vl,
+        t1.elapsed().as_secs_f64(),
+        t0.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 

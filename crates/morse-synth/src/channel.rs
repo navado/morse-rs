@@ -35,13 +35,7 @@ pub struct ChannelParams {
     pub seed: u64,
 }
 
-pub(crate) fn apply_channel(
-    x: &mut [f32],
-    tone: &ToneParams,
-    ch: &ChannelParams,
-    sr: u32,
-    lead: f64,
-) -> Result<(), SynthError> {
+pub(crate) fn apply_channel(x: &mut [f32], tone: &ToneParams, ch: &ChannelParams, sr: u32, lead: f64) -> Result<(), SynthError> {
     let srf = sr as f64;
     let mut rng = rand::rngs::StdRng::seed_from_u64(ch.seed);
 
@@ -57,11 +51,7 @@ pub(crate) fn apply_channel(
     }
 
     for (k, q) in ch.qrm.iter().enumerate() {
-        let qt = ToneParams {
-            freq_hz: q.freq_hz,
-            amplitude: (tone.amplitude as f64 * 10f64.powf(q.rel_db as f64 / 20.0)).min(1.0) as f32,
-            ..*tone
-        };
+        let qt = ToneParams { freq_hz: q.freq_hz, amplitude: (tone.amplitude as f64 * 10f64.powf(q.rel_db as f64 / 20.0)).min(1.0) as f32, ..*tone };
         crate::audio::validate_tone(&qt, sr)?;
         let p = TimingParams { wpm: q.wpm, seed: ch.seed.wrapping_add(k as u64 + 1), ..Default::default() };
         let spans = timeline(&encode(&q.text, EncodeOpts { skip_unsupported: true })?, &p)?;

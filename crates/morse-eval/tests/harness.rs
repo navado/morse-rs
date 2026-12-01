@@ -12,8 +12,12 @@ fn dataset() -> tempfile::TempDir {
 
 struct Silent;
 impl Decoder for Silent {
-    fn name(&self) -> &str { "silent" }
-    fn decode_file(&self, _: &std::path::Path) -> anyhow::Result<String> { Ok(String::new()) }
+    fn name(&self) -> &str {
+        "silent"
+    }
+    fn decode_file(&self, _: &std::path::Path) -> anyhow::Result<String> {
+        Ok(String::new())
+    }
 }
 
 #[test]

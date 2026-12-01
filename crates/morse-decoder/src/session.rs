@@ -20,9 +20,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::codes::ActiveCodes;
 use crate::frontend::{baseband, baseband_tracked, Carrier, CarrierSearch};
 use crate::pack::{find_pack, registered_packs, ActivePacks, MAX_ACTIVE};
-use crate::codes::ActiveCodes;
 use crate::pipeline::decode_carrier_with;
 use crate::timing::SpeedPrior;
 use crate::types::{DecodeResult, DecoderConfig, Pcm};
@@ -267,7 +267,13 @@ impl SessionState {
     pub fn empty(cfg: &DecoderConfig) -> Self {
         SessionState {
             version: SESSION_VERSION,
-            header: SessionHeader { core_version: env!("CARGO_PKG_VERSION").into(), config_hash: config_hash(cfg), created_unix_ms: now_unix_ms(), stream_time_s: 0.0, sample_rate: None },
+            header: SessionHeader {
+                core_version: env!("CARGO_PKG_VERSION").into(),
+                config_hash: config_hash(cfg),
+                created_unix_ms: now_unix_ms(),
+                stream_time_s: 0.0,
+                sample_rate: None,
+            },
             channels: vec![],
             alphabet: AlphabetBelief::default(),
             text_context: None,
@@ -284,9 +290,31 @@ impl SessionState {
             let conf = if ok { ((mm - r.timing_misfit.unwrap_or(mm)) / (0.5 * mm)).clamp(0.2, 1.0) } else { 0.0 };
             let timing = r.wpm.map(|w| {
                 let u = 1.2 / w.max(1.0) as f64;
-                TimingBelief { wpm: w, dit_s: u, dah_ratio: 3.0, farnsworth: None, mark_means_s: [u, 3.0 * u], space_means_s: [u, 3.0 * u, 7.0 * u], mark_vars_s2: [0.0; 2], space_vars_s2: [0.0; 3], misfit: r.timing_misfit.unwrap_or(0.0), marks: r.raw.iter().map(|g| g.chars().filter(|c| *c == '.' || *c == '-').count()).sum() }
+                TimingBelief {
+                    wpm: w,
+                    dit_s: u,
+                    dah_ratio: 3.0,
+                    farnsworth: None,
+                    mark_means_s: [u, 3.0 * u],
+                    space_means_s: [u, 3.0 * u, 7.0 * u],
+                    mark_vars_s2: [0.0; 2],
+                    space_vars_s2: [0.0; 3],
+                    misfit: r.timing_misfit.unwrap_or(0.0),
+                    marks: r.raw.iter().map(|g| g.chars().filter(|c| *c == '.' || *c == '-').count()).sum(),
+                }
             });
-            s.channels.push(ChannelBelief { front_end, carrier_hz: r.carrier_hz, roi: None, polarity: None, snr_db: r.snr_db, last_seen_s: 0.0, age_s: 0.0, confidence: conf, detector: DetectorBelief::default(), timing });
+            s.channels.push(ChannelBelief {
+                front_end,
+                carrier_hz: r.carrier_hz,
+                roi: None,
+                polarity: None,
+                snr_db: r.snr_db,
+                last_seen_s: 0.0,
+                age_s: 0.0,
+                confidence: conf,
+                detector: DetectorBelief::default(),
+                timing,
+            });
         }
         s.alphabet = alphabet_from_segments(r, cfg);
         s
@@ -350,8 +378,15 @@ fn alphabet_from_segments(r: &DecodeResult, cfg: &DecoderConfig) -> AlphabetBeli
         *counts.entry(s.alphabet.clone()).or_default() += s.text.chars().filter(|c| !c.is_whitespace()).count() as f32;
     }
     let names: Vec<String> = if ids.is_empty() { vec!["en".into()] } else { ids.clone() };
-    let counts: Vec<f32> = names.iter().map(|n| counts.get(n).copied().unwrap_or(if ids.is_empty() { r.text.chars().filter(|c| !c.is_whitespace()).count() as f32 } else { 0.0 })).collect();
-    AlphabetBelief { active_packs: ids, posterior: posterior(&names, &counts), current: r.segments.last().map(|s| s.alphabet.clone()).or_else(|| Some(names[0].clone())), wabun_shift: None, active_codes: code_ids(cfg) }
+    let counts: Vec<f32> =
+        names.iter().map(|n| counts.get(n).copied().unwrap_or(if ids.is_empty() { r.text.chars().filter(|c| !c.is_whitespace()).count() as f32 } else { 0.0 })).collect();
+    AlphabetBelief {
+        active_packs: ids,
+        posterior: posterior(&names, &counts),
+        current: r.segments.last().map(|s| s.alphabet.clone()).or_else(|| Some(names[0].clone())),
+        wabun_shift: None,
+        active_codes: code_ids(cfg),
+    }
 }
 
 /// Ids of the code packs active in `cfg`.
@@ -406,7 +441,13 @@ pub fn decay(elapsed_s: f64, half_life_s: f64) -> f32 {
 impl Priors {
     /// No belief set: decoding with these is decoding without priors.
     pub fn is_empty(&self) -> bool {
-        self.wpm.is_none() && self.carrier_hz.is_none() && self.alphabet.is_none() && self.packs.is_empty() && self.codes.is_empty() && self.polarity.is_none() && self.front_end.is_none()
+        self.wpm.is_none()
+            && self.carrier_hz.is_none()
+            && self.alphabet.is_none()
+            && self.packs.is_empty()
+            && self.codes.is_empty()
+            && self.polarity.is_none()
+            && self.front_end.is_none()
     }
 
     /// Beliefs of a snapshot `elapsed_s` after it was taken, weakened by
@@ -511,7 +552,10 @@ impl Priors {
     pub fn prefer_carrier(&self, search: &CarrierSearch, min_peak_db: f32, best: &Carrier) -> Option<Carrier> {
         let f = self.carrier_hz.filter(|f| f.is_finite() && self.weight >= MIN_WEIGHT)?;
         let slack = if self.weight >= LOCK_WEIGHT { f32::INFINITY } else { HINT_DB };
-        search.peaks(min_peak_db, crate::channels::MIN_CHANNEL_SPACING_HZ).into_iter().find(|c| (c.freq_hz - f).abs() <= HINT_TOL_HZ && c.present() && c.peak_db >= best.peak_db - slack)
+        search
+            .peaks(min_peak_db, crate::channels::MIN_CHANNEL_SPACING_HZ)
+            .into_iter()
+            .find(|c| (c.freq_hz - f).abs() <= HINT_TOL_HZ && c.present() && c.peak_db >= best.peak_db - slack)
     }
 }
 

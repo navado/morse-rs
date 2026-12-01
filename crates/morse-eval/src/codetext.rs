@@ -7,7 +7,7 @@
 //! sent as operators send them (5NN, A4, TT1). Nothing here comes from the
 //! M1 corpus (`datasets/corpus/en.txt`).
 
-use morse_decoder::{code_pack, find_code_pack, CodeSet, ActiveCodes};
+use morse_decoder::{code_pack, find_code_pack, ActiveCodes, CodeSet};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -82,13 +82,24 @@ pub fn table_call(r: &mut StdRng, pfx: &[String]) -> String {
 
 fn cut(n: &str, r: &mut StdRng) -> String {
     if r.gen_bool(0.4) {
-        n.chars().map(|c| match c { '0' => 'T', '1' => 'A', '9' => 'N', '5' if r.gen_bool(0.3) => 'E', c => c }).collect()
+        n.chars()
+            .map(|c| match c {
+                '0' => 'T',
+                '1' => 'A',
+                '9' => 'N',
+                '5' if r.gen_bool(0.3) => 'E',
+                c => c,
+            })
+            .collect()
     } else {
         n.to_string()
     }
 }
 
-const SECTIONS: &[&str] = &["EMA", "WMA", "CT", "NH", "ENY", "NLI", "WNY", "EPA", "WPA", "MDC", "VA", "NC", "SFL", "GA", "TN", "OH", "MI", "IL", "WI", "MN", "IA", "MO", "CO", "NTX", "STX", "AZ", "LAX", "SDG", "SV", "SCV", "EWA", "WWA", "OR", "ID", "MT", "ONE", "ONS", "GTA", "QC", "BC", "AB", "MAR"];
+const SECTIONS: &[&str] = &[
+    "EMA", "WMA", "CT", "NH", "ENY", "NLI", "WNY", "EPA", "WPA", "MDC", "VA", "NC", "SFL", "GA", "TN", "OH", "MI", "IL", "WI", "MN", "IA", "MO", "CO", "NTX", "STX", "AZ", "LAX",
+    "SDG", "SV", "SCV", "EWA", "WWA", "OR", "ID", "MT", "ONE", "ONS", "GTA", "QC", "BC", "AB", "MAR",
+];
 const STATES: &[&str] = &["MA", "NY", "PA", "OH", "TX", "CA", "FL", "GA", "IL", "MI", "WA", "CO", "AZ", "MN", "VA", "NC", "ON", "QC", "BC", "AB"];
 
 /// One contest exchange snippet (run station working one caller).
@@ -106,7 +117,15 @@ pub fn contest_snippet(r: &mut StdRng, pfx: &[String]) -> String {
             }
         }
         3 => return format!("CQ FD {run} {them} {}{} {} TU {run} FD", r.gen_range(1..=6), ["A", "B", "D", "E"][r.gen_range(0..4)], SECTIONS[r.gen_range(0..SECTIONS.len())]),
-        _ => return format!("{them} {} {} {run} {:02} {} TU {run} SS", r.gen_range(1..=999), ["A", "B", "U", "M", "Q", "S"][r.gen_range(0..6)], r.gen_range(50..=99), SECTIONS[r.gen_range(0..SECTIONS.len())]),
+        _ => {
+            return format!(
+                "{them} {} {} {run} {:02} {} TU {run} SS",
+                r.gen_range(1..=999),
+                ["A", "B", "U", "M", "Q", "S"][r.gen_range(0..6)],
+                r.gen_range(50..=99),
+                SECTIONS[r.gen_range(0..SECTIONS.len())]
+            )
+        }
     };
     match r.gen_range(0..4) {
         0 => format!("CQ TEST {run} {run} TEST {them} {them} {rst} {exch} TU {run}"),

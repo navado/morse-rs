@@ -3,11 +3,14 @@ use morse_synth::{expand_matrix, generate, Matrix, Truth};
 const CORPUS: &str = "the quick brown fox jumps over the lazy dog. pack my box with five dozen liquor jugs! cq cq de test k";
 
 fn small() -> Matrix {
-    serde_json::from_str(r#"{
+    serde_json::from_str(
+        r#"{
         "name": "t", "seed": 5, "words_per_case": [2, 4],
         "wpm": [12, 20], "snr_db": [null, 10], "jitter": [0.0],
         "video_fps": [30], "lead_s": 0.3
-    }"#).unwrap()
+    }"#,
+    )
+    .unwrap()
 }
 
 #[test]

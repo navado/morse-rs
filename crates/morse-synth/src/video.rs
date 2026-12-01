@@ -237,11 +237,7 @@ pub fn render_frames(spans: &[KeySpan], p: &VideoParams, lead_s: f32) -> Result<
 
 /// Write grayscale frames as Y4M (`Cmono`), readable by ffmpeg.
 pub fn write_y4m(path: &Path, frames: &[Vec<u8>], p: &VideoParams) -> Result<(), SynthError> {
-    let rate = if p.fps.fract() == 0.0 {
-        format!("{}:1", p.fps as u32)
-    } else {
-        format!("{}:1000", (p.fps * 1000.0).round() as u32)
-    };
+    let rate = if p.fps.fract() == 0.0 { format!("{}:1", p.fps as u32) } else { format!("{}:1000", (p.fps * 1000.0).round() as u32) };
     let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
     writeln!(out, "YUV4MPEG2 W{} H{} F{} Ip A1:1 Cmono", p.width, p.height, rate)?;
     for f in frames {

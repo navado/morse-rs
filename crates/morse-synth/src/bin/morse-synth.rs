@@ -70,8 +70,7 @@ fn main() -> Result<()> {
     }
     let matrix = a.matrix.as_ref().context("--matrix")?;
     let out = a.out.as_ref().context("--out")?;
-    let m: Matrix = serde_json::from_str(&std::fs::read_to_string(matrix).with_context(|| format!("read {}", matrix.display()))?)
-        .context("parse matrix")?;
+    let m: Matrix = serde_json::from_str(&std::fs::read_to_string(matrix).with_context(|| format!("read {}", matrix.display()))?).context("parse matrix")?;
     let corpus_path = m.corpus.as_ref().context("matrix needs a \"corpus\" path")?;
     let corpus_path = matrix.parent().unwrap_or(std::path::Path::new(".")).join(corpus_path);
     let corpus = std::fs::read_to_string(&corpus_path).with_context(|| format!("read corpus {}", corpus_path.display()))?;

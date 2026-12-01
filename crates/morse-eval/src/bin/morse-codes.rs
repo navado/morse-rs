@@ -77,7 +77,15 @@ fn main() -> Result<()> {
     }
     let heads: Vec<String> = a.weights.iter().map(|w| if *w > 0.0 { format!("w={w}") } else { "no codes".into() }).collect();
     writeln!(md, "Each cell: CER % / call signs found %.\n\n| kind | SNR | n | {} |\n|---|---|---|{}", heads.join(" | "), "---|".repeat(heads.len()))?;
-    let order = |s: &str| match s { "clean" => 0, "12" => 1, "6" => 2, "3" => 3, "0" => 4, ">=3 dB" => 5, _ => 6 };
+    let order = |s: &str| match s {
+        "clean" => 0,
+        "12" => 1,
+        "6" => 2,
+        "3" => 3,
+        "0" => 4,
+        ">=3 dB" => 5,
+        _ => 6,
+    };
     let mut keys: Vec<&(String, String)> = table.keys().collect();
     keys.sort_by_key(|(k, s)| (k == "all", k.clone(), order(s)));
     for k in keys {

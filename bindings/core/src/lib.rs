@@ -82,11 +82,7 @@ pub fn stream_options(json: Option<&str>) -> Result<StreamOptions, Error> {
             continue;
         }
         let obj = stream.as_object_mut().ok_or("stream config is not an object")?;
-        let target = if obj.contains_key(&k) {
-            obj.get_mut(&k)
-        } else {
-            obj.get_mut("decoder").and_then(|d| d.get_mut(&k))
-        };
+        let target = if obj.contains_key(&k) { obj.get_mut(&k) } else { obj.get_mut("decoder").and_then(|d| d.get_mut(&k)) };
         let Some(target) = target else { return Err(format!("unknown config key `{k}`")) };
         if target.is_object() && v.is_object() {
             merge(target, &v, &k)?;

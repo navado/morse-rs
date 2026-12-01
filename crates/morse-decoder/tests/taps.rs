@@ -3,8 +3,7 @@ mod common;
 
 use morse_core::TimingParams;
 use morse_decoder::{
-    classify_medium, decode_pcm, decode_pcm_as, detect_onsets, label_onsets, pair_onsets, tap_marks, DecoderConfig, Medium, MediumMode, Onset, Pcm, TapLabel,
-    TAP_BANDS,
+    classify_medium, decode_pcm, decode_pcm_as, detect_onsets, label_onsets, pair_onsets, tap_marks, DecoderConfig, Medium, MediumMode, Onset, Pcm, TapLabel, TAP_BANDS,
 };
 use morse_synth::{expand_matrix, generate, render_audio, render_taps, tap_events, ChannelParams, Matrix, TapParams, ToneParams};
 

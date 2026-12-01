@@ -48,12 +48,33 @@ pub struct DecodeResult {
 /// removed), `Final` removes it and appends its text to the final text.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum StreamEvent {
-    Partial { seg: u64, text: String, raw: String, start_s: f64, end_s: f64 },
-    Revise { seg: u64, text: String, raw: String },
-    Final { seg: u64, text: String, raw: String },
-    Meta { status: String, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
+    Partial {
+        seg: u64,
+        text: String,
+        raw: String,
+        start_s: f64,
+        end_s: f64,
+    },
+    Revise {
+        seg: u64,
+        text: String,
+        raw: String,
+    },
+    Final {
+        seg: u64,
+        text: String,
+        raw: String,
+    },
+    Meta {
+        status: String,
+        carrier_hz: Option<f32>,
+        wpm: Option<f32>,
+        snr_db: Option<f32>,
+    },
     /// An event kind this binding does not know yet, as JSON.
-    Other { json: String },
+    Other {
+        json: String,
+    },
 }
 
 fn s(v: &Value, k: &str) -> String {

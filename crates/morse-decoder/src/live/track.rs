@@ -352,11 +352,20 @@ mod tests {
         t.apply(evs, &cfg, &mut vec![]);
         let text = |t: &Track| t.words().iter().map(|w| w.text.clone()).collect::<Vec<_>>().join(" ");
         assert_eq!(text(&t), "AB CD EF GH");
-        let r = Redecoded { tokens: vec![tok("X", 2.0, 2.4), tok("D", 3.0, 3.4), tok(" ", 3.7, 3.9), tok("E", 4.0, 4.4), tok("Y", 5.0, 5.4)], carrier_hz: 700.0, wpm: 20.0, misfit: 0.05 };
+        let r = Redecoded {
+            tokens: vec![tok("X", 2.0, 2.4), tok("D", 3.0, 3.4), tok(" ", 3.7, 3.9), tok("E", 4.0, 4.4), tok("Y", 5.0, 5.4)],
+            carrier_hz: 700.0,
+            wpm: 20.0,
+            misfit: 0.05,
+        };
         t.set_override(&r);
         assert_eq!(text(&t), "AB XD EY GH");
         // later live revisions inside the span do not show; outside they do
-        t.apply(vec![StreamEvent::Revise { seg: 3, text: "Q".into(), raw: String::new() }, StreamEvent::Revise { seg: 10, text: "I".into(), raw: String::new() }], &cfg, &mut vec![]);
+        t.apply(
+            vec![StreamEvent::Revise { seg: 3, text: "Q".into(), raw: String::new() }, StreamEvent::Revise { seg: 10, text: "I".into(), raw: String::new() }],
+            &cfg,
+            &mut vec![],
+        );
         assert_eq!(text(&t), "AB XD EY GI");
         // pruning committed tokens keeps the rest
         t.prune(2.0);

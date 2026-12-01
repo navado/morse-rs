@@ -135,15 +135,36 @@ fn mic(s: &mut LiveSession, p: &mut Printer, o: &ListenOpts) -> Result<()> {
     let stream = match sc.sample_format() {
         cpal::SampleFormat::F32 => {
             let tx = tx.clone();
-            dev.build_input_stream(&config, move |d: &[f32], _: &cpal::InputCallbackInfo| { let _ = tx.try_send(mono(d, ch, |v| v)); }, err, None)?
+            dev.build_input_stream(
+                &config,
+                move |d: &[f32], _: &cpal::InputCallbackInfo| {
+                    let _ = tx.try_send(mono(d, ch, |v| v));
+                },
+                err,
+                None,
+            )?
         }
         cpal::SampleFormat::I16 => {
             let tx = tx.clone();
-            dev.build_input_stream(&config, move |d: &[i16], _: &cpal::InputCallbackInfo| { let _ = tx.try_send(mono(d, ch, |v| v as f32 / 32768.0)); }, err, None)?
+            dev.build_input_stream(
+                &config,
+                move |d: &[i16], _: &cpal::InputCallbackInfo| {
+                    let _ = tx.try_send(mono(d, ch, |v| v as f32 / 32768.0));
+                },
+                err,
+                None,
+            )?
         }
         cpal::SampleFormat::U16 => {
             let tx = tx.clone();
-            dev.build_input_stream(&config, move |d: &[u16], _: &cpal::InputCallbackInfo| { let _ = tx.try_send(mono(d, ch, |v| (v as f32 - 32768.0) / 32768.0)); }, err, None)?
+            dev.build_input_stream(
+                &config,
+                move |d: &[u16], _: &cpal::InputCallbackInfo| {
+                    let _ = tx.try_send(mono(d, ch, |v| (v as f32 - 32768.0) / 32768.0));
+                },
+                err,
+                None,
+            )?
         }
         f => bail!("unsupported input sample format {f:?}"),
     };

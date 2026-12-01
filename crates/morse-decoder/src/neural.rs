@@ -15,8 +15,8 @@
 //! `morse-eval/src/bin/train-neural.rs` and committed as
 //! `assets/neural-pkd.bin` (`MNN1`, little-endian f32).
 
-use crate::frontend::Baseband;
 use crate::detector::KeyEvent;
+use crate::frontend::Baseband;
 use rustfft::num_complex::Complex;
 
 /// Baseband samples per frame.

@@ -119,7 +119,10 @@ fn stream_reports_codes_on_final_words() {
             _ => None,
         })
         .collect();
-    let want: Vec<(String, String)> = [("CQ", "procedure"), ("DE", "procedure"), ("DL1ABC", "callsign"), ("QRZ?", "q-question"), ("K", "procedure")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let want: Vec<(String, String)> = [("CQ", "procedure"), ("DE", "procedure"), ("DL1ABC", "callsign"), ("QRZ?", "q-question"), ("K", "procedure")]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
     assert_eq!(codes, want);
     // a code event follows the final segments of its word
     let j = serde_json::to_string(evs.iter().find(|e| matches!(e, StreamEvent::Code { .. })).unwrap()).unwrap();

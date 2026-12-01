@@ -106,7 +106,11 @@ pub fn align_envelopes(a: &Pcm, a_t0: f64, a_hz: f32, v: &Pcm, v_t0: f64, v_hz: 
     let frac = match (at(best - 1), at(best + 1)) {
         (Some(l), Some(r)) => {
             let d = l - 2.0 * c + r;
-            if d < 0.0 { (0.5 * (l - r) / d) as f64 } else { 0.0 }
+            if d < 0.0 {
+                (0.5 * (l - r) / d) as f64
+            } else {
+                0.0
+            }
         }
         _ => 0.0,
     };

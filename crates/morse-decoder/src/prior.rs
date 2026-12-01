@@ -106,9 +106,7 @@ impl Prior {
         let wb = |counts: &[f64], lower: &dyn Fn(usize) -> f64| -> Vec<f64> {
             let total: f64 = counts.iter().sum();
             let types = counts.iter().filter(|&&x| x > 0.0).count() as f64;
-            (0..s)
-                .map(|c| if total > 0.0 { (counts[c] + types * lower(c)) / (total + types) } else { lower(c) })
-                .collect()
+            (0..s).map(|c| if total > 0.0 { (counts[c] + types * lower(c)) / (total + types) } else { lower(c) }).collect()
         };
         let p2: Vec<Vec<f64>> = (0..s).map(|b| wb(&c2[b * s..(b + 1) * s], &|c| p1[c])).collect();
         let mut table = vec![0u8; s * s * s];

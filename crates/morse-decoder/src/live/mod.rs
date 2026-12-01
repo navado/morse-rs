@@ -166,22 +166,57 @@ impl Default for LiveConfig {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LiveEvent {
     /// The text still inside the window (replaces the previous partial).
-    Partial { t: f64, text: String },
+    Partial {
+        t: f64,
+        text: String,
+    },
     /// Text that left the window, to append; never revised.
-    Final { t: f64, text: String },
-    Meta { t: f64, source: Source, status: Status, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
+    Final {
+        t: f64,
+        text: String,
+    },
+    Meta {
+        t: f64,
+        source: Source,
+        status: Status,
+        carrier_hz: Option<f32>,
+        wpm: Option<f32>,
+        snr_db: Option<f32>,
+    },
     /// A re-decode of `start_s..end_s` (shared clock) finished; `text` is
     /// what it read (empty when it found no confident Morse).
-    Redecode { t: f64, source: Source, reason: RedecodeReason, start_s: f64, end_s: f64, ok: bool, text: String },
+    Redecode {
+        t: f64,
+        source: Source,
+        reason: RedecodeReason,
+        start_s: f64,
+        end_s: f64,
+        ok: bool,
+        text: String,
+    },
     /// The light was found: x, y, w, h in input pixels.
-    Light { t: f64, roi: [usize; 4], polarity: Polarity },
+    Light {
+        t: f64,
+        roi: [usize; 4],
+        polarity: Polarity,
+    },
     /// The light stopped keying and is searched again.
-    LightLost { t: f64 },
+    LightLost {
+        t: f64,
+    },
     /// Audio and video carry the same keying; video time = audio time + lag.
-    Aligned { t: f64, lag_s: f64, corr: f32 },
+    Aligned {
+        t: f64,
+        lag_s: f64,
+        corr: f32,
+    },
     /// Input was missing (`gap_s > 0`, filled with silence) or repeated
     /// (`gap_s < 0`, dropped).
-    Gap { t: f64, source: Source, gap_s: f64 },
+    Gap {
+        t: f64,
+        source: Source,
+        gap_s: f64,
+    },
 }
 
 /// Host side of the event contract, for tests and simple hosts.
@@ -409,7 +444,11 @@ impl LiveSession {
         }
         let cfg = self.cfg;
         let out_sr = cfg.sample_rate;
-        let ain = self.audio_in.get_or_insert_with(|| AudioIn { rs: Resampler::new(sr, out_sr), ring: SampleRing::new((cfg.window_s * out_sr as f64).round() as usize), rng: 0x2545_F491_4F6C_DD1D });
+        let ain = self.audio_in.get_or_insert_with(|| AudioIn {
+            rs: Resampler::new(sr, out_sr),
+            ring: SampleRing::new((cfg.window_s * out_sr as f64).round() as usize),
+            rng: 0x2545_F491_4F6C_DD1D,
+        });
         if ain.rs.in_sr != sr {
             ain.rs = Resampler::new(sr, out_sr);
         }
@@ -726,7 +765,11 @@ impl LiveSession {
         } else {
             // two different messages (or not aligned yet): the one with more text
             let n = |w: &[Word]| w.iter().map(|w| w.valid_chars()).sum::<usize>();
-            if n(&wv) > n(&wa) { wv } else { wa }
+            if n(&wv) > n(&wa) {
+                wv
+            } else {
+                wa
+            }
         };
         ws.retain(|w| w.end_s > self.commit_t);
         ws

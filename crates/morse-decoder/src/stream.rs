@@ -12,13 +12,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::frontend::{carrier_offset, envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
 use crate::detector::{event_evidence, soft_levels, soft_window_s, SoftLevels};
+use crate::frontend::{carrier_offset, envelope_bb_k, Baseband, Carrier, CarrierSearch, Envelope, Mixer};
 use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{tokens, Token};
 use crate::pipeline::{analyse_with, evidence_for, non_morse_verdict, DetectorParams};
 use crate::prior::Prior;
-use crate::session::{config_hash, now_unix_ms, posterior, AlphabetBelief, ChannelBelief, DetectorBelief, FrontEnd, Priors, SessionHeader, SessionState, SnapshotOptions, TimingBelief, DEFAULT_HALF_LIFE_S, SESSION_VERSION, TEXT_CONTEXT_CHARS};
+use crate::session::{
+    config_hash, now_unix_ms, posterior, AlphabetBelief, ChannelBelief, DetectorBelief, FrontEnd, Priors, SessionHeader, SessionState, SnapshotOptions, TimingBelief,
+    DEFAULT_HALF_LIFE_S, SESSION_VERSION, TEXT_CONTEXT_CHARS,
+};
 use crate::timing::TimingEstimate;
 use crate::types::{DecoderConfig, Status};
 
@@ -98,12 +101,33 @@ impl Default for StreamConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StreamEvent {
-    Partial { seg: u64, text: String, raw: String, start_s: f64, end_s: f64 },
-    Revise { seg: u64, text: String, raw: String },
-    Final { seg: u64, text: String, raw: String },
-    Meta { status: Status, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
+    Partial {
+        seg: u64,
+        text: String,
+        raw: String,
+        start_s: f64,
+        end_s: f64,
+    },
+    Revise {
+        seg: u64,
+        text: String,
+        raw: String,
+    },
+    Final {
+        seg: u64,
+        text: String,
+        raw: String,
+    },
+    Meta {
+        status: Status,
+        carrier_hz: Option<f32>,
+        wpm: Option<f32>,
+        snr_db: Option<f32>,
+    },
     /// A final word recognised by the active code packs, with its meaning.
-    Code { token: crate::codes::TokenInfo },
+    Code {
+        token: crate::codes::TokenInfo,
+    },
 }
 
 /// Buffer sizes, for tests and monitoring.
@@ -278,9 +302,31 @@ impl StreamDecoder {
             // nothing learned yet: pass the (unused) priors on
             let timing = p.wpm.map(|w| {
                 let u = 1.2 / w as f64;
-                TimingBelief { wpm: w, dit_s: u, dah_ratio: 3.0, farnsworth: None, mark_means_s: [u, 3.0 * u], space_means_s: [u, 3.0 * u, 7.0 * u], mark_vars_s2: [0.0; 2], space_vars_s2: [0.0; 3], misfit: 0.0, marks: 0 }
+                TimingBelief {
+                    wpm: w,
+                    dit_s: u,
+                    dah_ratio: 3.0,
+                    farnsworth: None,
+                    mark_means_s: [u, 3.0 * u],
+                    space_means_s: [u, 3.0 * u, 7.0 * u],
+                    mark_vars_s2: [0.0; 2],
+                    space_vars_s2: [0.0; 3],
+                    misfit: 0.0,
+                    marks: 0,
+                }
             });
-            channels.push(ChannelBelief { front_end: FrontEnd::Tone, carrier_hz: p.carrier_hz, roi: None, polarity: p.polarity, snr_db: None, last_seen_s: 0.0, age_s: now, confidence: p.weight, detector: DetectorBelief::default(), timing });
+            channels.push(ChannelBelief {
+                front_end: FrontEnd::Tone,
+                carrier_hz: p.carrier_hz,
+                roi: None,
+                polarity: p.polarity,
+                snr_db: None,
+                last_seen_s: 0.0,
+                age_s: now,
+                confidence: p.weight,
+                detector: DetectorBelief::default(),
+                timing,
+            });
         }
         let packs = self.cfg.decoder.packs.packs();
         let names: Vec<String> = packs.iter().map(|p| p.id.clone()).collect();
@@ -297,7 +343,13 @@ impl StreamDecoder {
         });
         SessionState {
             version: SESSION_VERSION,
-            header: SessionHeader { core_version: env!("CARGO_PKG_VERSION").into(), config_hash: config_hash(&self.cfg.decoder), created_unix_ms: opts.now_unix_ms.or_else(now_unix_ms), stream_time_s: now, sample_rate: Some(self.sr) },
+            header: SessionHeader {
+                core_version: env!("CARGO_PKG_VERSION").into(),
+                config_hash: config_hash(&self.cfg.decoder),
+                created_unix_ms: opts.now_unix_ms.or_else(now_unix_ms),
+                stream_time_s: now,
+                sample_rate: Some(self.sr),
+            },
             channels,
             alphabet,
             text_context: text_context.filter(|t| !t.is_empty()),
@@ -490,7 +542,9 @@ impl StreamDecoder {
         let min_peak = self.cfg.decoder.min_peak_db;
         let found = match (self.pin, prior_hz) {
             (Some(f), _) | (None, Some(f)) => Some(Carrier { freq_hz: f, peak_db: f32::NAN, threshold_db: f32::NAN }),
-            (None, None) => self.search.current(min_peak).filter(|c| c.present()).map(|c| self.priors.as_ref().and_then(|p| p.prefer_carrier(&self.search, min_peak, &c)).unwrap_or(c)),
+            (None, None) => {
+                self.search.current(min_peak).filter(|c| c.present()).map(|c| self.priors.as_ref().and_then(|p| p.prefer_carrier(&self.search, min_peak, &c)).unwrap_or(c))
+            }
         };
         let Some(c) = found else {
             return;
@@ -751,10 +805,18 @@ impl StreamDecoder {
         alphas.resize(fresh.len(), 0);
         // leading tokens on which every close hypothesis agrees
         let same = |a: &Token, b: &Token| a.text == b.text && a.raw == b.raw && (a.start_s - b.start_s).abs() < 1e-6;
-        let agree = if cfg.final_needs_agreement { hyps.iter().skip(1).map(|h| fresh.iter().zip(h).take_while(|(a, b)| same(a, b)).count()).min().unwrap_or(fresh.len()) } else { fresh.len() };
+        let agree = if cfg.final_needs_agreement {
+            hyps.iter().skip(1).map(|h| fresh.iter().zip(h).take_while(|(a, b)| same(a, b)).count()).min().unwrap_or(fresh.len())
+        } else {
+            fresh.len()
+        };
         self.diff(fresh, &alphas);
         // nothing is final before the non-Morse gate has a verdict
-        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks && l.stable && (!cfg.decoder.non_morse_gate || l.non_morse == Some(false) && l.morse_votes >= 2 || l.non_morse.is_none() && now - l.lock_t >= 0.8 * cfg.history_s));
+        let mature = self.locked.as_ref().is_some_and(|l| {
+            l.marks >= cfg.cold_marks
+                && l.stable
+                && (!cfg.decoder.non_morse_gate || l.non_morse == Some(false) && l.morse_votes >= 2 || l.non_morse.is_none() && now - l.lock_t >= 0.8 * cfg.history_s)
+        });
         // age finalises too, but not while the non-Morse gate has no verdict
         let young = |l: &Locked| now - l.lock_t < 0.8 * cfg.history_s;
         let gated = cfg.decoder.non_morse_gate && self.locked.as_ref().is_some_and(|l| l.morse_votes < 2 && young(l));

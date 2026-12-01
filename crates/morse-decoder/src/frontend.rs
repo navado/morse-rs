@@ -482,12 +482,7 @@ pub fn track_carrier(bb: &Baseband) -> Option<FreqTrack> {
         })
         .collect();
     let hop_s = TRACK_HOP as f64 / bb.rate_hz;
-    Some(FreqTrack {
-        start_s: bb.start_s + 0.5 * TRACK_WIN as f64 / bb.rate_hz,
-        hop_s,
-        offset_hz: sm,
-        seen: seen.iter().filter(|&&s| s).count() as f32 / frames as f32,
-    })
+    Some(FreqTrack { start_s: bb.start_s + 0.5 * TRACK_WIN as f64 / bb.rate_hz, hop_s, offset_hz: sm, seen: seen.iter().filter(|&&s| s).count() as f32 / frames as f32 })
 }
 
 /// The baseband mixed down once more by the track, so a drifting carrier

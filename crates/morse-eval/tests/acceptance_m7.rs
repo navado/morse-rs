@@ -59,7 +59,15 @@ fn every_language_under_one_percent_at_12_db() {
         let mut n = 0usize;
         for (i, t) in list.as_array().unwrap().iter().enumerate().take(8) {
             for snr_db in [None, Some(12.0)] {
-                let c = LangCase { lang: lang.clone(), snr_db, jitter: if i % 2 == 0 { 0.0 } else { 0.1 }, wpm: [15.0, 20.0, 30.0][i % 3], parts: vec![(lang.clone(), t.as_str().unwrap().to_string())], seed: 1000 + i as u64, american: false };
+                let c = LangCase {
+                    lang: lang.clone(),
+                    snr_db,
+                    jitter: if i % 2 == 0 { 0.0 } else { 0.1 },
+                    wpm: [15.0, 20.0, 30.0][i % 3],
+                    parts: vec![(lang.clone(), t.as_str().unwrap().to_string())],
+                    seed: 1000 + i as u64,
+                    american: false,
+                };
                 let (locked, _) = decode(&c, &packs, &[lang]);
                 let (auto, _) = decode(&c, &packs, &["en", lang]);
                 sum[0] += locked;
@@ -83,8 +91,24 @@ fn mixed_traffic_alphabet_sequence() {
     let mut err = 0.0;
     for i in 0..6 {
         let snr_db = if i % 2 == 0 { None } else { Some(12.0) };
-        let ru = LangCase { lang: "mix-ru".into(), snr_db, jitter: 0.0, wpm: 20.0, parts: vec![("ru".into(), t("ru", i)), ("en".into(), "DE UA3ABC".into()), ("ru".into(), t("ru", i + 6))], seed: 77 + i as u64, american: false };
-        let ja = LangCase { lang: "mix-ja".into(), snr_db, jitter: 0.0, wpm: 20.0, parts: vec![("en".into(), "CQ DE JA1QRT".into()), ("ja".into(), format!("<DO> {} <SN>", t("ja", i))), ("en".into(), "K".into())], seed: 99 + i as u64, american: false };
+        let ru = LangCase {
+            lang: "mix-ru".into(),
+            snr_db,
+            jitter: 0.0,
+            wpm: 20.0,
+            parts: vec![("ru".into(), t("ru", i)), ("en".into(), "DE UA3ABC".into()), ("ru".into(), t("ru", i + 6))],
+            seed: 77 + i as u64,
+            american: false,
+        };
+        let ja = LangCase {
+            lang: "mix-ja".into(),
+            snr_db,
+            jitter: 0.0,
+            wpm: 20.0,
+            parts: vec![("en".into(), "CQ DE JA1QRT".into()), ("ja".into(), format!("<DO> {} <SN>", t("ja", i))), ("en".into(), "K".into())],
+            seed: 99 + i as u64,
+            american: false,
+        };
         for (c, other) in [(ru, "ru"), (ja, "ja")] {
             let want: Vec<String> = c.parts.iter().map(|p| p.0.clone()).collect();
             let (e, seq) = decode(&c, &packs, &["en", other]);

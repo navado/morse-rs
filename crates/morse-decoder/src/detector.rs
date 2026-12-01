@@ -308,7 +308,13 @@ pub fn soft_levels(env: &Envelope, window_s: f64) -> SoftLevels {
                 for k in p + 1..=b {
                     let f = (k - p) as f32 / (b - p) as f32;
                     sigma[k] = ps + (s - ps) * f;
-                    mark[k] = if pm.is_finite() && m.is_finite() { pm + (m - pm) * f } else if f < 0.5 { pm } else { m };
+                    mark[k] = if pm.is_finite() && m.is_finite() {
+                        pm + (m - pm) * f
+                    } else if f < 0.5 {
+                        pm
+                    } else {
+                        m
+                    };
                 }
             }
             None => {

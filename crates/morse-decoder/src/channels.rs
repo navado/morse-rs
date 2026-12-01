@@ -14,7 +14,10 @@ pub enum ChannelMode {
     #[default]
     All,
     Strongest,
-    TopN { n: usize, min_snr_db: f32 },
+    TopN {
+        n: usize,
+        min_snr_db: f32,
+    },
 }
 
 /// Minimum spacing between two channels, Hz.

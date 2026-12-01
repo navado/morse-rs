@@ -62,13 +62,7 @@ fn y4m_420_stream_reads_the_luma_plane() {
 #[test]
 fn roi_found_among_steady_lamp_and_blinker() {
     // a bigger steady lamp and a brighter, bigger periodic blinker elsewhere
-    let p = VideoParams {
-        roi: (20, 80, 12, 12),
-        on_level: 200,
-        steady_light: Some((100, 10, 40, 30)),
-        blinker: Some((110, 70, 30, 30, 0.7, 0.35)),
-        ..base()
-    };
+    let p = VideoParams { roi: (20, 80, 12, 12), on_level: 200, steady_light: Some((100, 10, 40, 30)), blinker: Some((110, 70, 30, 30, 0.7, 0.35)), ..base() };
     let f = frames("THE QUICK FOX", 12.0, &p);
     let r = decode(&f, &p);
     assert_eq!(r.result.text, "THE QUICK FOX");
@@ -108,16 +102,7 @@ fn moving_light_is_followed() {
 
 #[test]
 fn auto_exposure_and_rolling_flicker_are_detrended() {
-    let p = VideoParams {
-        roi: (50, 30, 50, 50),
-        exposure_drift: 0.3,
-        ae_react: 0.8,
-        flicker_hz: 120.0,
-        flicker_depth: 0.3,
-        exposure_s: 0.004,
-        rolling_shutter: true,
-        ..base()
-    };
+    let p = VideoParams { roi: (50, 30, 50, 50), exposure_drift: 0.3, ae_react: 0.8, flicker_hz: 120.0, flicker_depth: 0.3, exposure_s: 0.004, rolling_shutter: true, ..base() };
     let f = frames("EXPOSURE TEST", 12.0, &p);
     assert_eq!(decode(&f, &p).result.text, "EXPOSURE TEST");
 }

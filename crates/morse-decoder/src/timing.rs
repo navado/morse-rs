@@ -171,7 +171,11 @@ pub fn estimate_with(events: &[KeyEvent], prior: Option<&SpeedPrior>) -> Option<
             // one kind of long gap: char gaps unless they sit near 7 units
             Some(_) => {
                 let m = long.iter().sum::<f64>() / long.len() as f64;
-                if m > 5.0 * u { 0.9 * long.iter().cloned().fold(f64::INFINITY, f64::min) } else { 5.0 * u }
+                if m > 5.0 * u {
+                    0.9 * long.iter().cloned().fold(f64::INFINITY, f64::min)
+                } else {
+                    5.0 * u
+                }
             }
             None => 5.0 * u,
         },
