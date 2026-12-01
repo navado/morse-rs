@@ -1,0 +1,22 @@
+[package]
+name = "morse-bind"
+description = "Shared glue for the host bindings: JSON config, batch and stream helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+morse-decoder.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+morse-core = { workspace = true, optional = true }
+morse-synth = { workspace = true, optional = true }
+
+[features]
+# Synthetic test audio for the binding tests (pulls in the generator).
+fixtures = ["dep:morse-core", "dep:morse-synth"]
+
+[[example]]
+name = "fixtures"
+required-features = ["fixtures"]
