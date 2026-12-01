@@ -95,6 +95,8 @@ pub enum StreamEvent {
     Revise { seg: u64, text: String, raw: String },
     Final { seg: u64, text: String, raw: String },
     Meta { status: Status, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
+    /// A final word recognised by the active code packs, with its meaning.
+    Code { token: crate::codes::TokenInfo },
 }
 
 /// Buffer sizes, for tests and monitoring.
@@ -177,6 +179,8 @@ pub struct StreamDecoder {
     last_meta: Option<(Status, Option<f32>, Option<f32>)>,
     pending: Vec<StreamEvent>,
     sep_pending: bool,
+    /// Start and end of the final word being collected (code packs).
+    word_t: Option<(f64, f64)>,
 }
 
 impl StreamDecoder {
@@ -200,6 +204,7 @@ impl StreamDecoder {
             last_meta: None,
             pending: Vec::new(),
             sep_pending: false,
+            word_t: None,
         }
     }
 
@@ -557,6 +562,7 @@ impl StreamDecoder {
             // new message after a reset: separate it from the earlier text
             self.sep_pending = false;
             if !self.final_text.is_empty() && !self.final_text.ends_with(' ') {
+                self.code_word();
                 let id = self.next_id;
                 self.next_id += 1;
                 self.final_text.push(' ');
@@ -595,10 +601,32 @@ impl StreamDecoder {
                 l.switchable = false;
             }
         }
-        for seg in self.shown.drain(..upto) {
+        let drained: Vec<Seg> = self.shown.drain(..upto).collect();
+        for seg in drained {
             self.final_t = seg.tok.end_s;
+            let space = seg.tok.text == " ";
+            if space {
+                self.code_word();
+            } else {
+                self.word_t = Some((self.word_t.map_or(seg.tok.start_s, |w| w.0), seg.tok.end_s));
+            }
             self.final_text.push_str(&seg.tok.text);
             self.pending.push(StreamEvent::Final { seg: seg.id, text: seg.tok.text, raw: seg.tok.raw });
+        }
+        if closed {
+            self.code_word();
+        }
+    }
+
+    /// The final word just completed, as a `Code` event when the code packs
+    /// recognise it.
+    fn code_word(&mut self) {
+        let Some((a, b)) = self.word_t.take() else { return };
+        let Some(set) = self.cfg.decoder.codes.set() else { return };
+        let word = self.final_text.rsplit(' ').next().unwrap_or("");
+        if let Some((pack, kind, meaning, value)) = set.match_word(word) {
+            let token = crate::codes::TokenInfo { text: word.to_string(), start_s: a, end_s: b, pack, kind, meaning, value };
+            self.pending.push(StreamEvent::Code { token });
         }
     }
 

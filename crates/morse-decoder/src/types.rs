@@ -39,6 +39,10 @@ pub struct DecodeResult {
     /// Alphabet per segment (a run of words read with one pack).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub segments: Vec<Segment>,
+    /// Recognised code tokens (with code packs active): Q codes,
+    /// abbreviations, call signs with their country, contest numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<crate::codes::TokenInfo>,
 }
 
 /// A stretch of the text read with one alphabet (language pack).
@@ -56,7 +60,7 @@ pub struct Segment {
 
 impl DecodeResult {
     pub fn no_signal(snr_db: Option<f32>) -> Self {
-        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal, segments: vec![] }
+        Self { text: String::new(), raw: vec![], carrier_hz: None, wpm: None, snr_db, timing_misfit: None, status: Status::NoSignal, segments: vec![], tokens: vec![] }
     }
 }
 
@@ -125,11 +129,19 @@ pub struct DecoderConfig {
     /// of mixed cases, 100 % at 3); 2 began to misread Bulgarian and Hebrew
     /// words as Latin.
     pub switch_penalty: f32,
+    /// Code packs (Q codes, abbreviations, call signs, contest exchanges,
+    /// ...): complete tokens score higher in the beam search and are listed
+    /// with their meaning in `DecodeResult::tokens`. Layered over any
+    /// language pack; several can be active.
+    pub codes: crate::codes::ActiveCodes,
+    /// Bonus per complete code token in the beam search, nats (times the
+    /// token's boost). 0 keeps the annotation but not the scoring.
+    pub code_weight: f32,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0, codes: crate::codes::ActiveCodes::default(), code_weight: 2.0 }
     }
 }
 
@@ -153,6 +165,8 @@ impl DecoderConfig {
             flip_base: self.soft_flips.then_some(self.flip_base as f64),
             packs: self.packs,
             switch_penalty: self.switch_penalty as f64,
+            codes: self.codes,
+            code_weight: self.code_weight as f64,
             ..Default::default()
         }
     }

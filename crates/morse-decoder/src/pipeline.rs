@@ -10,6 +10,7 @@ use crate::pack::ActivePacks;
 use crate::lookup::{elements_to_text, tokens, Token};
 use crate::prior::Prior;
 use crate::timing::{classify, estimate, fit_score, TimingEstimate};
+use crate::codes::{annotate, annotate_text};
 use crate::types::{DecodeError, DecodeResult, DecoderConfig, Pcm, Segment, Status};
 
 /// Output of the S2+S3 passes over a baseband.
@@ -286,21 +287,25 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     if cfg.non_morse_gate && non_morse(&a) {
         return DecodeResult { status: Status::LowConfidence, wpm: Some(a.est.wpm), carrier_hz: Some(carrier.freq_hz), timing_misfit: Some(a.misfit), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
     }
-    let (mut text, raw, segs) = if cfg.lattice {
+    let codes = cfg.codes.set();
+    let (mut text, raw, segs, mut toks) = if cfg.lattice {
         let h = read_hyp(&a, cfg, true);
         let (text, segs) = if cfg.packs.is_empty() {
             (h.tokens.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), vec![])
         } else {
             segments(&h, &cfg.packs)
         };
-        (text, h.tokens.into_iter().map(|t| t.raw).collect(), segs)
+        let toks = codes.map(|c| annotate(&h.tokens, c)).unwrap_or_default();
+        (text, h.tokens.into_iter().map(|t| t.raw).collect(), segs, toks)
     } else {
         let (t, r) = elements_to_text(&classify(&a.events, &a.est));
-        (t, r, vec![])
+        let toks = codes.map(|c| annotate_text(&t, c)).unwrap_or_default();
+        (t, r, vec![], toks)
     };
     let status = if text.is_empty() || a.misfit > cfg.max_misfit { Status::LowConfidence } else { Status::Ok };
     if status == Status::LowConfidence && !cfg.emit_low_confidence {
         text.clear();
+        toks.clear();
     }
     DecodeResult {
         status,
@@ -311,6 +316,7 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
         snr_db: Some(carrier.peak_db),
         timing_misfit: Some(a.misfit),
         segments: if status == Status::LowConfidence && !cfg.emit_low_confidence { vec![] } else { segs },
+        tokens: toks,
     }
 }
 

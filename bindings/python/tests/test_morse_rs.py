@@ -127,3 +127,15 @@ def test_stream_latency_within_200ms(fixtures, idx):
     print(f"python {f['name']}: warm max {warm * 1e3:.0f} ms, cold max {cold * 1e3:.0f} ms")
     assert warm <= MAX_LATENCY_S, lat
     assert cold <= COLD_LATENCY_S, lat
+
+
+def test_code_packs_pass_through(fixtures):
+    f = fixtures[0]
+    r = morse_rs.decode_pcm(load(f), f["sr"], codes=["ham-q", "ham-abbr", "callsign"], code_weight=2.0)
+    assert r["text"] == TEXT
+    toks = {t["text"]: t for t in r["tokens"]}
+    assert toks["W1ABC"]["kind"] == "callsign" and toks["W1ABC"]["value"] == "United States"
+    assert toks["CQ"]["pack"] == "ham-abbr" and toks["K"]["kind"] == "procedure"
+    assert "tokens" not in morse_rs.decode_pcm(load(f), f["sr"])
+    with pytest.raises(ValueError, match="nope"):
+        morse_rs.decode_pcm(load(f), f["sr"], codes=["nope"])
