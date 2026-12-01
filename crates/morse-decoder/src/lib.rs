@@ -32,3 +32,6 @@ pub use stream::{StreamConfig, StreamDecoder, StreamEvent, StreamStats};
 
 mod channels;
 pub use channels::{decode_channels, decode_pcm_channels, find_channels, Channel, ChannelMode, ChannelResult, MIN_CHANNEL_SPACING_HZ};
+
+mod video;
+pub use video::{decode_frames, decode_y4m, decode_y4m_file, is_y4m, max_wpm, parse_y4m_header, Polarity, VideoConfig, VideoDecode, VideoMeta, Y4mHeader, Y4mReader, MIN_FRAMES_PER_DIT};

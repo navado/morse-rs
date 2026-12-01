@@ -26,6 +26,10 @@ pub struct Matrix {
     pub tone: ToneParams,
     pub channel: ChannelParams,
     pub video: VideoParams,
+    /// Named video conditions. Each one overrides fields of `video` (JSON
+    /// object, e.g. `{"invert": true}`); when the list is not empty, video
+    /// cases are wpm x video_fps x conditions x repeats, tagged `cond=<name>`.
+    pub video_conditions: Vec<VideoCondition>,
     pub sr: u32,
     pub lead_s: f32,
     /// Channel conditions (fading, QRM, drift, impulses). Each audio cell
@@ -45,6 +49,29 @@ pub struct Condition {
     pub drift_hz_per_s: f32,
 }
 
+/// One named set of overrides of the matrix's video parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoCondition {
+    pub name: String,
+    #[serde(default)]
+    pub set: serde_json::Map<String, serde_json::Value>,
+}
+
+impl VideoCondition {
+    /// `base` with this condition's overrides applied.
+    pub fn apply(&self, base: &VideoParams) -> Result<VideoParams, SynthError> {
+        let mut v = serde_json::to_value(base).map_err(|e| SynthError::InvalidParam(e.to_string()))?;
+        let obj = v.as_object_mut().expect("struct serialises to an object");
+        for (k, x) in &self.set {
+            if !obj.contains_key(k) {
+                return Err(SynthError::InvalidParam(format!("video condition {}: unknown field {k}", self.name)));
+            }
+            obj.insert(k.clone(), x.clone());
+        }
+        serde_json::from_value(v).map_err(|e| SynthError::InvalidParam(format!("video condition {}: {e}", self.name)))
+    }
+}
+
 impl Default for Matrix {
     fn default() -> Self {
         Self {
@@ -60,6 +87,7 @@ impl Default for Matrix {
             tone: ToneParams::default(),
             channel: ChannelParams::default(),
             video: VideoParams { noise_std: 2.0, ..VideoParams::default() },
+            video_conditions: vec![],
             sr: 8000,
             lead_s: 0.5,
             conditions: vec![],
@@ -167,6 +195,24 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                 }
             }
             for &fps in &m.video_fps {
+                for c in &m.video_conditions {
+                    let seed: u64 = rng.gen();
+                    let v = c.apply(&m.video)?;
+                    out.push(CaseSpec {
+                        id: format!("v-{}-w{}-f{}-r{r}", c.name, fmt_num(wpm), fmt_num(fps)),
+                        tags: vec!["kind=video".into(), format!("wpm={wpm}"), format!("fps={fps}"), format!("cond={}", c.name)],
+                        text: pick_text(&words, m.words_per_case, &mut rng),
+                        timing: TimingParams { wpm, seed, ..Default::default() },
+                        tone: m.tone,
+                        channel: ChannelParams::default(),
+                        video: Some(VideoParams { fps, seed, ..v }),
+                        sr: m.sr,
+                        lead_s: m.lead_s,
+                    });
+                }
+                if !m.video_conditions.is_empty() {
+                    continue;
+                }
                 let seed: u64 = rng.gen();
                 out.push(CaseSpec {
                     id: format!("v-w{}-f{}-r{r}", fmt_num(wpm), fmt_num(fps)),

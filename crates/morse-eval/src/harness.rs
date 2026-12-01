@@ -169,7 +169,8 @@ impl Report {
     }
 }
 
-/// The M2 batch decoder (`morse-decoder`).
+/// The batch decoder (`morse-decoder::decode_file`): WAV through the audio
+/// path, `.y4m` through the video front end (M6).
 pub struct M2Decoder(pub morse_decoder::DecoderConfig);
 
 impl Decoder for M2Decoder {

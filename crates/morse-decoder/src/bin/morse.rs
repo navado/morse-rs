@@ -3,7 +3,10 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{decode_file, read_wav, DecoderConfig, StreamConfig, StreamDecoder};
+use morse_decoder::{read_wav, DecoderConfig, StreamConfig, StreamDecoder};
+
+#[path = "../cli/media.rs"]
+mod media;
 
 /// Morse decoder.
 #[derive(Parser)]
@@ -15,10 +18,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Decode a WAV file and print the text.
+    /// Decode a file and print the text: .wav (audio), .y4m (video), or
+    /// .mp4/.mov/.mkv/... through ffmpeg (video and soundtrack both decoded,
+    /// the better-scored one printed).
     Decode {
         file: PathBuf,
-        /// Print the full result as JSON.
+        /// Print the full result as JSON (video input: with the light's
+        /// position, polarity and frame-rate limit).
         #[arg(long)]
         json: bool,
     },
@@ -35,11 +41,14 @@ enum Cmd {
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Decode { file, json } => {
-            let r = decode_file(&file, &DecoderConfig::default())?;
+            let r = media::decode_media(&file, &DecoderConfig::default())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {
-                println!("{}", r.text);
+                println!("{}", r.primary.text);
+                if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
+                    eprintln!("warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)", v.fps, v.max_wpm);
+                }
             }
         }
         Cmd::Stream { file, chunk_ms } => {

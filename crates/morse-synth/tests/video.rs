@@ -2,7 +2,7 @@ use morse_core::KeySpan;
 use morse_synth::{frames_per_dit, render_frames, write_y4m, VideoParams};
 
 fn params() -> VideoParams {
-    VideoParams { fps: 10.0, width: 160, height: 120, roi: (70, 50, 20, 20), on_level: 230, off_level: 30, background: 60, exposure_drift: 0.0, noise_std: 0.0, seed: 1 }
+    VideoParams { fps: 10.0, width: 160, height: 120, roi: (70, 50, 20, 20), on_level: 230, off_level: 30, background: 60, exposure_drift: 0.0, noise_std: 0.0, seed: 1, ..Default::default() }
 }
 
 fn roi_mean(f: &[u8], p: &VideoParams) -> f64 {
