@@ -1,25 +1,236 @@
-# morse
+# morse-rs
 
-Morse decoder for audio and video files and live streams. Rust core, design in
-[`docs/design/morse-decoder-architecture.html`](docs/design/morse-decoder-architecture.html).
+A Morse code decoder in Rust for audio, video and live input. It reads a WAV
+file, a video of a blinking light or a microphone, finds the signal, learns
+its speed, and returns the text with timings. It runs as a library, a
+command line tool, a WebAssembly module for the browser, and Python, C,
+Swift and Kotlin bindings. Everything runs offline.
 
-## Crates
+![The light-link camera page decoding a blinking phone torch](docs/media/light-camera.gif)
 
-| Crate | Purpose |
+*The camera page decoding a blinking lamp in the browser (headless capture:
+the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
+
+## Features
+
+| Area | What it does |
 |---|---|
-| `morse-core` | Shared types, ITU code table, text encoder, timing model |
-| `morse-synth` | Synthetic audio (WAV) and video (Y4M) with exact ground truth |
-| `morse-decoder` | Batch decoder (M2): WAV in, ITU Latin text out; `morse` CLI |
-| `morse-eval` | CER/WER and speed per condition for any decoder |
+| Tone audio (M2–M4) | Finds the carrier, mixes it to baseband and detects marks with a hysteresis or soft (probabilistic) detector. A per-clip duration model and a beam search with a character prior read the elements. It handles fading, nearby interference, drift, impulse noise and hand-keyed jitter. |
+| Multi-channel (M4) | Decodes every station in the passband, only the strongest, or the top N (`decode_pcm_channels`). Each channel has its own drift tracking. Stations 125 Hz apart decode cleanly. |
+| Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). The stream decoder runs at 200–280× real time. |
+| Keyboard taps (M5) | Decodes Morse keyed as key clicks, such as a laptop keyboard recorded by a microphone. A classifier routes each clip to the tone or the tap front end. |
+| Video and light (M6) | Y4M input, or mp4/mov/mkv through `ffmpeg`. Finds the blinking light by its keying pattern, follows it, and corrects auto-exposure. Both polarities work. The picture and the soundtrack are decoded separately and the better result wins. |
+| Alphabets and language packs (M7) | 17 tables: ITU Latin and its national extensions, Cyrillic (ru/uk/bg), Greek, Hebrew, Arabic, Persian, Japanese Wabun, Korean SKATS, American (railroad) Morse with its own timing, and the Chinese telegraph code. 14 language packs (table + trigram model, 37–233 KB). The alphabet is chosen per segment, so mixed traffic works. |
+| Code packs (M11) | Q codes, CW abbreviations and prosigns, call signs (with ITU prefix to country), contest exchanges with cut numbers, maritime, aviation, Z codes and Russian Щ-codes. Complete codes score higher in the beam and are listed with their meaning (`--explain`). |
+| Session state (M10) | Snapshot a decoder's learned carrier, speed, levels and alphabet beliefs and resume later. The format is versioned (JSON or CBOR) and migrated; manual priors and staleness decay are included. |
+| Live capture (M9) | Microphone (and camera) on one clock, a 30 s ring and a background re-decode of the window, with audio/light fusion. Available as `morse listen` and a browser page. |
+| Bindings (M8) | C ABI (`libmorse` + `morse.h`), Python (`morse_rs`, abi3 wheel), WebAssembly (dependency-free ES module + `.d.ts`, 1.2 MB lite build), UniFFI (Swift and Kotlin). |
+| Neural detector (M12) | A 4,273-parameter dilated 1-D CNN gives P(key down) per 4 ms frame. It is trained in pure Rust on synthetic audio only and is on by default in batch decoding. |
 
-## Commands
+## Accuracy
+
+All numbers are character error rate (CER) on **synthetic** data with exact
+ground truth, held out from tuning. The design targets are under 1 % CER at
+SNR ≥ 6 dB (jitter ≤ 15 %, alphabet known) and under 5 % from 0 to 6 dB. SNR
+is measured in a 500 Hz bandwidth. Details and every per-cell table are in
+[docs/evaluation.md](docs/evaluation.md) and the milestone plans in
+[docs/superpowers/plans/](docs/superpowers/plans/).
+
+| Condition | Result | Target |
+|---|---|---|
+| Clean to 12 dB, 5–60 WPM, no jitter (M2 acceptance) | 0.00 % | < 1 % ✔ |
+| ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.66 % | < 1 % ✔ |
+| Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.48 % / 4.55 % | – |
+| Held-out set, 0 dB (batch / stream) | 22.7 % / 30.5 % | < 5 % ✘ |
+| Fading (QSB 15 dB) at 12 dB | 24–30 % | < 1 % ✘ |
+| Jitter 25 % (held-out set) | 11.6 % | reported only: dit/dah overlap makes < 1 % unreachable |
+| Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.3 % / 1.2 % / 12.6 % | < 1 % ✘ at 12 dB |
+| Video, m6 matrix (160 cases) | 0.44 % | < 1 % ✔ |
+| Video, M1 cases | 27.6 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
+| 14 languages, alphabet locked, clean and 12 dB | 0.00 % (worst 0.15 %) | < 1 % ✔ |
+| Every pack active at once, ≥ 12 dB / 6 dB | 0–3.3 % / up to 5.9 % | – |
+| American Morse | 0.16 % | < 1 % ✔ |
+| Streaming latency after the letter gap | median −40 ms, worst +10 ms | ≤ 200 ms ✔ |
+
+On real recordings there is no transcript. In 32 one-minute clips from a
+contest weekend on a public WebSDR, 59 % of the call signs we decoded were
+also spotted by the Reverse Beacon Network that day. Real-device latency on
+phones and webcams has not been measured; every capture path is tested with
+synthetic or loopback input.
+
+## Quick start
+
+### Install
+
+From source (Rust 1.80 or newer; the Python and UniFFI bindings need 1.85):
 
 ```sh
-cargo test --workspace
-cargo run --release -p morse-synth -- --matrix datasets/m1-matrix.json --out out/m1
-cargo run --release -p morse-eval  -- --data out/m1 --decoder m2 --filter kind=audio --out out/m1-m2.md
-cargo run --release -p morse-cli -- decode out/m1/a-w20-s6-j0-r0.wav --json
-./scripts/bench.sh            # add --quick for a short run
+git clone https://github.com/OWNER/morse-rs && cd morse-rs
+cargo install --path crates/morse-cli                     # the `morse` command
+cargo install --path crates/morse-cli --features capture  # with microphone input (Linux: libasound2-dev)
 ```
 
-Held-out real recordings go in `data/heldout/` (git-ignored) and are never used for tuning.
+Or download a binary from the [releases page](https://github.com/OWNER/morse-rs/releases):
+`morse-rs-<version>-<target>.tar.gz` (Linux and macOS, x86_64 and aarch64)
+or `.zip` (Windows). Check it against `SHA256SUMS`. The archive holds `morse`,
+this README and the licences.
+
+### Decode
+
+```console
+$ morse decode cq.wav
+CQ CQ DE DL1ABC DL1ABC K
+
+$ morse decode --json cq.wav            # carrier, speed, SNR, segments, raw elements
+$ morse decode clip.mp4                 # needs ffmpeg on PATH (or MORSE_FFMPEG)
+CQ TEST
+$ morse decode --packs ru ru.wav
+ПРИВЕТ МИР
+$ morse decode --codes ham --explain q.wav
+QRZ? DE OK1RR 5NN 14 TU
+   0.50s  QRZ?       q-question   Who is calling me?
+   4.22s  DE         procedure    From (this is)
+   5.30s  OK1RR      callsign     Call sign: Czech Republic (prefix OK1)
+   9.50s  5NN        report       Signal report 599 (cut numbers, as sent)
+  11.42s  14         number       Contest number (serial or zone; cut digits read as digits)
+  13.70s  TU         abbreviation Thank you
+```
+
+### Stream and listen
+
+```console
+$ morse stream cq.wav                   # one JSON event per line on stdout, final text on stderr
+{"end_s":1.12,"kind":"partial","raw":"-.-.","seg":0,"start_s":0.5,"t":1.26,"text":"C"}
+...
+$ morse stream --snapshot station.json cq.wav       # save what it learned
+$ morse stream --resume station.json next.wav       # start warm
+$ morse listen                          # microphone (build with --features capture)
+$ morse listen --wav cq.wav --realtime  # a file through the same live path
+[   14.87] final    CQ CQ DE DL1ABC DL1ABC K
+$ morse packs list                      # language and code packs
+```
+
+Make test signals with the generator:
+`cargo run --release -p morse-synth -- --text "CQ DE M0RSE" --wav cq.wav --wpm 22 --snr 6`.
+Every subcommand and option is listed in [docs/cli.md](docs/cli.md).
+
+## Library use
+
+**Rust** (`crates/morse-decoder`; runnable as `cargo run -p morse-decoder --example quickstart -- clip.wav`):
+
+```rust
+use std::path::Path;
+use morse_decoder::{decode_file, read_wav, DecoderConfig, StreamConfig, StreamDecoder, StreamEvent};
+
+let r = decode_file(Path::new("clip.wav"), &DecoderConfig::default())?;
+println!("{} at {:?} WPM", r.text, r.wpm);
+
+let pcm = read_wav(Path::new("clip.wav"))?;
+let mut s = StreamDecoder::new(pcm.sr, StreamConfig::default());
+for chunk in pcm.samples.chunks(160) {
+    s.push(chunk);
+    for ev in s.poll() {
+        if let StreamEvent::Final { text, .. } = ev { print!("{text}"); }
+    }
+}
+s.flush();
+```
+
+**Python** (`bindings/python`, `pip install` the wheel from the releases page or build with maturin):
+
+```python
+import morse_rs
+
+r = morse_rs.decode_file("clip.wav")
+print(r["text"], r["wpm"], r["status"])
+
+d = morse_rs.StreamDecoder(48000)
+for chunk in chunks:                 # numpy float32/int16 arrays or lists
+    for ev in d.push(chunk):         # dicts: partial / revise / final / meta
+        ...
+    print(d.text)
+d.flush()
+```
+
+**C** (`bindings/c`, `libmorse` + `include/morse.h`):
+
+```c
+#include "morse.h"
+
+char *json = morse_decode_file("clip.wav", "{\"beam\":16}");
+if (json) { puts(json); morse_string_free(json); } else fprintf(stderr, "%s\n", morse_last_error());
+
+MorseStream *s = morse_stream_new(48000, NULL);
+morse_stream_push(s, samples, n);
+char *events = morse_stream_poll(s);   /* JSON array */
+morse_string_free(events);
+morse_stream_free(s);
+```
+
+**JavaScript / WebAssembly** (`bindings/wasm`, browser or Node ≥ 18):
+
+```js
+import { MorseDecoder } from "./morse.js";
+
+const md = await MorseDecoder.load();              // ./morse.wasm next to morse.js
+const r = md.decodePcm(float32Samples, 8000);
+const s = md.stream(48000);
+for (const ev of s.push(chunk)) { /* partial / revise / final / meta */ }
+el.textContent = s.text;
+```
+
+Swift and Kotlin: [bindings/uniffi](bindings/uniffi/README.md). All bindings
+take the same JSON configuration ([bindings/README.md](bindings/README.md)).
+
+## Web pages
+
+| Page | |
+|---|---|
+| [Playground](web/playground/): key, paddle or type Morse into a simulated receiver | ![playground](docs/media/playground.webp) |
+| [Light link](web/light/): webcam decoder for a blinking light, and a phone keyer | ![camera](docs/media/light-camera.webp) |
+| [Live capture](web/live/): microphone and camera, 30 s window, background re-decode | ![live](docs/media/live.webp) |
+| [Band view](web/band-live/): Chrome extension decoding every station on a WebSDR page | ![band view](docs/media/band-view.webp) |
+
+Videos: [light link](docs/media/light-camera.mp4), [live capture](docs/media/live.mp4),
+[band view](docs/media/band-view.mp4), [playground](docs/media/playground.mp4),
+[light rig](docs/media/rig.mp4), [CLI decoding a synthetic light video](docs/media/video-demo.mp4).
+To build and serve them, see [web/README.md](web/README.md).
+
+## Repository layout
+
+```
+crates/     morse-core (tables, timing), morse-synth (generator), morse-decoder (library),
+            morse-eval (metrics and evaluation tools), morse-wasm (wasm exports), morse-cli (`morse`)
+bindings/   core (shared JSON layer), c, python, wasm (JS wrapper), uniffi
+web/        browser test setups and demos (playground, light, live, band-live, rig, websdr)
+packs/      language packs (.mpk), code pack sources, corpus sources
+datasets/   condition matrices and the synthetic test corpus
+scripts/    build, release, media, corpus and serving scripts
+docs/       architecture, CLI, evaluation, web, media, milestone plans
+```
+
+## Documentation
+
+- [docs/README.md](docs/README.md): index
+- [docs/architecture.md](docs/architecture.md), with the full design in
+  [docs/design/morse-decoder-architecture.html](docs/design/morse-decoder-architecture.html)
+- [docs/cli.md](docs/cli.md), [docs/evaluation.md](docs/evaluation.md), [docs/web.md](docs/web.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md)
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). Some data files are under other
+licences:
+
+- **Language packs.** `de`, `es` and `sv` are trained only on public-domain
+  books and are MIT. The other eleven (`ar bg el fa he ja ko pl ru uk zh`) are
+  trained in part on Wikipedia text and are distributed under **CC BY-SA 4.0**
+  with attribution ([packs/LICENSE](packs/LICENSE),
+  [packs/SOURCES.md](packs/SOURCES.md)). This also applies to the non-English
+  held-out texts in `datasets/m7-heldout.json`.
+- **Chinese telegraph code.** `zh.mpk` contains the mapping from the Unicode
+  Unihan database (Unicode License v3).
+- **CLI binary.** The library crates contain no packs. The `morse` CLI bundles
+  all of them, so CLI binaries ship with `LICENSE-packs`.
+- **Dependencies.** All third-party Rust dependencies are under permissive
+  licences: [THIRD_PARTY.md](THIRD_PARTY.md).
