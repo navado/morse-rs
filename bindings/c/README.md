@@ -55,7 +55,7 @@ calls on it fail; free it). Sample rates: 1000..=384000 Hz; every numeric
 setting, `pin_hz` and a prior `carrier_hz` are range-checked.
 
 Batch result: `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit","status"}`,
-plus `"segments"` and `"tokens"` when not empty.
+plus `"segments"`, `"tokens"` and `"warnings"` when not empty.
 Stream events: `{"kind":"partial"|"revise"|"final"|"meta", ...}`; see the
 comments in `morse.h` for the host contract.
 

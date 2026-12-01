@@ -37,6 +37,8 @@ export interface DecodeResult {
   segments?: Segment[];
   /** Recognised code tokens (present when not empty, with code packs). */
   tokens?: TokenInfo[];
+  /** Conditions the decoder cannot handle, e.g. keying outside 5-60 WPM (present when not empty). */
+  warnings?: string[];
 }
 
 /** A loaded language pack. */

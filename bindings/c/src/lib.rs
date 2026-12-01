@@ -159,8 +159,8 @@ pub extern "C" fn morse_default_config() -> *mut c_char {
 /// Batch-decode `n` mono samples at `sample_rate` Hz (1000..=384000). Returns
 /// the result as JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit",
 /// "status"}`, plus `"segments"` (alphabet per stretch, with several packs)
-/// and `"tokens"` (recognised codes, with code packs) when not empty; NULL
-/// on error.
+/// and `"tokens"` (recognised codes, with code packs) and `"warnings"` (e.g.
+/// keying outside 5-60 WPM) when not empty; NULL on error.
 ///
 /// # Safety
 /// `samples` points to `n` readable floats; `config_json` is NULL or a

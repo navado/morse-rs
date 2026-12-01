@@ -48,6 +48,7 @@ class _DecodeResultBase(TypedDict):
 class DecodeResult(_DecodeResultBase, total=False):
     segments: List[Segment]
     tokens: List[TokenInfo]
+    warnings: List[str]
 
 class PackInfo(TypedDict):
     id: str
