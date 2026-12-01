@@ -157,7 +157,7 @@ pub fn code_cases(seed: u64, repeats: usize) -> Vec<HeldoutCase> {
                         } else {
                             contest_snippet(&mut rng, &pfx)
                         };
-                        out.push(HeldoutCase { kind, snr_db, jitter, wpm, text, seed: rng.gen() });
+                        out.push(HeldoutCase { cond: "", kind, snr_db, jitter, wpm, text, seed: rng.gen() });
                     }
                 }
             }
