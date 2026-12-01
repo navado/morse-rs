@@ -68,7 +68,7 @@ pub const AMERICAN_UNITS: [f64; 8] = [1.0, 3.0, 6.0, 9.0, 1.0, 2.0, 3.0, 6.0];
 /// American code of a character (case-insensitive).
 pub fn american_code(c: char) -> Option<&'static str> {
     let u = c.to_ascii_uppercase();
-    AMERICAN.iter().find(|(t, _)| t.chars().next() == Some(u)).map(|(_, c)| *c)
+    AMERICAN.iter().find(|(t, _)| t.starts_with(u)).map(|(_, c)| *c)
 }
 
 /// Key spans of `text` in American Morse (`p.dah_ratio` and Farnsworth
