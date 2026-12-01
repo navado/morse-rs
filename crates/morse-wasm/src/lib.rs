@@ -410,3 +410,48 @@ pub unsafe extern "C" fn md_keying(ptr: *const f32, n: usize, sr: u32) -> usize 
     let spans: Vec<String> = a.events.iter().map(|e| format!(r#"{{"on":{},"start_s":{:.5},"dur_s":{:.5}}}"#, e.on, e.start_s, e.dur_s)).collect();
     set_out(format!(r#"{{"carrier_hz":{:.1},"wpm":{:.1},"text":{},"spans":[{}]}}"#, c.freq_hz, a.est.wpm, serde_json::to_string(&text).unwrap_or_default(), spans.join(",")))
 }
+
+// ---------------------------------------------------------------- live capture (M9)
+
+/// Re-decode a window of `n` samples at `sr` that starts at host time `t0`
+/// (seconds, the host's clock) with the batch pipeline; the window's end is
+/// open (a character still being sent is left out) and a character cut by
+/// its start is dropped. `hint_hz > 0`: the carrier the live decoder locked
+/// on. Global output (`md_global_ptr`): JSON `{"ok","carrier_hz","wpm",
+/// "misfit","tokens":[{"text","start_s","end_s"}]}` (token times on the
+/// host clock, `" "` = word break). Returns its byte length.
+/// # Safety
+/// `ptr` points to `n` readable f32.
+#[no_mangle]
+pub unsafe extern "C" fn md_redecode(ptr: *const f32, n: usize, sr: u32, t0: f64, hint_hz: f32) -> usize {
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    let pcm = Pcm { sr: sr.max(1), samples };
+    let hint = (hint_hz > 0.0).then_some(hint_hz);
+    let v = match morse_decoder::live::redecode_window(&pcm, t0, hint, &decoder_config()) {
+        Some(r) => serde_json::json!({
+            "ok": true, "carrier_hz": r.carrier_hz, "wpm": r.wpm, "misfit": r.misfit,
+            "tokens": r.tokens.iter().map(|t| serde_json::json!({"text": t.text, "start_s": t.start_s, "end_s": t.end_s})).collect::<Vec<_>>(),
+        }),
+        None => serde_json::json!({"ok": false, "tokens": []}),
+    };
+    set_out(v.to_string())
+}
+
+/// Look for a keyed light in `frames` grey frames of `w * h` bytes each
+/// (concatenated, in memory from `md_alloc_u8`) at `fps`: the video front end over the window. Global
+/// output: JSON `{"status","text","wpm","roi":[x,y,w,h]|null,"polarity"}`.
+/// # Safety
+/// `ptr` points to `w * h * frames` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_video_find(ptr: *const u8, w: usize, h: usize, frames: usize, fps: f32) -> usize {
+    use morse_decoder::{decode_frames, VideoConfig};
+    let fsz = w * h;
+    if ptr.is_null() || fsz == 0 || frames == 0 {
+        return set_out(r#"{"status":"no_signal","text":"","wpm":null,"roi":null,"polarity":null}"#.into());
+    }
+    let data = std::slice::from_raw_parts(ptr, fsz * frames);
+    let vcfg = VideoConfig { grid_w: w, ..Default::default() };
+    let d = decode_frames(data.chunks_exact(fsz), w, h, fps.max(1.0), &decoder_config(), &vcfg);
+    let v = serde_json::json!({ "status": d.result.status, "text": d.result.text, "wpm": d.result.wpm, "roi": d.video.roi, "polarity": d.video.polarity });
+    set_out(v.to_string())
+}

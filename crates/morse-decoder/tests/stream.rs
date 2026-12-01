@@ -32,7 +32,7 @@ impl Host {
                     self.shown.remove(seg);
                     self.final_text.push_str(text);
                 }
-                StreamEvent::Meta { .. } => {}
+                StreamEvent::Meta { .. } | StreamEvent::Code { .. } => {}
             }
         }
     }

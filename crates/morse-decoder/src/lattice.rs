@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use morse_core::{decode_code, TableKind, WABUN_SHIFT_IN, WABUN_SHIFT_OUT};
 
+use crate::codes::{ActiveCodes, CodeSet};
 use crate::detector::KeyEvent;
 use crate::lookup::{Token, UNKNOWN};
 use crate::pack::{ActivePacks, Pack};
@@ -165,11 +166,16 @@ pub struct LatticeConfig {
     pub packs: ActivePacks,
     /// Cost (nats) of switching alphabet at a word gap.
     pub switch_penalty: f64,
+    /// Code packs: a word that reads as a complete code token or matches
+    /// one of their patterns (call sign, contest number) earns
+    /// `code_weight` nats times the token's boost.
+    pub codes: ActiveCodes,
+    pub code_weight: f64,
 }
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 3.0 }
+        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 3.0, codes: ActiveCodes::default(), code_weight: 0.0 }
     }
 }
 
@@ -259,6 +265,8 @@ struct State {
     /// The run read last and not classified yet (a flipped event merges
     /// into it): on, start, duration.
     open: (bool, f64, f64),
+    /// Code-token automaton state of the current word (0 without codes).
+    code: u32,
 }
 
 /// One alphabet of the search: a pack, read with its own table and model
@@ -277,6 +285,7 @@ struct Search<'a> {
     wabun: Option<u8>,
     home: u8,
     cfg: LatticeConfig,
+    codes: Option<&'static CodeSet>,
 }
 
 impl Search<'_> {
@@ -335,6 +344,9 @@ impl Search<'_> {
                 }
                 s.ctx = (0, 0);
                 s.chars = true;
+                if let Some(cs) = self.codes {
+                    s.code = cs.step(s.code, text);
+                }
                 return;
             }
         }
@@ -347,14 +359,42 @@ impl Search<'_> {
         let c = self.sym(s.alpha, &text);
         s.score += self.lm(s.alpha, s.ctx, c) - if valid { 0.0 } else { self.cfg.invalid_penalty };
         s.ctx = (s.ctx.1, c);
+        if let Some(cs) = self.codes {
+            s.code = cs.step(s.code, &text);
+        }
         s.last = self.push(s.last, Token { text, raw, start_s: s.gstart, end_s: s.gend }, s.alpha);
         s.chars = true;
+    }
+
+    /// The word the state has read since its last word break.
+    fn current_word(&self, s: &State) -> String {
+        let mut parts = vec![];
+        let mut i = s.last;
+        while i != NONE && self.nodes[i].tok.text != " " {
+            parts.push(self.nodes[i].tok.text.as_str());
+            i = self.nodes[i].prev;
+        }
+        parts.reverse();
+        parts.concat()
+    }
+
+    /// A word ends: the code bonus if it is a complete token, and the
+    /// automaton restarts.
+    fn end_word(&self, s: &mut State) {
+        if let Some(cs) = self.codes {
+            if cs.accepts(s.code) {
+                let b = cs.word_boost(s.code, || self.current_word(s));
+                s.score += self.cfg.code_weight * b as f64;
+            }
+            s.code = 0;
+        }
     }
 
     fn word(&mut self, s: &mut State, start_s: f64, end_s: f64) {
         if !s.chars {
             return;
         }
+        self.end_word(s);
         s.score += self.lm(s.alpha, s.ctx, 0);
         s.ctx = (s.ctx.1, 0);
         s.last = self.push(s.last, Token { text: " ".into(), raw: " ".into(), start_s, end_s }, s.alpha);
@@ -387,12 +427,12 @@ impl Search<'_> {
 /// scores (a hash map here gave different text on each run of the same
 /// input whenever scores tied).
 /// (alphabet, prior context, open group, open run polarity and length in 10 us).
-type StateKey = (u8, (usize, usize), Code, (bool, i64));
+type StateKey = (u8, (usize, usize), Code, (bool, i64), u32);
 
 fn keep_best(states: Vec<State>, beam: usize) -> Vec<State> {
     let mut best: BTreeMap<StateKey, State> = BTreeMap::new();
     for s in states {
-        let k = (s.alpha, s.ctx, s.group, (s.open.0, (s.open.2 * 1e5).round() as i64));
+        let k = (s.alpha, s.ctx, s.group, (s.open.0, (s.open.2 * 1e5).round() as i64), s.code);
         match best.get(&k) {
             Some(b) if b.score >= s.score => {}
             _ => {
@@ -457,9 +497,10 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
     let alphas: Vec<Alpha> = packs.iter().map(|p| Alpha { pack: p, prior, builtin: p.is_builtin() }).collect();
     let wabun = packs.iter().position(|p| p.kind() == TableKind::Wabun).map(|i| i as u8);
     let home = packs.iter().position(|p| p.kind() != TableKind::Wabun).unwrap_or(0) as u8;
-    let mut search = Search { nodes: Vec::new(), alphas, wabun, home, cfg };
+    let codes = if cfg.code_weight != 0.0 { cfg.codes.set() } else { None };
+    let mut search = Search { nodes: Vec::new(), alphas, wabun, home, cfg, codes };
     let e0 = events[first];
-    let states: Vec<State> = (0..search.alphas.len() as u8).map(|alpha| State { score: 0.0, alpha, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s) }).collect();
+    let states: Vec<State> = (0..search.alphas.len() as u8).map(|alpha| State { score: 0.0, alpha, ctx: (0, 0), group: Code::default(), gstart: 0.0, gend: 0.0, last: NONE, chars: false, open: (true, e0.start_s, e0.dur_s), code: 0 }).collect();
     let mut states = states;
     let max_flip = FLIP_MAX_DITS * model.marks[0].mean_s;
     // close each state's open run into its readings; the new open run is `then`
@@ -569,6 +610,11 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
     if flush_end {
         for s in &mut states {
             search.flush(s);
+        }
+    }
+    if closed {
+        for s in &mut states {
+            search.end_word(s);
         }
     }
     // best first; the stable sort keeps keep_best's deterministic order among ties

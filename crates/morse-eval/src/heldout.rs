@@ -93,12 +93,18 @@ fn pick_text(kind: &str, rng: &mut StdRng, n: usize) -> String {
 
 /// All held-out cases: kinds x SNR x jitter x WPM x repeats (540 cases).
 pub fn heldout_cases() -> Vec<HeldoutCase> {
+    heldout_cases_seeded(HELDOUT_SEED)
+}
+
+/// The held-out matrix drawn with another seed (for tuning without
+/// touching the report seed).
+pub fn heldout_cases_seeded(seed: u64) -> Vec<HeldoutCase> {
     let mut out = vec![];
     for kind in HELDOUT_KINDS {
         for snr_db in HELDOUT_SNRS {
             for jitter in HELDOUT_JITTERS {
                 // one stream per cell: a cell's texts do not depend on the other cells
-                let mut rng = StdRng::seed_from_u64(HELDOUT_SEED ^ (out.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let mut rng = StdRng::seed_from_u64(seed ^ (out.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
                 for wpm in HELDOUT_WPMS {
                     for _ in 0..HELDOUT_REPEATS {
                         let n = rng.gen_range(8..=12);

@@ -194,5 +194,6 @@ pub fn decode_american(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
         snr_db: Some(carrier.peak_db),
         timing_misfit: None,
         segments: vec![],
+        tokens: vec![],
     }
 }

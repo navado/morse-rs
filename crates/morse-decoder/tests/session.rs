@@ -270,6 +270,27 @@ fn priors_json_and_alphabets() {
 }
 
 #[test]
+fn code_packs_carry_over() {
+    let mut cfg = StreamConfig::default();
+    cfg.decoder.codes = morse_decoder::ActiveCodes::from_ids(&["ham-q", "callsign"]).unwrap();
+    let (pcm, _) = common::render("CQ DE W1ABC K", 22.0, 650.0, Some(12.0), SR);
+    let mut d = StreamDecoder::new(SR, cfg);
+    stream(&mut d, &pcm);
+    let s = d.snapshot();
+    assert_eq!(s.alphabet.active_codes, ["ham-q", "callsign"]);
+    let p = Priors::from_session(&s, 0.0, 600.0);
+    let mut c = DecoderConfig::default();
+    p.apply(&mut c).unwrap();
+    assert_eq!(c.codes, cfg.decoder.codes);
+    // an explicit choice wins; the v1 fixture has no codes and still loads
+    let mut own = DecoderConfig { codes: morse_decoder::ActiveCodes::from_ids(&["contest"]).unwrap(), ..Default::default() };
+    p.apply(&mut own).unwrap();
+    assert_eq!(own.codes.list().len(), 1);
+    assert!(SessionState::from_json(FIXTURE).unwrap().alphabet.active_codes.is_empty());
+    assert!(Priors { codes: vec!["nope".into()], ..Default::default() }.pack_ids().is_err());
+}
+
+#[test]
 fn snapshot_from_batch_result() {
     let (pcm, _) = common::render("CQ DE W1ABC K", 25.0, 600.0, Some(12.0), SR);
     let cfg = DecoderConfig::default();

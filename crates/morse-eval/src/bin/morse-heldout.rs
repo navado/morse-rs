@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 use morse_decoder::{decode_channels, decode_pcm, ChannelMode, DecoderConfig, StreamConfig, StreamDecoder};
-use morse_eval::{cer, chars_per_min, heldout_cases, noise_pcm, wer, HeldoutCase, NOISE_KINDS};
+use morse_eval::{cer, chars_per_min, heldout_cases, heldout_cases_seeded, noise_pcm, wer, HeldoutCase, NOISE_KINDS};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -41,6 +41,17 @@ struct Args {
     /// Base cost of a flip, nats.
     #[arg(long)]
     flip_base: Option<f32>,
+    /// Code packs, comma-separated (`ham` = ham-q,ham-abbr,callsign,contest;
+    /// `none` = off); default: the decoder's.
+    #[arg(long, value_delimiter = ',')]
+    codes: Option<Vec<String>>,
+    /// Bonus per complete code token, nats.
+    #[arg(long)]
+    code_weight: Option<f32>,
+    /// Draw the synthetic set with this seed instead of the report seed
+    /// (tuning).
+    #[arg(long)]
+    seed: Option<u64>,
     /// Seconds per noise clip (5 clips per kind).
     #[arg(long, default_value_t = 60.0)]
     noise_secs: f64,
@@ -83,6 +94,12 @@ fn stream_text(pcm: &morse_decoder::Pcm, cfg: DecoderConfig) -> String {
 fn main() -> Result<()> {
     let a = Args::parse();
     let mut cfg = DecoderConfig::default();
+    if let Some(c) = &a.codes {
+        cfg.codes = morse_decoder::ActiveCodes::from_ids(c).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(w) = a.code_weight {
+        cfg.code_weight = w;
+    }
     if let Some(w) = a.lm_weight {
         cfg.lm_weight = w;
     }
@@ -106,11 +123,15 @@ fn main() -> Result<()> {
     if cfg.soft_flips {
         name.push_str(&format!(", soft flips (base {})", cfg.flip_base));
     }
+    if !cfg.codes.is_empty() {
+        let ids: Vec<String> = cfg.codes.packs().iter().map(|p| p.id.clone()).collect();
+        name.push_str(&format!(", codes {} (weight {})", ids.join(","), cfg.code_weight));
+    }
     let mut md = format!("# Held-out evaluation: {name}\n\n");
     let mut json = serde_json::Map::new();
 
     if a.set == "synth" || a.set == "all" {
-        let cases = heldout_cases();
+        let cases = a.seed.map_or_else(heldout_cases, heldout_cases_seeded);
         let res: Vec<(f64, f64)> = par_map(&cases, |c: &HeldoutCase| {
             let pcm = c.render();
             let got = if a.stream { stream_text(&pcm, cfg) } else { decode_pcm(&pcm, &cfg).text };

@@ -46,6 +46,13 @@ struct Args {
     /// Soft evidence flips in the lattice (1) or not (0).
     #[arg(long)]
     flips: Option<u8>,
+    /// Code packs, comma-separated (`ham` = ham-q,ham-abbr,callsign,contest;
+    /// `none` = off); default: the decoder's.
+    #[arg(long, value_delimiter = ',')]
+    codes: Option<Vec<String>>,
+    /// Bonus per complete code token, nats.
+    #[arg(long)]
+    code_weight: Option<f32>,
     /// Drift tracking (1) or not (0).
     #[arg(long)]
     drift: Option<u8>,
@@ -66,6 +73,12 @@ fn main() -> Result<()> {
     let spots = load_rbn(&a.rbn)?;
     let day_calls: HashSet<&str> = spots.iter().map(|s| s.dx.as_str()).collect();
     let mut cfg = DecoderConfig::default();
+    if let Some(c) = &a.codes {
+        cfg.codes = morse_decoder::ActiveCodes::from_ids(c).map_err(anyhow::Error::msg)?;
+    }
+    if let Some(w) = a.code_weight {
+        cfg.code_weight = w;
+    }
     if let Some(w) = a.lm_weight {
         cfg.lm_weight = w;
     }

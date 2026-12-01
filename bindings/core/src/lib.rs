@@ -293,6 +293,18 @@ mod tests {
     }
 
     #[test]
+    fn code_packs_pass_through() {
+        // the C, Python, UniFFI and WASM hosts all go through here
+        let c = decoder_config(Some(r#"{"codes":["ham-q","contest"],"code_weight":3}"#)).unwrap();
+        let ids: Vec<&str> = c.codes.packs().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["ham-q", "contest"]);
+        assert_eq!(c.code_weight, 3.0);
+        let s = stream_options(Some(r#"{"decoder":{"codes":["ham"]}}"#)).unwrap();
+        assert_eq!(s.cfg.decoder.codes.list().len(), 4);
+        assert!(decoder_config(Some(r#"{"codes":["nope"]}"#)).unwrap_err().contains("nope"));
+    }
+
+    #[test]
     fn defaults_round_trip() {
         let o = stream_options(Some(&default_config_json())).unwrap();
         assert_eq!(o.cfg, StreamConfig::default());

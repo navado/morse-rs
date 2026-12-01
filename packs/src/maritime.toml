@@ -1,0 +1,262 @@
+# Maritime radiotelegraphy: distress, urgency and safety signals,
+# procedure signals and maritime Q codes (ITU Radio Regulations Appendix
+# 14 / historic maritime service usage). Meanings written for this pack
+# (facts). SINPO reports as a pattern.
+id = "maritime"
+name = "Maritime signals and Q codes"
+locale = "en"
+alphabet = "itu"
+notes = "Maritime Q codes and distress/urgency/safety signals after ITU Radio Regulations (Appendix 14, Article 33) and historic usage; meanings written for morse-rs"
+kind = "q-code"
+
+[[token]]
+text = "<SOS>"
+kind = "distress"
+meaning = "SOS: distress signal (sent as one character)"
+
+[[token]]
+text = "SOS"
+kind = "distress"
+meaning = "SOS: distress signal"
+
+[[token]]
+text = "CQD"
+kind = "distress"
+meaning = "CQD: historic distress call (before SOS)"
+
+[[token]]
+text = "MAYDAY"
+kind = "distress"
+meaning = "Distress (radiotelephony word, also keyed)"
+
+[[token]]
+text = "XXX"
+kind = "urgency"
+meaning = "XXX: urgency signal (radiotelegraphy)"
+
+[[token]]
+text = "PAN"
+kind = "urgency"
+meaning = "PAN: urgency signal"
+
+[[token]]
+text = "TTT"
+kind = "safety"
+meaning = "TTT: safety signal (navigational or weather warning)"
+
+[[token]]
+text = "SECURITE"
+kind = "safety"
+meaning = "Safety message follows"
+
+[[token]]
+text = "CP"
+kind = "procedure"
+meaning = "General call to two or more specified stations"
+boost = 0.5
+
+[[token]]
+text = "AA"
+kind = "procedure"
+meaning = "All after ... (repetition)"
+boost = 0.3
+
+[[token]]
+text = "AB"
+kind = "procedure"
+meaning = "All before ... (repetition)"
+boost = 0.3
+
+[[token]]
+text = "WA"
+kind = "procedure"
+meaning = "Word after ..."
+boost = 0.3
+
+[[token]]
+text = "WB"
+kind = "procedure"
+meaning = "Word before ..."
+boost = 0.3
+
+[[token]]
+text = "QRD"
+kind = "q-code"
+meaning = "I am bound for ... from ..."
+question = "Where are you bound for and where are you from?"
+
+[[token]]
+text = "QRE"
+kind = "q-code"
+meaning = "My estimated time of arrival at ... is ..."
+question = "What is your estimated time of arrival?"
+
+[[token]]
+text = "QRF"
+kind = "q-code"
+meaning = "I am returning to ..."
+question = "Are you returning to ...?"
+
+[[token]]
+text = "QRU"
+kind = "q-code"
+meaning = "I have nothing for you (historic maritime use: no traffic)"
+question = "Have you anything for me?"
+
+[[token]]
+text = "QSE"
+kind = "q-code"
+meaning = "The estimated drift of the survival craft is ..."
+question = "What is the estimated drift of the survival craft?"
+
+[[token]]
+text = "QTE"
+kind = "q-code"
+meaning = "Your true bearing from me is ... degrees"
+question = "What is my true bearing from you?"
+
+[[token]]
+text = "QTF"
+kind = "q-code"
+meaning = "The position of your station by direction-finding bearings is ..."
+question = "Will you give me my position by direction-finding bearings?"
+
+[[token]]
+text = "QTG"
+kind = "q-code"
+meaning = "I will send two dashes of ten seconds each for direction finding"
+question = "Will you send two dashes of ten seconds each?"
+
+[[token]]
+text = "QTH"
+kind = "q-code"
+meaning = "My position is ... latitude ... longitude (maritime sense)"
+question = "What is your position in latitude and longitude?"
+
+[[token]]
+text = "QTI"
+kind = "q-code"
+meaning = "My true course is ... degrees"
+question = "What is your true course?"
+
+[[token]]
+text = "QTJ"
+kind = "q-code"
+meaning = "My speed is ... knots"
+question = "What is your speed?"
+
+[[token]]
+text = "QTK"
+kind = "q-code"
+meaning = "The speed of my aircraft relative to the surface is ..."
+question = "What is the speed of your aircraft relative to the surface?"
+
+[[token]]
+text = "QTL"
+kind = "q-code"
+meaning = "My true heading is ... degrees"
+question = "What is your true heading?"
+
+[[token]]
+text = "QTM"
+kind = "q-code"
+meaning = "Send radio signals to enable me to fix my bearing"
+question = "Will you send radio signals to enable me to fix my bearing?"
+
+[[token]]
+text = "QTN"
+kind = "q-code"
+meaning = "I departed from ... at ... hours"
+question = "At what time did you depart from ...?"
+
+[[token]]
+text = "QTO"
+kind = "q-code"
+meaning = "I am leaving dock or port; airborne"
+question = "Have you left dock or port?"
+
+[[token]]
+text = "QTP"
+kind = "q-code"
+meaning = "I am going to enter dock or port; alight"
+question = "Are you going to enter dock or port?"
+
+[[token]]
+text = "QTS"
+kind = "q-code"
+meaning = "I will send my call sign for tuning or frequency measurement"
+question = "Will you send your call sign for tuning?"
+
+[[token]]
+text = "QTV"
+kind = "q-code"
+meaning = "Stand guard for me on ..."
+question = "Shall I stand guard for you on ...?"
+
+[[token]]
+text = "QTW"
+kind = "q-code"
+meaning = "The condition of survivors is ..."
+question = "What is the condition of survivors?"
+
+[[token]]
+text = "QTY"
+kind = "q-code"
+meaning = "I am proceeding to the position of the incident"
+question = "Are you proceeding to the position of the incident?"
+
+[[token]]
+text = "QTZ"
+kind = "q-code"
+meaning = "I am continuing the search"
+question = "Are you continuing the search?"
+
+[[token]]
+text = "QUA"
+kind = "q-code"
+meaning = "Here is news of ..."
+question = "Have you news of ...?"
+
+[[token]]
+text = "QUB"
+kind = "q-code"
+meaning = "Here is the information on visibility, cloud and wind"
+question = "Can you give me information on visibility, cloud and wind?"
+
+[[token]]
+text = "QUD"
+kind = "q-code"
+meaning = "I have received the urgency signal sent by ..."
+question = "Have you received the urgency signal?"
+
+[[token]]
+text = "QUF"
+kind = "q-code"
+meaning = "I have received the distress signal sent by ..."
+question = "Have you received the distress signal?"
+
+[[token]]
+text = "QUM"
+kind = "q-code"
+meaning = "Normal working may be resumed (distress traffic ended)"
+question = "May I resume normal working?"
+
+[[token]]
+text = "QUN"
+kind = "q-code"
+meaning = "My position, true course and speed are ..."
+question = "Will vessels in my vicinity give their position, course and speed?"
+
+[[token]]
+text = "QUO"
+kind = "q-code"
+meaning = "Search for ... in the vicinity of ..."
+question = "Shall I search for ...?"
+
+[[pattern]]
+name = "sinpo"
+kind = "report"
+meaning = "SINPO report (signal, interference, noise, propagation, overall; 1-5 each)"
+expr = "[1-5]{5}"
+flags = ["digit"]
+boost = 0.5

@@ -1,0 +1,57 @@
+# Z codes: a small public subset. Military Z signals are defined in the
+# unclassified ACP 131; commercial ones come from the Cable and Wireless
+# list. Only codes whose meaning is published openly (Wikipedia "Z code"
+# table, checked against ACP 131 descriptions) are included; meanings
+# written for this pack.
+id = "z-codes"
+name = "Z codes (public subset)"
+locale = "en"
+alphabet = "itu"
+notes = "Z codes: public subset (ACP 131 unclassified edition and Cable and Wireless commercial codes as tabulated in Wikipedia 'Z code'); meanings written for morse-rs"
+kind = "z-code"
+
+[[token]]
+text = "ZAL"
+kind = "z-code"
+meaning = "Closing down until ... due to ... (commercial)"
+
+[[token]]
+text = "ZAP"
+kind = "z-code"
+meaning = "Please acknowledge (commercial)"
+
+[[token]]
+text = "ZBK"
+kind = "z-code"
+meaning = "Receiving your traffic: 1 clearly, 2 garbled (military)"
+question = "Are you receiving my traffic clearly?"
+
+[[token]]
+text = "ZBM"
+kind = "z-code"
+meaning = "Put a competent operator on this circuit (commercial, ZBM 2)"
+
+[[token]]
+text = "ZBW"
+kind = "z-code"
+meaning = "Change to backup frequency ... (commercial)"
+
+[[token]]
+text = "ZBZ"
+kind = "z-code"
+meaning = "Printability of your signals is ... (1 garbled to 5 perfect) (commercial)"
+
+[[token]]
+text = "ZLD"
+kind = "z-code"
+meaning = "Cannot transmit pictures (commercial, ZLD 2)"
+
+[[token]]
+text = "ZSF"
+kind = "z-code"
+meaning = "Switch off ... (commercial)"
+
+[[token]]
+text = "ZUJ"
+kind = "z-code"
+meaning = "Stand by; please wait (military)"

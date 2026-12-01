@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Morse live capture</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1317; --panel:#171d24; --line:#2a333d; --fg:#dde3e9; --dim:#8b97a3; --acc:#5fb3ff; --warn:#f2c46d; --bad:#ff7a7a; --ok:#3ddc84; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:18px 16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.lead { color:var(--dim); margin:0 0 14px; max-width:80ch; }
+  .grid { display:grid; grid-template-columns: 1fr minmax(240px, 360px); gap:14px; align-items:start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; min-width:0; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  button { font:inherit; color:var(--fg); background:#222b35; border:1px solid #384552; border-radius:6px; padding:5px 11px; cursor:pointer; }
+  button:hover { background:#2b3644; } button.primary { background:#1d5f99; border-color:#2f7cc0; }
+  button:disabled { opacity:.5; cursor:default; }
+  label { display:inline-flex; gap:5px; align-items:center; color:var(--dim); }
+  .text { font:20px/1.4 ui-monospace,Menlo,monospace; min-height:6em; max-height:16em; overflow-y:auto; word-break:break-word; background:#0b0f13; border-radius:6px; padding:10px; }
+  .text .part { color:var(--warn); }
+  .sub { font:13px/1.4 ui-monospace,Menlo,monospace; color:var(--dim); margin-top:8px; word-break:break-word; }
+  .meta { display:flex; gap:16px; flex-wrap:wrap; margin:8px 0; font-size:13px; color:var(--dim); }
+  .meta b { color:var(--fg); font-weight:600; }
+  .stat { font:12px ui-monospace,Menlo,monospace; color:var(--dim); white-space:pre-wrap; }
+  .bad { color:var(--bad); } .ok { color:var(--ok); }
+  .pv { position:relative; width:100%; aspect-ratio:4/3; background:#000; border-radius:8px; overflow:hidden; display:none; margin-bottom:10px; }
+  .pv video, .pv canvas { position:absolute; inset:0; width:100%; height:100%; }
+  ol { margin:6px 0 0; padding-left:20px; font:12px ui-monospace,Menlo,monospace; color:var(--dim); }
+  ol li { margin:2px 0; word-break:break-word; }
+  #ring { width:100%; height:6px; background:#0b0f13; border-radius:3px; overflow:hidden; margin-top:6px; }
+  #ringFill { height:100%; width:0; background:var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Morse live capture</h1>
+  <p class="lead">Decodes Morse from the microphone (and optionally a flashing light in front of the camera) as it arrives. The last 30 seconds are kept: when the decoder locks on, locks again, or the light is found, that window is decoded again in the background with the whole-window decoder, and the result replaces the live text inside the window. Yellow text can still change; white text has left the window and is final. Everything runs in this browser.</p>
+  <div class="grid">
+    <div class="card">
+      <div class="bar">
+        <button id="start" class="primary">Start</button>
+        <button id="stop" disabled>Stop</button>
+        <button id="redecode" disabled title="Decode the last 30 seconds again with the whole-window decoder">Re-decode last 30 s</button>
+        <label title="Also decode a flashing light seen by the camera"><input type="checkbox" id="cam"> camera</label>
+      </div>
+      <div class="text" id="text"><span id="fin"></span><span class="part" id="part"></span></div>
+      <div class="sub" id="light"></div>
+      <div class="meta">
+        <span>audio <b id="aStat">–</b></span><span>speed <b id="wpm">–</b></span><span>tone <b id="tone">–</b></span><span>light <b id="vStat">–</b></span>
+      </div>
+      <div class="stat" id="stat">Press Start and allow the microphone. Audio processing (echo cancellation, noise suppression, gain control) is turned off: it can erase or pump a CW tone.</div>
+      <div id="ring" title="window filled"><div id="ringFill"></div></div>
+    </div>
+    <div class="card">
+      <div class="pv" id="pv"><video id="vid" playsinline muted></video><canvas id="ov"></canvas></div>
+      <b>Re-decodes</b>
+      <ol id="log"></ol>
+    </div>
+  </div>
+</main>
+<script src="live.js"></script>
+</body>
+</html>

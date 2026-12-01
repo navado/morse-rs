@@ -1,0 +1,15 @@
+# Russian Щ-codes: Q codes written in Cyrillic. Щ has the code of Q
+# (--.-), so a Russian operator's ЩРЗ? is the same keying as QRZ?. The
+# tokens are derived letter by letter from `ham-q` through the shared
+# Morse codes of the cyrillic-ru table (Q->Щ, R->Р, Z->З, ...); meanings
+# are those of the Q code. Layer over the `ru` language pack.
+id = "ru-shch"
+name = "Russian Щ-codes (Cyrillic Q codes)"
+locale = "en"
+alphabet = "cyrillic-ru"
+notes = "Q codes transliterated through shared Morse codes into the Russian alphabet (Щ = Q); meanings from ham-q"
+kind = "q-code"
+
+[derive]
+from = "ham-q"
+table = "cyrillic-ru"

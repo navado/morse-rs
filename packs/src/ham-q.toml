@@ -1,0 +1,193 @@
+# Amateur-radio Q codes (ITU Radio Regulations Appendix 14 series QRA-QUZ,
+# as used on the amateur bands). Meanings written for this pack in plain
+# English from the public ITU list and common amateur usage (facts, not a
+# copied text). `question` adds the token with "?" (kind q-question).
+id = "ham-q"
+name = "Amateur Q codes"
+locale = "en"
+alphabet = "itu"
+notes = "Q codes after ITU-R Radio Regulations Appendix 14 and amateur usage; meanings written for morse-rs (see packs/SOURCES.md)"
+kind = "q-code"
+
+[[token]]
+text = "QRA"
+meaning = "The name (call sign) of my station is ..."
+question = "What is the name (call sign) of your station?"
+[[token]]
+text = "QRB"
+meaning = "The distance between our stations is ..."
+question = "How far are you from my station?"
+[[token]]
+text = "QRG"
+meaning = "Your exact frequency is ..."
+question = "Will you tell me my exact frequency?"
+[[token]]
+text = "QRH"
+meaning = "Your frequency varies"
+question = "Does my frequency vary?"
+[[token]]
+text = "QRI"
+meaning = "The tone of your transmission is ... (1 good, 2 variable, 3 bad)"
+question = "How is the tone of my transmission?"
+[[token]]
+text = "QRJ"
+meaning = "I cannot receive you; your signals are too weak"
+question = "Are you receiving me badly?"
+[[token]]
+text = "QRK"
+meaning = "The readability of your signals is ... (1 to 5)"
+question = "What is the readability of my signals?"
+[[token]]
+text = "QRL"
+meaning = "I am busy; this frequency is in use"
+question = "Are you busy? Is this frequency in use?"
+[[token]]
+text = "QRM"
+meaning = "I am being interfered with (man-made interference)"
+question = "Are you being interfered with?"
+[[token]]
+text = "QRN"
+meaning = "I am troubled by static (atmospheric noise)"
+question = "Are you troubled by static?"
+[[token]]
+text = "QRO"
+meaning = "Increase power"
+question = "Shall I increase power?"
+[[token]]
+text = "QRP"
+meaning = "Decrease power; low-power operation"
+question = "Shall I decrease power?"
+[[token]]
+text = "QRQ"
+meaning = "Send faster"
+question = "Shall I send faster?"
+[[token]]
+text = "QRS"
+meaning = "Send more slowly"
+question = "Shall I send more slowly?"
+[[token]]
+text = "QRT"
+meaning = "Stop sending; I am closing down"
+question = "Shall I stop sending?"
+[[token]]
+text = "QRU"
+meaning = "I have nothing for you"
+question = "Have you anything for me?"
+[[token]]
+text = "QRV"
+meaning = "I am ready"
+question = "Are you ready?"
+[[token]]
+text = "QRW"
+meaning = "Please inform ... that I am calling on this frequency"
+question = "Shall I inform ... that you are calling?"
+[[token]]
+text = "QRX"
+meaning = "Wait; I will call you again"
+question = "When will you call me again?"
+[[token]]
+text = "QRZ"
+meaning = "You are being called by ..."
+question = "Who is calling me?"
+[[token]]
+text = "QSA"
+meaning = "The strength of your signals is ... (1 to 5)"
+question = "What is the strength of my signals?"
+[[token]]
+text = "QSB"
+meaning = "Your signals are fading"
+question = "Are my signals fading?"
+[[token]]
+text = "QSD"
+meaning = "Your keying is defective"
+question = "Is my keying defective?"
+[[token]]
+text = "QSG"
+meaning = "Send ... messages at a time"
+question = "Shall I send ... messages at a time?"
+[[token]]
+text = "QSK"
+meaning = "I can hear you between my signals (break-in)"
+question = "Can you hear me between your signals?"
+[[token]]
+text = "QSL"
+meaning = "I acknowledge receipt; confirmation card"
+question = "Can you acknowledge receipt?"
+[[token]]
+text = "QSM"
+meaning = "Repeat the last message"
+question = "Shall I repeat the last message?"
+[[token]]
+text = "QSN"
+meaning = "I heard you on ..."
+question = "Did you hear me on ...?"
+[[token]]
+text = "QSO"
+meaning = "I can communicate with ... (a contact)"
+question = "Can you communicate with ...?"
+[[token]]
+text = "QSP"
+meaning = "I will relay to ..."
+question = "Will you relay to ...?"
+[[token]]
+text = "QST"
+meaning = "General call to all amateurs"
+[[token]]
+text = "QSU"
+meaning = "Send or reply on this frequency"
+question = "Shall I send or reply on this frequency?"
+[[token]]
+text = "QSV"
+meaning = "Send a series of Vs on this frequency"
+question = "Shall I send a series of Vs?"
+[[token]]
+text = "QSW"
+meaning = "I am going to send on this frequency"
+question = "Will you send on this frequency?"
+[[token]]
+text = "QSX"
+meaning = "I am listening to ... on ..."
+question = "Will you listen to ... on ...?"
+[[token]]
+text = "QSY"
+meaning = "Change to another frequency"
+question = "Shall I change to another frequency?"
+[[token]]
+text = "QSZ"
+meaning = "Send each word or group twice"
+question = "Shall I send each word or group more than once?"
+[[token]]
+text = "QTA"
+meaning = "Cancel message number ..."
+question = "Shall I cancel message number ...?"
+[[token]]
+text = "QTB"
+meaning = "I do not agree with your word count"
+question = "Do you agree with my word count?"
+[[token]]
+text = "QTC"
+meaning = "I have ... messages for you"
+question = "How many messages have you to send?"
+[[token]]
+text = "QTH"
+meaning = "My location is ..."
+question = "What is your location?"
+[[token]]
+text = "QTR"
+meaning = "The correct time is ..."
+question = "What is the correct time?"
+[[token]]
+text = "QTU"
+meaning = "My station is open from ... to ..."
+question = "At what times is your station open?"
+[[token]]
+text = "QTX"
+meaning = "I will keep my station open for you"
+question = "Will you keep your station open for me?"
+[[token]]
+text = "QUA"
+meaning = "Here is news of ..."
+question = "Have you news of ...?"
+[[token]]
+text = "QNI"
+meaning = "Net check-in"

@@ -73,6 +73,17 @@ Done; details in `2026-12-01-m7-alphabets.md`.
 - **Default path unchanged**: held-out ≥ 3 dB 4.52 % batch, 4.55 % stream; M1 28.31 %.
 - **Taps, both orientations**: m5 12 dB unchanged at 12.64 %; tuning seed 19.6 → 15.3 %.
 
+## Phase 5 (M11) results
+
+Done; details in `2026-12-01-m11-code-packs.md`.
+
+- **Packs**: 8 built-in code packs (`MCP1`, 37 KB) from `packs/src/*.toml` via `build-codes`. They are ham-q, ham-abbr, callsign (310 ITU series plus 70 amateur prefixes), contest, maritime, aviation, z-codes (public subset) and ru-shch.
+- **Decoder**: one token automaton scores complete codes in the beam (`codes`, `code_weight` 2). Results carry `DecodeResult.tokens` with meanings and call-sign countries, and streaming emits `code` events. Cut numbers stay as sent.
+- **Code eval (report seed)**: ≥ 3 dB CER 0.68 → 0.61 %, call signs found 97.1 → 97.9 %. Held-out ham 3.73 → 3.32 %.
+- **Off by default**: English CER at 0 dB rises 0.44 pp and random groups 0.12–0.18 pp (stream, and on the tuning seed). The default path is unchanged (4.52 / 4.55 %).
+- **Real check**: 171 → 173 confirmed, 7.20 → 7.41 unconfirmed/min.
+
+
 ## Phase 6 (M10) results
 
 Done; details in `2026-12-01-m10-session-state.md`.

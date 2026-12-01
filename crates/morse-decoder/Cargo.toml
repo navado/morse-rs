@@ -15,6 +15,13 @@ thiserror.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 ciborium.workspace = true
+# microphone input for `morse listen` (feature `capture`)
+cpal = { version = "0.16", optional = true }
+
+[features]
+# `morse listen` from the default microphone; off by default so builds
+# without audio devices or system audio headers work
+capture = ["dep:cpal"]
 
 [dev-dependencies]
 morse-synth.workspace = true

@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::frontend::{baseband, baseband_tracked, Carrier, CarrierSearch};
 use crate::pack::{find_pack, registered_packs, ActivePacks, MAX_ACTIVE};
+use crate::codes::ActiveCodes;
 use crate::pipeline::decode_carrier_with;
 use crate::timing::SpeedPrior;
 use crate::types::{DecodeResult, DecoderConfig, Pcm};
@@ -170,6 +171,9 @@ pub struct AlphabetBelief {
     pub current: Option<String>,
     /// Wabun (kana) shift in effect; `None` without a Wabun pack.
     pub wabun_shift: Option<bool>,
+    /// Code packs (M11) the decoder read with; empty: none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub active_codes: Vec<String>,
 }
 
 /// Everything a snapshot holds. See the module docs for the format.
@@ -347,7 +351,12 @@ fn alphabet_from_segments(r: &DecodeResult, cfg: &DecoderConfig) -> AlphabetBeli
     }
     let names: Vec<String> = if ids.is_empty() { vec!["en".into()] } else { ids.clone() };
     let counts: Vec<f32> = names.iter().map(|n| counts.get(n).copied().unwrap_or(if ids.is_empty() { r.text.chars().filter(|c| !c.is_whitespace()).count() as f32 } else { 0.0 })).collect();
-    AlphabetBelief { active_packs: ids, posterior: posterior(&names, &counts), current: r.segments.last().map(|s| s.alphabet.clone()).or_else(|| Some(names[0].clone())), wabun_shift: None }
+    AlphabetBelief { active_packs: ids, posterior: posterior(&names, &counts), current: r.segments.last().map(|s| s.alphabet.clone()).or_else(|| Some(names[0].clone())), wabun_shift: None, active_codes: code_ids(cfg) }
+}
+
+/// Ids of the code packs active in `cfg`.
+pub(crate) fn code_ids(cfg: &DecoderConfig) -> Vec<String> {
+    cfg.codes.packs().iter().map(|p| p.id.clone()).collect()
 }
 
 /// Smoothed shares (add one) of `counts` per name.
@@ -369,6 +378,8 @@ pub struct Priors {
     pub alphabet: Option<String>,
     /// Pack ids to read with (added to `alphabet`'s).
     pub packs: Vec<String>,
+    /// Code packs to score in the beam (`"ham"` for the ham set).
+    pub codes: Vec<String>,
     /// Video: which brightness is key down.
     pub polarity: Option<Polarity>,
     /// Batch: front end to use instead of classifying the medium.
@@ -380,7 +391,7 @@ pub struct Priors {
 
 impl Default for Priors {
     fn default() -> Self {
-        Self { wpm: None, carrier_hz: None, alphabet: None, packs: vec![], polarity: None, front_end: None, weight: 1.0 }
+        Self { wpm: None, carrier_hz: None, alphabet: None, packs: vec![], codes: vec![], polarity: None, front_end: None, weight: 1.0 }
     }
 }
 
@@ -395,7 +406,7 @@ pub fn decay(elapsed_s: f64, half_life_s: f64) -> f32 {
 impl Priors {
     /// No belief set: decoding with these is decoding without priors.
     pub fn is_empty(&self) -> bool {
-        self.wpm.is_none() && self.carrier_hz.is_none() && self.alphabet.is_none() && self.packs.is_empty() && self.polarity.is_none() && self.front_end.is_none()
+        self.wpm.is_none() && self.carrier_hz.is_none() && self.alphabet.is_none() && self.packs.is_empty() && self.codes.is_empty() && self.polarity.is_none() && self.front_end.is_none()
     }
 
     /// Beliefs of a snapshot `elapsed_s` after it was taken, weakened by
@@ -417,10 +428,11 @@ impl Priors {
         // alphabet beliefs are pulled toward "no preference" with the same clock
         if decay(elapsed_s, half_life_s) >= MIN_WEIGHT {
             p.packs = s.alphabet.active_packs.clone();
+            p.codes = s.alphabet.active_codes.clone();
         }
         if p.carrier_hz.is_none() && p.wpm.is_none() && p.polarity.is_none() {
             p.front_end = None;
-            if !p.packs.is_empty() {
+            if !p.packs.is_empty() || !p.codes.is_empty() {
                 p.weight = decay(elapsed_s, half_life_s);
             }
         }
@@ -441,6 +453,7 @@ impl Priors {
     /// packs, then `packs`), with the built-in `en` first so Latin call signs
     /// still read. Empty when nothing is asked. Unknown names are an error.
     pub fn pack_ids(&self) -> Result<Vec<String>, String> {
+        ActiveCodes::from_ids(&self.codes)?;
         let mut ids: Vec<String> = vec![];
         if let Some(a) = self.alphabet.as_deref() {
             ids.extend(resolve_alphabet(a)?);
@@ -465,15 +478,17 @@ impl Priors {
         Ok(ids)
     }
 
-    /// Apply the alphabet beliefs to `cfg` when the caller chose no packs
-    /// (explicit configuration wins). Unknown packs are an error.
+    /// Apply the alphabet and code-pack beliefs to `cfg` where the caller
+    /// chose none (explicit configuration wins). Unknown packs are an error.
     pub fn apply(&self, cfg: &mut DecoderConfig) -> Result<(), String> {
-        if !cfg.packs.is_empty() {
-            return Ok(());
+        if cfg.packs.is_empty() {
+            let ids = self.pack_ids()?;
+            if ids.len() > 1 || ids.first().is_some_and(|i| i != "en") {
+                cfg.packs = ActivePacks::from_ids(&ids)?;
+            }
         }
-        let ids = self.pack_ids()?;
-        if ids.len() > 1 || ids.first().is_some_and(|i| i != "en") {
-            cfg.packs = ActivePacks::from_ids(&ids)?;
+        if cfg.codes.is_empty() && !self.codes.is_empty() {
+            cfg.codes = ActiveCodes::from_ids(&self.codes)?;
         }
         Ok(())
     }
@@ -486,7 +501,8 @@ impl Priors {
         }
         let keep: Vec<String> = self.packs.iter().filter(|p| find_pack(p).is_some()).cloned().collect();
         let alphabet = self.alphabet.clone().filter(|a| resolve_alphabet(a).is_ok());
-        let _ = Priors { packs: keep, alphabet, ..self.clone() }.apply(cfg);
+        let codes: Vec<String> = self.codes.iter().filter(|c| ActiveCodes::from_ids(&[c.as_str()]).is_ok()).cloned().collect();
+        let _ = Priors { packs: keep, alphabet, codes, ..self.clone() }.apply(cfg);
     }
 
     /// Preferred carrier among the peaks of `search`: a peak within
