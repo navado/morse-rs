@@ -434,7 +434,8 @@ pub fn track_carrier(bb: &Baseband) -> Option<FreqTrack> {
             return None;
         }
         let k = (lo..=hi).max_by(|&a, &b| p[a].total_cmp(&p[b]))?;
-        if p[k] < 10.0 * floor[f] || p[k] < p[k - 1] || p[k] < p[k + 1] {
+        // `<=`: in exact digital silence power and median are both 0
+        if p[k] <= 10.0 * floor[f] || p[k] < p[k - 1] || p[k] < p[k + 1] {
             return None;
         }
         let (a, b, cc) = (p[k - 1].max(1e-30).ln(), p[k].max(1e-30).ln(), p[k + 1].max(1e-30).ln());
@@ -557,7 +558,7 @@ pub fn carrier_offset(values: &[Complex<f32>], rate_hz: f64) -> Option<f32> {
     let reach = (10.0 / bin_hz).ceil() as isize;
     let at = |k: isize| p[k.rem_euclid(n as isize) as usize];
     let k = (-reach + 1..reach).max_by(|&a, &b| at(a).total_cmp(&at(b)))?;
-    if at(k) < 10.0 * med || at(k) < at(k - 1) || at(k) < at(k + 1) {
+    if at(k) <= 10.0 * med || at(k) < at(k - 1) || at(k) < at(k + 1) {
         return None;
     }
     let (a, b, c) = (at(k - 1).max(1e-30).ln(), at(k).max(1e-30).ln(), at(k + 1).max(1e-30).ln());

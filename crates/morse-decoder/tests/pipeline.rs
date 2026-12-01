@@ -150,3 +150,22 @@ fn deep_slow_fading_qsb() {
         assert_eq!(r.text, text, "wpm={wpm} fade {hz} Hz");
     }
 }
+
+fn with_digital_silence(gap_s: f32, snr: Option<f32>) -> Pcm {
+    let (a, _) = render("CQ DE W1ABC K", 20.0, 700.0, snr, 8000);
+    let (b, _) = render("TEST DE K1XYZ", 20.0, 700.0, snr, 8000);
+    let mut s = a.samples.clone();
+    s.extend(std::iter::repeat_n(0.0f32, (gap_s * 8000.0) as usize));
+    s.extend_from_slice(&b.samples);
+    Pcm { sr: 8000, samples: s }
+}
+
+#[test]
+fn digital_silence_inside_a_clip_does_not_drop_the_rest() {
+    for gap in [2.0f32, 4.0, 5.0, 6.0] {
+        for snr in [None, Some(12.0)] {
+            let r = decode_pcm(&with_digital_silence(gap, snr), &DecoderConfig::default());
+            assert_eq!(r.text, "CQ DE W1ABC K TEST DE K1XYZ", "gap {gap} s, snr {snr:?}");
+        }
+    }
+}
