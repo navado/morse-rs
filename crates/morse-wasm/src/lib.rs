@@ -7,7 +7,7 @@
 
 use std::cell::RefCell;
 
-use morse_decoder::{decode_pcm, CarrierSearch, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_pcm, register_pack, ActivePacks, CarrierSearch, DecoderConfig, Pack, Pcm, StreamConfig, StreamDecoder};
 
 pub struct Handle {
     dec: StreamDecoder,
@@ -16,6 +16,68 @@ pub struct Handle {
 
 thread_local! {
     static OUT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// Packs active for decoders created from now on (`md_set_packs`).
+    static PACKS: RefCell<ActivePacks> = RefCell::new(ActivePacks::default());
+}
+
+fn decoder_config() -> DecoderConfig {
+    DecoderConfig { packs: PACKS.with(|p| *p.borrow()), ..Default::default() }
+}
+
+fn stream_config() -> StreamConfig {
+    StreamConfig { decoder: decoder_config(), ..Default::default() }
+}
+
+/// Allocate `n` bytes (zeroed), e.g. for a pack file. Free with `md_free_u8`.
+#[no_mangle]
+pub extern "C" fn md_alloc_u8(n: usize) -> *mut u8 {
+    let mut v = vec![0u8; n];
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `ptr` must come from `md_alloc_u8(n)` with the same `n`.
+#[no_mangle]
+pub unsafe extern "C" fn md_free_u8(ptr: *mut u8, n: usize) {
+    if !ptr.is_null() {
+        drop(Vec::from_raw_parts(ptr, n, n));
+    }
+}
+
+/// Load a language pack (`.mpk` bytes). Returns its registry index, or -1
+/// if the bytes are not a valid pack. The pack's id can then be named in
+/// `md_set_packs`.
+/// # Safety
+/// `ptr` points to `n` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_pack_load(ptr: *const u8, n: usize) -> i32 {
+    if ptr.is_null() {
+        return -1;
+    }
+    match Pack::from_bytes(std::slice::from_raw_parts(ptr, n)) {
+        Ok(p) => register_pack(p) as i32,
+        Err(_) => -1,
+    }
+}
+
+/// Set the active packs for later `md_decode` calls and new handles:
+/// comma-separated ids (UTF-8, e.g. `en,ru`); empty restores the default
+/// (built-in ITU Latin + English). Returns 0, or -1 if an id is not loaded.
+/// # Safety
+/// `ptr` points to `n` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_set_packs(ptr: *const u8, n: usize) -> i32 {
+    let s = if ptr.is_null() { "" } else { std::str::from_utf8(std::slice::from_raw_parts(ptr, n)).unwrap_or("") };
+    let ids: Vec<&str> = s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect();
+    match ActivePacks::from_ids(&ids) {
+        Ok(a) => {
+            PACKS.with(|p| *p.borrow_mut() = a);
+            0
+        }
+        Err(_) => -1,
+    }
 }
 
 fn set_out(s: String) -> usize {
@@ -45,7 +107,7 @@ pub unsafe extern "C" fn md_free(ptr: *mut f32, n: usize) {
 
 #[no_mangle]
 pub extern "C" fn md_new(sr: u32) -> *mut Handle {
-    Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, StreamConfig::default()), out: String::new() }))
+    Box::into_raw(Box::new(Handle { dec: StreamDecoder::new(sr, stream_config()), out: String::new() }))
 }
 
 /// A stream decoder fixed to one carrier (band view, one per station).
@@ -54,7 +116,7 @@ pub extern "C" fn md_new(sr: u32) -> *mut Handle {
 /// `history_s / hop_s`, so a band view with many channels shortens them.
 #[no_mangle]
 pub extern "C" fn md_new_pinned(sr: u32, freq_hz: f32, hop_s: f32, history_s: f32) -> *mut Handle {
-    let mut cfg = StreamConfig::default();
+    let mut cfg = stream_config();
     if hop_s > 0.0 {
         cfg.analysis_hop_s = hop_s as f64;
     }
@@ -117,7 +179,7 @@ pub unsafe extern "C" fn md_out_ptr(h: *const Handle) -> *const u8 {
 #[no_mangle]
 pub unsafe extern "C" fn md_decode(ptr: *const f32, n: usize, sr: u32) -> usize {
     let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
-    let r = decode_pcm(&Pcm { sr, samples }, &DecoderConfig::default());
+    let r = decode_pcm(&Pcm { sr, samples }, &decoder_config());
     set_out(serde_json::to_string(&r).unwrap_or_default())
 }
 
