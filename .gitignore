@@ -14,6 +14,7 @@ __pycache__/
 
 # WebAssembly copies made by scripts/build-wasm.sh and build-bindings.sh
 /web/*/morse.wasm
+/docs/design/morse.wasm
 /bindings/wasm/morse.wasm
 /web/live/test/*.png
 /web/live/test/*.webm

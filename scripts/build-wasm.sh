@@ -1,9 +1,10 @@
 #!/bin/sh
 # Build the decoder for WebAssembly (C ABI, no wasm-bindgen) and copy it to
-# every web page that loads it: web/light, web/live, web/band-live and
-# web/playground (morse.wasm next to each page; git-ignored).
+# every page that loads it: web/light, web/live, web/band-live,
+# web/playground and the Try-it panel of docs/design (morse.wasm next to
+# each page; git-ignored).
 #
-#   scripts/build-wasm.sh          release build -> web/*/morse.wasm
+#   scripts/build-wasm.sh          release build -> web/*/morse.wasm, docs/design/morse.wasm
 #   scripts/build-wasm.sh --lite   also the size-optimised lite build ->
 #                                  bindings/wasm/morse.wasm
 #
@@ -26,10 +27,10 @@ done
 
 "$CARGO" build --release --target $T -p morse-wasm
 W=target/$T/release/morse_wasm.wasm
-for d in web/light web/live web/band-live web/playground; do
+for d in web/light web/live web/band-live web/playground docs/design; do
   cp "$W" "$d/morse.wasm"
 done
-echo "release: $(wc -c < "$W" | tr -d ' ') bytes -> web/{light,live,band-live,playground}/morse.wasm"
+echo "release: $(wc -c < "$W" | tr -d ' ') bytes -> web/{light,live,band-live,playground}/morse.wasm, docs/design/morse.wasm"
 
 if [ $LITE = 1 ]; then
   "$CARGO" build --profile lite --target $T -p morse-wasm
