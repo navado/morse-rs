@@ -9,7 +9,7 @@ homepage.workspace = true
 authors.workspace = true
 keywords = ["morse", "cw", "uniffi", "swift", "kotlin"]
 categories = ["api-bindings"]
-rust-version = "1.85"
+rust-version.workspace = true
 publish = false
 
 [lib]

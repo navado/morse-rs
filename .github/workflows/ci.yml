@@ -35,6 +35,15 @@ jobs:
       - name: THIRD_PARTY.md is up to date and every licence is allowed
         run: python3 scripts/third-party.py --check
 
+  msrv:
+    name: minimum Rust version (1.88)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

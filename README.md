@@ -62,7 +62,7 @@ synthetic or loopback input.
 
 ### Install
 
-From source (Rust 1.80 or newer; the Python and UniFFI bindings need 1.85):
+From source (Rust 1.88 or newer):
 
 ```sh
 git clone https://github.com/OWNER/morse-rs && cd morse-rs
