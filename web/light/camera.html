@@ -123,10 +123,17 @@
   var ready = fetch("morse.wasm").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
     .then(function (b) { return WebAssembly.instantiate(b, {}); })
     .then(function (m) { W = m.instance.exports; resetDecoder(); $("wasmStat").textContent = "decoder ready"; })
-    .catch(function (e) { $("wasmStat").innerHTML = '<span class="bad">decoder failed to load: ' + e.message + "</span>"; });
+    .catch(function (e) { $("wasmStat").innerHTML = '<span class="bad">decoder failed to load: ' + h(e.message) + "</span>"; });
 
   // host side of the event contract
   var finalText = "", finalTimes = [], curT = 0, shown = new Map(), lastWpm = null, lastStatus = null;
+  // only the last MAX_FINAL letters are kept (an all-day session would grow
+  // without bound); runs are scored from the letters of their own time span
+  var MAX_FINAL = 20000;
+  function trimFinal() {
+    var d = finalText.length - MAX_FINAL;
+    if (d > 0) { finalText = finalText.slice(d); finalTimes = finalTimes.slice(d); }
+  }
   function apply(evs) {
     for (var i = 0; i < evs.length; i++) {
       var e = evs[i];
@@ -134,6 +141,7 @@
       else if (e.kind === "final") { shown.delete(e.seg); finalText += e.text; for (var c = 0; c < e.text.length; c++) finalTimes.push(curT); }
       else if (e.kind === "meta") { if (e.wpm != null) lastWpm = e.wpm; lastStatus = e.status; }
     }
+    trimFinal();
   }
   function partText() { var s = ""; shown.forEach(function (v) { s += v; }); return s; }
   function resetDecoder() {
@@ -154,7 +162,7 @@
     var k = snapshotText();
     if (k.text && !/\s$/.test(k.text)) { k.text += " "; k.times.push(curT); }
     resetDecoder();
-    finalText = k.text; finalTimes = k.times;
+    finalText = k.text; finalTimes = k.times; trimFinal();
   }
   // Text so far with the signal time of every character (partials: now).
   function snapshotText() {
@@ -187,7 +195,7 @@
     // a space only where the cut is at a word boundary of A (a cut inside a
     // word of A continues that word)
     if ((c === n || /\s/.test(A.text[c])) && keep && !/\s$/.test(keep) && m && !/^\s/.test(B)) { keep += " "; kt.push(markStart); }
-    finalText = keep + finalText; finalTimes = kt.concat(finalTimes);
+    finalText = keep + finalText; finalTimes = kt.concat(finalTimes); trimFinal();
   }
   function pushPcm(x) {
     if (!W || !H || !x.length) return;
@@ -333,7 +341,7 @@
       loop();
       $("relock").disabled = false;
       lockCamera();
-    }).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.name + " " + e.message + "</span>"; });
+    }).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + h(e.name + " " + e.message) + "</span>"; });
   }
   // ---------- camera control ----------
   // Automatic exposure, gain, focus and white balance follow the flashing light
@@ -728,7 +736,7 @@
   }
 
   // ---------- controls ----------
-  $("open").onclick = function () { ready.then(openCam).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + e.message + "</span>"; }); };
+  $("open").onclick = function () { ready.then(openCam).catch(function (e) { $("stat").innerHTML = '<span class="bad">camera failed: ' + h(e.message) + "</span>"; }); };
   $("find").onclick = function () { if (keyerReady()) calibrate(); else findLight(); };
   $("clear").onclick = function () { resetDecoder(); render(true); };
   // new levels from here on; the text so far stays
@@ -746,6 +754,7 @@
   var qs = new URLSearchParams(location.search), sid = qs.get("s");
   function h(x) { return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   if (!sid || !/^[A-Za-z0-9_-]{1,32}$/.test(sid)) { sid = MorseLink.newId(); qs.set("s", sid); history.replaceState(null, "", location.pathname + "?" + qs.toString()); }
+  var MAX_RUNS = 50;
   var link = MorseLink("rx", sid), keyer = null, runs = Object.create(null), busyRun = null, busyUntil = 0, phoneUrlOk = true, lastNK = 0;
   var lastTsSource = "–"; // which frame time loop() got: captureTime, expectedDisplayTime, rVFC now or rAF
   var calLag = null;      // camera delay found by the last calibration, ms
@@ -834,6 +843,12 @@
   function startRun(m) {
     var key = runKey(m);
     if (runs[key]) return; // the same plan again (a retried post)
+    // keep the last MAX_RUNS runs, finished ones go first
+    var keys = Object.keys(runs);
+    while (keys.length >= MAX_RUNS) {
+      var old = keys.filter(function (k) { return runs[k].end; })[0] || keys[0];
+      delete runs[old]; keys.splice(keys.indexOf(old), 1);
+    }
     var dur = num(m.dur_s) != null ? Math.min(Math.max(m.dur_s, 0), 7200) : 60;
     var lead = num(m.t0) != null && num(m.ts) != null ? Math.min(Math.max(m.t0 - m.ts, 0), 10000) : 1000;
     // spans: [start_s, dur_s] or [start_s, dur_s, letter index in text]
@@ -854,8 +869,9 @@
   function addEdges(r, m) {
     // a retried post can deliver a batch twice; seq numbers also show lost batches
     if (num(m.seq) != null) { if (r.seqs[m.seq]) return; r.seqs[m.seq] = true; }
+    var cap = 2 * r.spans.length + 64; // two edges per mark, plus the closing one
     m.list.forEach(function (e) {
-      if (!e || typeof e !== "object" || num(e.plan) == null) return;
+      if (!e || typeof e !== "object" || num(e.plan) == null || r.edges.length >= cap) return;
       r.edges.push({ on: e.on === true, plan: e.plan, cmd: num(e.cmd), issue: num(e.issue), done: num(e.done), skipped: e.skipped === true, failed: e.failed === true });
     });
     if (!r.cal) maybeAutoFind(r);
@@ -1052,7 +1068,9 @@
       r.plan.mode === "torch" ? ms(med(cmdL)) + " ms" : "–", (num(r.plan.wpm) ? r.plan.wpm.toFixed(0) : "–") + " → " + (lastWpm ? lastWpm.toFixed(0) : "–"),
       lastTsSource, notes.join(", ")];
     cells.forEach(function (c, k) { var td = document.createElement("td"); td.textContent = c; if (k >= 3 && k < 12) td.className = "n"; if (k === 13 && (isLate || (pm != null && pm > 10))) td.className = "warn"; row.appendChild(td); });
-    $("lkRuns").tBodies[0].prepend(row);
+    var tb = $("lkRuns").tBodies[0];
+    tb.prepend(row);
+    while (tb.rows.length > MAX_RUNS) tb.deleteRow(-1);
     var sum = (r.cal ? "Calibration" : "Run") + ": edges seen " + seen + "/" + ed.length + (cer != null ? ", CER " + (100 * cer).toFixed(1) + "%" : "") +
       ", phone-report → camera delay on " + ms(med(on)) + " ms, off " + ms(med(offL)) + " ms" + (pm != null ? " (clock ±" + pm.toFixed(pm < 10 ? 1 : 0) + " ms)" : "") +
       (dec && !r.cal ? ', decoded "' + dec + '"' : "") + (notes.length ? ". " + notes.join(", ") : "");

@@ -123,7 +123,7 @@ SOS SOS</textarea>
       }
       $("torchTest").disabled = !caps.torch; $("run").disabled = false;
       showStat(); $("roi").hidden = false; placeRoi(); watchFrames();
-    }).catch(function (e) { $("camStat").innerHTML = '<span class="bad">camera failed: ' + e.name + " " + e.message + "</span>"; });
+    }).catch(function (e) { var b = document.createElement("span"); b.className = "bad"; b.textContent = "camera failed: " + e.name + " " + e.message; $("camStat").replaceChildren(b); });
   }
   function showStat() {
     var s = track.getSettings();
