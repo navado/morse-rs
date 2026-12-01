@@ -10,7 +10,7 @@
 //! `COLD_LATENCY_S`. Same rule as `morse-decoder/tests/stream_latency.rs`.
 use std::path::{Path, PathBuf};
 
-use morse_core::{encode, timeline, EncodeOpts, KeySpan, TimingParams};
+use morse_core::{encode, encode_with, timeline, CodeTable, EncodeOpts, KeySpan, TimingParams};
 use morse_synth::{render_audio, write_wav, ChannelParams, ToneParams};
 
 const TEXT: &str = "PARIS CQ DE W1ABC K";
@@ -29,6 +29,20 @@ fn gap_ends(spans: &[KeySpan], dit: f64) -> Vec<f64> {
         }
     }
     out
+}
+
+/// Russian sample text for the pack tests (decode after loading `ru`).
+pub const RU_TEXT: &str = "МЫ ВЫШЛИ ИЗ ДОМА РАНО УТРОМ И ПОШЛИ К РЕКЕ";
+
+/// Clean 700 Hz keying of `text` in code table `table` (e.g.
+/// `"cyrillic-ru"`) at `wpm`, mono at `sr` Hz, with 0.5 s lead and tail.
+pub fn render_text(text: &str, table: &str, wpm: f32, sr: u32) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
+    let t = CodeTable::builtin(table).ok_or_else(|| format!("no code table {table}"))?;
+    let spans = timeline(&encode_with(text, &t, None, false)?, &TimingParams { wpm, ..Default::default() })?;
+    let tone = ToneParams { freq_hz: 700.0, ..Default::default() };
+    let mut x = render_audio(&spans, &tone, &ChannelParams::default(), sr, LEAD_S)?;
+    x.extend(std::iter::repeat_n(0.0, sr as usize / 2));
+    Ok(x)
 }
 
 /// Letters whose gap closes after this stream time count as warm, s.

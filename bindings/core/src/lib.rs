@@ -13,16 +13,30 @@
 //! - an unknown key is an error (typos do not pass silently).
 //!
 //! Batch decoding accepts the same object and ignores the stream-only keys.
+//!
+//! Every numeric setting is range-checked (`StreamConfig::validate`), the
+//! sample rate must be within `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`
+//! (1000..=384000 Hz) and `pin_hz` / a prior `carrier_hz` must lie between
+//! 0 and the Nyquist frequency: out-of-range values are errors, never hangs
+//! or panics.
+//!
+//! Language packs other than the built-in `en` are not compiled into the
+//! bindings: the host loads `.mpk` files (the repository's `packs/`) with
+//! `load_pack`, then names their ids in `packs`.
 
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-use morse_decoder::{decode_file, decode_pcm, decode_pcm_with_priors, now_unix_ms, Pcm, SnapshotOptions, DEFAULT_HALF_LIFE_S};
-pub use morse_decoder::{DecodeResult, DecoderConfig, Priors, SessionState, StreamConfig, StreamDecoder, StreamEvent};
+use morse_decoder::{check_carrier, check_sample_rate, decode_file, decode_pcm, decode_pcm_with_priors, now_unix_ms, DecodeError, Pack, Pcm, SnapshotOptions, DEFAULT_HALF_LIFE_S};
+pub use morse_decoder::{DecodeResult, DecoderConfig, Priors, SessionState, StreamConfig, StreamDecoder, StreamEvent, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 use serde_json::{Map, Value};
 
 /// Version of the bindings (the workspace version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Version of the binary interfaces (C ABI, legacy WASM exports). Bumped
+/// when a function changes its signature or meaning; additions keep it.
+pub const ABI_VERSION: u32 = 1;
 
 /// Errors are plain strings: every host turns them into its own exception.
 pub type Error = String;
@@ -77,7 +91,7 @@ pub fn stream_options(json: Option<&str>) -> Result<StreamOptions, Error> {
         if k == PIN_KEY {
             pin_hz = match v {
                 Value::Null => None,
-                v => Some(v.as_f64().ok_or("`pin_hz` must be a number")? as f32),
+                v => Some(v.as_f64().filter(|f| f.is_finite()).ok_or("`pin_hz` must be a finite number")? as f32),
             };
             continue;
         }
@@ -90,7 +104,8 @@ pub fn stream_options(json: Option<&str>) -> Result<StreamOptions, Error> {
             *target = v;
         }
     }
-    let cfg = serde_json::from_value(stream).map_err(|e| format!("invalid config: {e}"))?;
+    let cfg: StreamConfig = serde_json::from_value(stream).map_err(|e| format!("invalid config: {e}"))?;
+    cfg.validate().map_err(|e| format!("invalid config: {e}"))?;
     Ok(StreamOptions { cfg, pin_hz })
 }
 
@@ -105,12 +120,44 @@ pub fn default_config_json() -> String {
     to_json(&StreamConfig::default())
 }
 
+/// `Err` unless `sr` is a supported sample rate (1000..=384000 Hz).
+pub fn check_rate(sr: u32) -> Result<(), Error> {
+    check_sample_rate(sr)
+}
+
+/// Parse a stream configuration for `sr` Hz: also checks the rate and `pin_hz`.
+fn stream_options_for(sr: u32, json: Option<&str>) -> Result<StreamOptions, Error> {
+    check_rate(sr)?;
+    let o = stream_options(json)?;
+    if let Some(f) = o.pin_hz {
+        check_carrier(PIN_KEY, f, sr)?;
+    }
+    Ok(o)
+}
+
+/// Range checks of manual priors at `sr` Hz.
+fn check_priors(p: &Priors, sr: Option<u32>) -> Result<(), Error> {
+    if let Some(w) = p.wpm {
+        if !(w.is_finite() && (1.0..=300.0).contains(&w)) {
+            return Err(format!("invalid priors: `wpm` = {w} is out of range (1..=300)"));
+        }
+    }
+    if let Some(f) = p.carrier_hz {
+        match sr {
+            Some(sr) => check_carrier("carrier_hz", f, sr).map_err(|e| format!("invalid priors: {e}"))?,
+            None if !(f.is_finite() && f > 0.0) => return Err(format!("invalid priors: `carrier_hz` = {f} must be a positive number")),
+            None => {}
+        }
+    }
+    if !(0.0..=1.0).contains(&p.weight) {
+        return Err(format!("invalid priors: `weight` = {} is out of range (0..=1)", p.weight));
+    }
+    Ok(())
+}
+
 /// A stream decoder for `sr` Hz from a configuration object.
 pub fn new_stream(sr: u32, json: Option<&str>) -> Result<StreamDecoder, Error> {
-    if sr == 0 {
-        return Err("sample rate must be positive".into());
-    }
-    let o = stream_options(json)?;
+    let o = stream_options_for(sr, json)?;
     Ok(match o.pin_hz {
         Some(f) => StreamDecoder::pinned(sr, o.cfg, f),
         None => StreamDecoder::new(sr, o.cfg),
@@ -119,17 +166,87 @@ pub fn new_stream(sr: u32, json: Option<&str>) -> Result<StreamDecoder, Error> {
 
 /// Batch-decode mono PCM.
 pub fn decode_samples(samples: Vec<f32>, sr: u32, json: Option<&str>) -> Result<DecodeResult, Error> {
-    if sr == 0 {
-        return Err("sample rate must be positive".into());
-    }
+    check_rate(sr)?;
     let cfg = decoder_config(json)?;
     Ok(decode_pcm(&Pcm { sr, samples }, &cfg))
 }
 
+/// Why `decode_path_detailed` failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathError {
+    /// Invalid configuration.
+    Config(Error),
+    /// The file could not be read (missing, permissions, a directory).
+    Io(Error),
+    /// The file was read but is not audio this library decodes.
+    Decode(Error),
+}
+
+impl std::fmt::Display for PathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PathError::Config(m) | PathError::Io(m) | PathError::Decode(m) => f.write_str(m),
+        }
+    }
+}
+
 /// Batch-decode an audio file (WAV).
 pub fn decode_path(path: &str, json: Option<&str>) -> Result<DecodeResult, Error> {
-    let cfg = decoder_config(json)?;
-    decode_file(std::path::Path::new(path), &cfg).map_err(|e| format!("{path}: {e}"))
+    decode_path_detailed(path, json).map_err(|e| e.to_string())
+}
+
+/// `decode_path` with the kind of failure, for hosts that map them to
+/// different exceptions.
+pub fn decode_path_detailed(path: &str, json: Option<&str>) -> Result<DecodeResult, PathError> {
+    let cfg = decoder_config(json).map_err(PathError::Config)?;
+    decode_file(std::path::Path::new(path), &cfg).map_err(|e| {
+        let msg = format!("{path}: {e}");
+        match e {
+            DecodeError::Io(_) | DecodeError::Wav(morse_decoder::HoundError::IoError(_)) => PathError::Io(msg),
+            _ => PathError::Decode(msg),
+        }
+    })
+}
+
+// ------------------------------------------------------------ language packs
+
+/// A loaded language pack.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PackInfo {
+    /// Id to name in `packs` (e.g. `"ru"`).
+    pub id: String,
+    pub name: String,
+    /// BCP 47 language tag.
+    pub lang: String,
+    /// Code table id, e.g. `"cyrillic-ru"`.
+    pub table: String,
+}
+
+impl PackInfo {
+    fn of(p: &Pack) -> Self {
+        Self { id: p.id.clone(), name: p.name.clone(), lang: p.lang.clone(), table: p.table.id.clone() }
+    }
+}
+
+/// Load a language pack (`.mpk` bytes, e.g. a file from `packs/`) so its
+/// id can be named in `packs`. Loading the same pack again is free; a
+/// different pack with the same id replaces it for later decoders.
+pub fn load_pack(bytes: &[u8]) -> Result<PackInfo, Error> {
+    let p = Pack::from_bytes(bytes).map_err(|e| format!("invalid pack: {e}"))?;
+    let info = PackInfo::of(&p);
+    morse_decoder::try_register_pack(p).map_err(|e| e.to_string())?;
+    Ok(info)
+}
+
+/// `load_pack` from a file.
+pub fn load_pack_file(path: &str) -> Result<PackInfo, Error> {
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    load_pack(&b).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Every loaded pack (the built-in `en` first).
+pub fn loaded_packs() -> Vec<PackInfo> {
+    morse_decoder::registered_packs().into_iter().map(PackInfo::of).collect()
 }
 
 // ------------------------------------------------------------ session state
@@ -146,16 +263,15 @@ pub fn priors_from_json(json: Option<&str>) -> Result<Priors, Error> {
     }
     let p: Priors = serde_json::from_value(Value::Object(m)).map_err(|e| format!("invalid priors: {e}"))?;
     p.pack_ids()?;
+    check_priors(&p, None)?;
     Ok(p)
 }
 
 /// A stream decoder starting from manual priors (see `priors_from_json`).
 pub fn new_stream_with_priors(sr: u32, config: Option<&str>, priors: Option<&str>) -> Result<StreamDecoder, Error> {
-    if sr == 0 {
-        return Err("sample rate must be positive".into());
-    }
-    let o = stream_options(config)?;
+    let o = stream_options_for(sr, config)?;
     let p = priors_from_json(priors)?;
+    check_priors(&p, Some(sr))?;
     Ok(match o.pin_hz {
         Some(f) => StreamDecoder::pinned_with_priors(sr, o.cfg, f, &p),
         None => StreamDecoder::with_priors(sr, o.cfg, &p),
@@ -177,10 +293,7 @@ pub fn resume_stream(sr: u32, config: Option<&str>, snapshot: &str, half_life_s:
 /// `resume_stream` with the time since the snapshot given by the host
 /// (`None`: by the wall clock; hosts without one, such as WebAssembly, pass it).
 pub fn resume_stream_at(sr: u32, config: Option<&str>, snapshot: &str, elapsed_s: Option<f64>, half_life_s: Option<f64>) -> Result<StreamDecoder, Error> {
-    if sr == 0 {
-        return Err("sample rate must be positive".into());
-    }
-    let o = stream_options(config)?;
+    let o = stream_options_for(sr, config)?;
     let s = session_from_json(snapshot)?;
     let hl = half_life_s.unwrap_or(DEFAULT_HALF_LIFE_S);
     let el = elapsed_s.or_else(|| s.elapsed_s(now_unix_ms())).unwrap_or(0.0);
@@ -205,11 +318,10 @@ pub fn snapshot_json_at(dec: &StreamDecoder, text_context: bool, now_unix_ms: Op
 
 /// Batch-decode mono PCM with manual priors.
 pub fn decode_samples_with_priors(samples: Vec<f32>, sr: u32, config: Option<&str>, priors: Option<&str>) -> Result<DecodeResult, Error> {
-    if sr == 0 {
-        return Err("sample rate must be positive".into());
-    }
+    check_rate(sr)?;
     let cfg = decoder_config(config)?;
     let p = priors_from_json(priors)?;
+    check_priors(&p, Some(sr))?;
     Ok(decode_pcm_with_priors(&Pcm { sr, samples }, &cfg, &p))
 }
 
@@ -224,6 +336,14 @@ pub fn priors_from_snapshot(snapshot: &str, elapsed_s: Option<f64>, half_life_s:
 /// Any serialisable value as JSON (results, events).
 pub fn to_json<T: serde::Serialize + ?Sized>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|e| format!("{{\"error\":{}}}", Value::String(e.to_string())))
+}
+
+/// Read a little-endian signed 16-bit byte buffer, scaled to [-1, 1).
+pub fn f32_from_i16_le_bytes(b: &[u8]) -> Result<Vec<f32>, Error> {
+    if !b.len().is_multiple_of(2) {
+        return Err(format!("sample buffer of {} bytes is not a whole number of int16", b.len()));
+    }
+    Ok(b.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c) as f32 / 32768.0).collect())
 }
 
 /// Read a little-endian f32 byte buffer (hosts that pass raw bytes).
@@ -266,6 +386,62 @@ mod tests {
         assert!(stream_options(Some("{")).is_err());
         assert!(new_stream(0, None).is_err());
         assert!(f32_from_le_bytes(&[0, 0, 0]).is_err());
+        assert!(f32_from_i16_le_bytes(&[0, 0, 0]).is_err());
+        assert_eq!(f32_from_i16_le_bytes(&[0, 0x80, 0, 0x40]).unwrap(), [-1.0, 0.5]);
+    }
+
+    #[test]
+    fn ranges_are_checked() {
+        for sr in [0, 1, 100, 999, 384_001, u32::MAX] {
+            assert!(new_stream(sr, None).err().unwrap().contains("sample rate"), "{sr}");
+            assert!(decode_samples(vec![0.0; 100], sr, None).is_err(), "{sr}");
+            assert!(new_stream_with_priors(sr, None, None).is_err());
+            assert!(decode_samples_with_priors(vec![], sr, None, None).is_err());
+        }
+        assert!(new_stream(1000, None).is_ok() && new_stream(384_000, None).is_ok());
+        for cfg in [
+            r#"{"analysis_hop_s":0}"#,
+            r#"{"analysis_hop_s":-1}"#,
+            r#"{"analysis_hop_s":1e-12}"#,
+            r#"{"history_s":1e300}"#,
+            r#"{"smooth_stages":1000000000}"#,
+            r#"{"refine_passes":1000000000000}"#,
+            r#"{"beam":0}"#,
+            r#"{"first_pass_smooth_s":[0,0,0,0]}"#,
+        ] {
+            let e = stream_options(Some(cfg)).unwrap_err();
+            assert!(e.contains("out of range"), "{cfg}: {e}");
+            assert!(decoder_config(Some(cfg)).is_err(), "{cfg}");
+        }
+        for pin in ["0", "-700", "4000", "1e30"] {
+            let e = new_stream(8000, Some(&format!(r#"{{"pin_hz":{pin}}}"#))).err().unwrap();
+            assert!(e.contains("pin_hz"), "{e}");
+        }
+        assert!(new_stream(8000, Some(r#"{"pin_hz":700}"#)).is_ok());
+        for p in [r#"{"carrier_hz":0}"#, r#"{"carrier_hz":-5}"#, r#"{"carrier_hz":5000}"#, r#"{"wpm":1e30}"#, r#"{"weight":-1}"#] {
+            assert!(new_stream_with_priors(8000, None, Some(p)).err().unwrap().contains("priors"), "{p}");
+            assert!(decode_samples_with_priors(vec![], 8000, None, Some(p)).is_err(), "{p}");
+        }
+    }
+
+    #[test]
+    fn packs_load_and_decode() {
+        let ru = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packs/ru.mpk")).unwrap();
+        let info = load_pack(&ru).unwrap();
+        assert_eq!((info.id.as_str(), info.lang.as_str()), ("ru", "ru"));
+        assert_eq!(load_pack(&ru).unwrap(), info);
+        assert!(loaded_packs().iter().any(|p| p.id == "ru"));
+        assert!(loaded_packs()[0].id == "en");
+        assert!(load_pack(b"MPK1\x01\x00").unwrap_err().contains("invalid pack"));
+        assert!(load_pack_file("/nonexistent.mpk").is_err());
+        assert!(decoder_config(Some(r#"{"packs":["en","ru"]}"#)).is_ok());
+    }
+
+    #[test]
+    fn file_errors_have_a_kind() {
+        assert!(matches!(decode_path_detailed("/nonexistent.wav", None), Err(PathError::Io(_))));
+        assert!(matches!(decode_path_detailed(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"), None), Err(PathError::Decode(_))));
+        assert!(matches!(decode_path_detailed("/nonexistent.wav", Some(r#"{"x":1}"#)), Err(PathError::Config(_))));
     }
 
     #[test]
