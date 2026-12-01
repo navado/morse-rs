@@ -8,3 +8,6 @@
 /.playwright-mcp/
 /tools/band-live/morse.wasm
 /tools/light/morse.wasm
+/bindings/wasm/morse.wasm
+/bindings/uniffi/out/
+__pycache__/

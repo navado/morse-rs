@@ -1,0 +1,29 @@
+[package]
+name = "morse-uniffi"
+description = "UniFFI bindings (Swift, Kotlin, Python) of the Morse decoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+publish = false
+
+[lib]
+name = "morse_uniffi"
+# staticlib for iOS (xcframework), cdylib for Android (jniLibs) and Python.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+# The binding generator (`cargo run -p morse-uniffi --features cli --bin uniffi-bindgen`).
+cli = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[dependencies]
+morse-bind.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
+serde.workspace = true

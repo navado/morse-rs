@@ -188,6 +188,92 @@ pub extern "C" fn md_global_ptr() -> *const u8 {
     OUT.with(|o| o.borrow().as_ptr())
 }
 
+// ---- Config-aware API (M8, used by bindings/wasm). Additive: the exports
+// above keep their signatures for tools/light and tools/band-live.
+
+/// Length of the global output (`md_global_ptr`).
+#[no_mangle]
+pub extern "C" fn md_global_len() -> usize {
+    OUT.with(|o| o.borrow().len())
+}
+
+/// Library version into the global output; returns its length.
+#[no_mangle]
+pub extern "C" fn md_version() -> usize {
+    set_out(morse_bind::VERSION.to_string())
+}
+
+/// Default configuration JSON into the global output; returns its length.
+#[no_mangle]
+pub extern "C" fn md_default_config() -> usize {
+    set_out(morse_bind::default_config_json())
+}
+
+/// Allocate `n` bytes (for config JSON). Free with `md_free_bytes(ptr, n)`.
+#[no_mangle]
+pub extern "C" fn md_alloc_bytes(n: usize) -> *mut u8 {
+    let mut v = vec![0u8; n];
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+/// `ptr` must come from `md_alloc_bytes(n)` with the same `n`.
+#[no_mangle]
+pub unsafe extern "C" fn md_free_bytes(ptr: *mut u8, n: usize) {
+    if !ptr.is_null() {
+        drop(Vec::from_raw_parts(ptr, n, n));
+    }
+}
+
+/// # Safety
+/// `ptr` is null (with `len == 0`) or points to `len` readable bytes.
+unsafe fn cfg_str<'a>(ptr: *const u8, len: usize) -> Result<Option<&'a str>, String> {
+    if ptr.is_null() || len == 0 {
+        return Ok(None);
+    }
+    std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).map(Some).map_err(|_| "config is not valid UTF-8".to_string())
+}
+
+/// Stream decoder from a JSON config (see `morse-bind`; `pin_hz` pins the
+/// carrier). Null on error, with the message in the global output.
+/// # Safety
+/// `cfg_ptr` is null or points to `cfg_len` bytes of UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn md_new_cfg(sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> *mut Handle {
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::new_stream(sr, c)) {
+        Ok(dec) => Box::into_raw(Box::new(Handle { dec, out: String::new() })),
+        Err(e) => {
+            set_out(e);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Batch decode with a JSON config. Returns the result's length (> 0) in the
+/// global output, or minus the length of an error message there.
+/// # Safety
+/// `ptr` points to `n` readable f32; `cfg_ptr` is null or `cfg_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_decode_cfg(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> isize {
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_samples(samples, sr, c)) {
+        Ok(r) => set_out(morse_bind::to_json(&r)) as isize,
+        Err(e) => -(set_out(e) as isize),
+    }
+}
+
+/// Current text (final + provisional) into the handle's output; its length.
+/// # Safety
+/// `h` from `md_new` / `md_new_cfg`.
+#[no_mangle]
+pub unsafe extern "C" fn md_text(h: *mut Handle) -> usize {
+    let Some(h) = h.as_mut() else { return 0 };
+    h.out = h.dec.text();
+    h.out.len()
+}
+
 /// Band scanner: a carrier search with forgetting, polled for every station.
 pub struct Scanner {
     search: CarrierSearch,
