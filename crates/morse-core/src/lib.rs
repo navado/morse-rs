@@ -11,3 +11,11 @@ pub use types::{CoreError, Element};
 
 mod timing;
 pub use timing::{dit_s, timeline, KeySpan, TimingParams, MAX_WPM, MIN_WPM};
+
+mod alphabet;
+mod american;
+pub mod hangul;
+mod tables;
+pub use alphabet::{encode_with, table_def, wabun_compose, CodeTable, Codebook, TableDef, TableKind, Unit, TABLES};
+pub use american::{american_code, american_timeline, AMERICAN, AMERICAN_UNITS};
+pub use tables::{WABUN_SHIFT_IN, WABUN_SHIFT_OUT};

@@ -30,6 +30,8 @@ pub enum CoreError {
     UnknownProsign(String),
     #[error("invalid timing: {0}")]
     InvalidTiming(String),
+    #[error("invalid table: {0}")]
+    InvalidTable(String),
     #[error("input text is empty")]
     Empty,
 }
