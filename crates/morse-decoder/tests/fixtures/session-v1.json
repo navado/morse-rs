@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "header": {
+    "core_version": "0.1.0",
+    "config_hash": "5d1c3a9e0b7f2468",
+    "created_unix_ms": 1796083200000,
+    "stream_time_s": 21.48,
+    "sample_rate": 8000
+  },
+  "channels": [
+    {
+      "front_end": "tone",
+      "carrier_hz": 702.5,
+      "roi": null,
+      "polarity": null,
+      "snr_db": 18.4,
+      "last_seen_s": 19.36,
+      "age_s": 2.12,
+      "confidence": 0.92,
+      "detector": {
+        "noise_floor": 0.0021,
+        "peak_level": 0.3102,
+        "soft": false,
+        "smooth_s": 0.0273,
+        "window_s": 0.0,
+        "p_key_down": null
+      },
+      "timing": {
+        "wpm": 22.1,
+        "dit_s": 0.0543,
+        "dah_ratio": 2.98,
+        "farnsworth": null,
+        "mark_means_s": [0.0543, 0.1618],
+        "space_means_s": [0.0551, 0.1642, 0.3811],
+        "mark_vars_s2": [0.000041, 0.000362],
+        "space_vars_s2": [0.000044, 0.000391, 0.002108],
+        "misfit": 0.021,
+        "marks": 212
+      }
+    }
+  ],
+  "alphabet": {
+    "active_packs": [],
+    "posterior": { "en": 0.99 },
+    "current": "en",
+    "wabun_shift": null
+  },
+  "text_context": "DE W1ABC K"
+}

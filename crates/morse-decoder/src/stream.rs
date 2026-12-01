@@ -16,8 +16,9 @@ use crate::frontend::{carrier_offset, envelope_bb_k, Baseband, Carrier, CarrierS
 use crate::detector::{event_evidence, soft_levels, soft_window_s, SoftLevels};
 use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{tokens, Token};
-use crate::pipeline::{analyse, evidence_for, non_morse_verdict, DetectorParams};
+use crate::pipeline::{analyse_with, evidence_for, non_morse_verdict, DetectorParams};
 use crate::prior::Prior;
+use crate::session::{config_hash, now_unix_ms, posterior, AlphabetBelief, ChannelBelief, DetectorBelief, FrontEnd, Priors, SessionHeader, SessionState, SnapshotOptions, TimingBelief, DEFAULT_HALF_LIFE_S, SESSION_VERSION, TEXT_CONTEXT_CHARS};
 use crate::timing::TimingEstimate;
 use crate::types::{DecoderConfig, Status};
 
@@ -35,6 +36,12 @@ const NON_MORSE_EVERY: u64 = 4;
 /// Sure marks the stream's non-Morse gate needs for a verdict.
 const STREAM_GATE_MARKS: usize = 40;
 const AGREE_HYPS: usize = 4;
+/// A speed prior is dropped when, on at least this many marks, the fit
+/// without it is better by this much mean misfit at a speed 15 % or more away.
+const MISMATCH_MARKS: usize = 8;
+const MISMATCH_MISFIT: f32 = 0.03;
+/// A carrier from the priors is kept at least this long after the lock, s.
+const PRIOR_JUDGE_S: f64 = 2.0;
 /// Only hypotheses within this many nats of the best must agree.
 const AGREE_NATS: f64 = 6.0;
 
@@ -109,6 +116,8 @@ pub struct StreamStats {
 struct Seg {
     id: u64,
     tok: Token,
+    /// Pack index of the token (into the active packs).
+    alpha: u8,
 }
 
 struct Locked {
@@ -131,6 +140,8 @@ struct Locked {
     morse_votes: u32,
     /// Another carrier may still take over (no final yet, young lock).
     switchable: bool,
+    /// Locked on the priors' carrier, not a search result.
+    prior_lock: bool,
     /// Current mixing frequency (follows drift) and when it last moved.
     freq: f32,
     retune_t: f64,
@@ -177,6 +188,14 @@ pub struct StreamDecoder {
     last_meta: Option<(Status, Option<f32>, Option<f32>)>,
     pending: Vec<StreamEvent>,
     sep_pending: bool,
+    // session state
+    /// Priors not yet used up (a switch or the end of a transmission drops them).
+    priors: Option<Priors>,
+    /// Beliefs of the last confident full analysis.
+    belief: Option<ChannelBelief>,
+    /// Final characters per active pack.
+    alpha_counts: Vec<f32>,
+    last_alpha: Option<u8>,
 }
 
 impl StreamDecoder {
@@ -200,6 +219,82 @@ impl StreamDecoder {
             last_meta: None,
             pending: Vec::new(),
             sep_pending: false,
+            priors: None,
+            belief: None,
+            alpha_counts: vec![0.0; cfg.decoder.packs.packs().len()],
+            last_alpha: None,
+        }
+    }
+
+    /// A decoder starting from `priors` (manual, or `Priors::from_session`).
+    /// A strong carrier prior locks at once (the decoder still moves to a
+    /// clearly stronger carrier elsewhere, and then forgets the priors); a
+    /// speed prior joins the timing fit until the model has its own marks;
+    /// alphabet priors set the packs when `cfg` has none. Packs that are not
+    /// loaded are skipped. Empty priors: the same as `new`.
+    pub fn with_priors(sr: u32, mut cfg: StreamConfig, priors: &Priors) -> Self {
+        if priors.is_empty() {
+            return Self::new(sr, cfg);
+        }
+        priors.apply_lenient(&mut cfg.decoder);
+        Self { priors: Some(priors.clone()), ..Self::new(sr, cfg) }
+    }
+
+    /// `pinned` with priors (the pinned carrier wins over a carrier prior).
+    pub fn pinned_with_priors(sr: u32, cfg: StreamConfig, freq_hz: f32, priors: &Priors) -> Self {
+        Self { pin: Some(freq_hz), ..Self::with_priors(sr, cfg, priors) }
+    }
+
+    /// Continue a session from a snapshot: its beliefs, weakened by the
+    /// time since it was taken (wall clock where available, half-life
+    /// `DEFAULT_HALF_LIFE_S`). Stream time and text start afresh.
+    pub fn resume(sr: u32, cfg: StreamConfig, state: &SessionState) -> Self {
+        Self::resume_with(sr, cfg, state, DEFAULT_HALF_LIFE_S, now_unix_ms())
+    }
+
+    /// `resume` with an explicit half-life and clock (`now_unix_ms: None`:
+    /// only the channel's age before the snapshot counts).
+    pub fn resume_with(sr: u32, cfg: StreamConfig, state: &SessionState, half_life_s: f64, now_unix_ms: Option<u64>) -> Self {
+        let elapsed = state.elapsed_s(now_unix_ms).unwrap_or(0.0);
+        Self::with_priors(sr, cfg, &Priors::from_session(state, elapsed, half_life_s))
+    }
+
+    /// What the decoder has learned so far (not the audio).
+    pub fn snapshot(&self) -> SessionState {
+        self.snapshot_with(SnapshotOptions::default())
+    }
+
+    pub fn snapshot_with(&self, opts: SnapshotOptions) -> SessionState {
+        let now = self.now();
+        let mut channels = vec![];
+        if let Some(b) = &self.belief {
+            channels.push(ChannelBelief { age_s: (now - b.last_seen_s).max(0.0), ..b.clone() });
+        } else if let Some(p) = self.priors.as_ref().filter(|p| p.carrier_hz.is_some() || p.wpm.is_some()) {
+            // nothing learned yet: pass the (unused) priors on
+            let timing = p.wpm.map(|w| {
+                let u = 1.2 / w as f64;
+                TimingBelief { wpm: w, dit_s: u, dah_ratio: 3.0, farnsworth: None, mark_means_s: [u, 3.0 * u], space_means_s: [u, 3.0 * u, 7.0 * u], mark_vars_s2: [0.0; 2], space_vars_s2: [0.0; 3], misfit: 0.0, marks: 0 }
+            });
+            channels.push(ChannelBelief { front_end: FrontEnd::Tone, carrier_hz: p.carrier_hz, roi: None, polarity: p.polarity, snr_db: None, last_seen_s: 0.0, age_s: now, confidence: p.weight, detector: DetectorBelief::default(), timing });
+        }
+        let packs = self.cfg.decoder.packs.packs();
+        let names: Vec<String> = packs.iter().map(|p| p.id.clone()).collect();
+        let alphabet = AlphabetBelief {
+            active_packs: self.cfg.decoder.packs.list().iter().map(|&i| crate::pack::pack(i).id.clone()).collect(),
+            posterior: posterior(&names, &self.alpha_counts),
+            current: self.last_alpha.and_then(|a| names.get(a as usize).cloned()),
+            wabun_shift: None,
+        };
+        let text_context = opts.text_context.then(|| {
+            let n = self.final_text.chars().count();
+            self.final_text.chars().skip(n.saturating_sub(TEXT_CONTEXT_CHARS)).collect::<String>()
+        });
+        SessionState {
+            version: SESSION_VERSION,
+            header: SessionHeader { core_version: env!("CARGO_PKG_VERSION").into(), config_hash: config_hash(&self.cfg.decoder), created_unix_ms: opts.now_unix_ms.or_else(now_unix_ms), stream_time_s: now, sample_rate: Some(self.sr) },
+            channels,
+            alphabet,
+            text_context: text_context.filter(|t| !t.is_empty()),
         }
     }
 
@@ -332,21 +427,42 @@ impl StreamDecoder {
         if (c.freq_hz - l.freq).abs() < crate::channels::MIN_CHANNEL_SPACING_HZ || c.peak_db < ours + SWITCH_DB {
             return false;
         }
+        // a carrier from the priors is kept while it carries a signal: the
+        // caller asked for that station, not the strongest one
+        // (judged once the spectrum holds a few seconds: the station may
+        // start later than the interference)
+        if l.prior_lock && (now - l.lock_t < PRIOR_JUDGE_S || ours >= c.threshold_db.min(0.5 * c.peak_db)) {
+            return false;
+        }
         for seg in self.shown.drain(..) {
             self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
         }
+        // another station: the priors (carrier, speed) were not about it
+        self.drop_channel_priors();
         self.locked = None;
         self.try_lock(true);
         self.locked.is_none()
     }
 
+    /// Forget the channel priors (carrier, speed); alphabet beliefs stay in
+    /// the configuration.
+    fn drop_channel_priors(&mut self) {
+        if let Some(p) = self.priors.as_mut() {
+            p.carrier_hz = None;
+            p.wpm = None;
+        }
+    }
+
     fn try_lock(&mut self, at_end: bool) {
-        if !at_end && (self.since_reset as f64) < self.cfg.min_acquire_s * self.sr as f64 {
+        // a fresh carrier prior locks at once: no acquisition wait
+        let prior_hz = if self.pin.is_none() { self.priors.as_ref().and_then(Priors::lock_hz) } else { None };
+        if !at_end && prior_hz.is_none() && (self.since_reset as f64) < self.cfg.min_acquire_s * self.sr as f64 {
             return;
         }
-        let found = match self.pin {
-            Some(f) => Some(Carrier { freq_hz: f, peak_db: f32::NAN, threshold_db: f32::NAN }),
-            None => self.search.current(self.cfg.decoder.min_peak_db).filter(|c| c.present()),
+        let min_peak = self.cfg.decoder.min_peak_db;
+        let found = match (self.pin, prior_hz) {
+            (Some(f), _) | (None, Some(f)) => Some(Carrier { freq_hz: f, peak_db: f32::NAN, threshold_db: f32::NAN }),
+            (None, None) => self.search.current(min_peak).filter(|c| c.present()).map(|c| self.priors.as_ref().and_then(|p| p.prefer_carrier(&self.search, min_peak, &c)).unwrap_or(c)),
         };
         let Some(c) = found else {
             return;
@@ -368,6 +484,7 @@ impl StreamDecoder {
             fulls: 0,
             freq: c.freq_hz,
             switchable: self.pin.is_none(),
+            prior_lock: self.pin.is_none() && prior_hz.is_some(),
             non_morse: None,
             morse_votes: 0,
             retune_t: self.now(),
@@ -384,13 +501,29 @@ impl StreamDecoder {
     fn full_analysis(&mut self, closed: bool) -> bool {
         let now = self.now();
         let cfg = self.cfg;
+        let speed = self.priors.as_ref().and_then(Priors::speed);
         let l = self.locked.as_mut().expect("locked");
         let warm = l.est.filter(|_| l.marks >= cfg.cold_marks && l.misfit <= cfg.decoder.max_misfit);
+        // a speed prior helps only until the model has marks of its own
+        let speed = speed.filter(|_| l.marks < cfg.cold_marks);
+        let analyse = |bb: &Baseband, c: &DecoderConfig, w: Option<TimingEstimate>, open: bool| analyse_with(bb, c, w, open, speed.as_ref());
         // evidence is computed per hop on the tail, not here
         let acfg = DecoderConfig { soft_flips: false, ..cfg.decoder };
         let Some(mut a) = analyse(&l.bb, &acfg, warm, !closed) else {
             return false;
         };
+        // a speed prior that no longer fits (the free fit is clearly better
+        // on enough marks) is dropped: the snapshot was about another speed
+        let mut drop_speed = false;
+        if speed.is_some() {
+            if let Some(f) = analyse_with(&l.bb, &acfg, warm, !closed, None) {
+                let marks = f.events.iter().filter(|e| e.on).count();
+                if marks >= MISMATCH_MARKS && f.misfit + MISMATCH_MISFIT < a.misfit && (f.est.dit_s / a.est.dit_s - 1.0).abs() > 0.15 {
+                    a = f;
+                    drop_speed = true;
+                }
+            }
+        }
         // a warm start can stay in a wrong speed (e.g. a noise reading at
         // 60 WPM): every few full analyses, and at the end, a cold search
         // runs too and the better timing fit wins
@@ -442,6 +575,7 @@ impl StreamDecoder {
             }
         }
         let model = DurationModel::fit(&a.events, &a.est);
+        let belief = confident.then(|| Self::belief_of(l, &a, &model, cfg));
         l.full = Some(Full { det: a.det, model, confident, levels: None });
         if cfg.decoder.soft_flips {
             Self::refresh_envelope(l);
@@ -449,7 +583,58 @@ impl StreamDecoder {
             let lv = soft_levels(&env, soft_window_s(Some(&a.est)));
             l.full.as_mut().expect("just set").levels = Some((lv, l.bb.start_s));
         }
+        if let Some(mut b) = belief {
+            // the same station as before: one noisy analysis does not undo
+            // what earlier ones established
+            if let Some(old) = &self.belief {
+                let same = |x: Option<f32>, y: Option<f32>, tol: f32| x.zip(y).is_some_and(|(x, y)| (x - y).abs() <= tol * y.abs().max(1.0));
+                let (ow, nw) = (old.timing.as_ref().map(|t| t.wpm), b.timing.as_ref().map(|t| t.wpm));
+                if same(b.carrier_hz, old.carrier_hz, 0.05) && same(nw, ow, 0.15) {
+                    b.confidence = b.confidence.max(old.confidence);
+                }
+            }
+            self.belief = Some(b);
+        }
+        if drop_speed {
+            if let Some(p) = self.priors.as_mut() {
+                p.wpm = None;
+            }
+        }
         true
+    }
+
+    /// Channel beliefs from a confident full analysis.
+    fn belief_of(l: &Locked, a: &crate::pipeline::Analysis, m: &DurationModel, cfg: StreamConfig) -> ChannelBelief {
+        let (dit, dah) = (m.marks[0].mean_s, m.marks[1].mean_s);
+        let fw = m.spaces[1].mean_s / (3.0 * dit).max(1e-6);
+        // full confidence up to half the misfit limit, none at the limit;
+        // fewer marks than a warm start needs scale it down
+        let mm = cfg.decoder.max_misfit.max(1e-3);
+        let conf = ((mm - a.misfit) / (0.5 * mm)).clamp(0.0, 1.0) * (l.marks as f32 / cfg.cold_marks.max(1) as f32).min(1.0);
+        let var = |c: &crate::lattice::DurClass, rel: f64| (rel * c.mean_s).powi(2);
+        ChannelBelief {
+            front_end: FrontEnd::Tone,
+            carrier_hz: Some(l.freq),
+            roi: None,
+            polarity: None,
+            snr_db: Some(l.carrier.peak_db).filter(|x| x.is_finite()),
+            last_seen_s: l.active_t,
+            age_s: 0.0,
+            confidence: conf,
+            detector: DetectorBelief { noise_floor: a.det.floor, peak_level: a.det.peak, soft: a.det.soft, smooth_s: a.det.smooth_s, window_s: a.det.window_s, p_key_down: None },
+            timing: Some(TimingBelief {
+                wpm: a.est.wpm,
+                dit_s: a.est.dit_s,
+                dah_ratio: dah / dit.max(1e-6),
+                farnsworth: (fw > 1.2).then_some(fw),
+                mark_means_s: [dit, dah],
+                space_means_s: [m.spaces[0].mean_s, m.spaces[1].mean_s, m.spaces[2].mean_s],
+                mark_vars_s2: [var(&m.marks[0], m.rel_mark), var(&m.marks[1], m.rel_mark)],
+                space_vars_s2: [var(&m.spaces[0], m.rel_space), var(&m.spaces[1], m.rel_space), var(&m.spaces[2], m.rel_space)],
+                misfit: a.misfit,
+                marks: l.marks,
+            }),
+        }
     }
 
     /// Bring the cached envelope up to date with the baseband (only the
@@ -520,20 +705,25 @@ impl StreamDecoder {
         // a mark cut by the start of the window is not a character
         let cut = events.first().filter(|e| e.on).map(|e| e.start_s);
         let keep = |t: &Token| 0.5 * (t.start_s + t.end_s) > final_t && cut.is_none_or(|c| (t.start_s - c).abs() > 1e-9);
+        let mut alphas: Vec<u8> = vec![];
         let hyps: Vec<Vec<Token>> = if cfg.decoder.lattice {
             let lc = cfg.decoder.lattice_config();
             let evidence = full.levels.as_ref().map(|(lv, lv_t0)| event_evidence(&events, &env, env_t0, lv, *lv_t0, full.det.smooth_s, FLIP_MAX_DITS * est.dit_s * 1.5));
             let nb = decode_lattice_soft(&events, evidence.as_deref(), &full.model, Prior::builtin(), lc, closed, AGREE_HYPS);
             let best = nb.first().map_or(0.0, |h| h.score);
+            if let Some(h) = nb.first() {
+                alphas = h.tokens.iter().zip(&h.alphas).filter(|(t, _)| keep(t)).map(|(_, &a)| a).collect();
+            }
             nb.into_iter().filter(|h| h.score >= best - AGREE_NATS).map(|h| h.tokens.into_iter().filter(keep).collect()).collect()
         } else {
             vec![tokens(&events, &est, closed).into_iter().filter(keep).collect()]
         };
         let fresh = hyps.first().cloned().unwrap_or_default();
+        alphas.resize(fresh.len(), 0);
         // leading tokens on which every close hypothesis agrees
         let same = |a: &Token, b: &Token| a.text == b.text && a.raw == b.raw && (a.start_s - b.start_s).abs() < 1e-6;
         let agree = if cfg.final_needs_agreement { hyps.iter().skip(1).map(|h| fresh.iter().zip(h).take_while(|(a, b)| same(a, b)).count()).min().unwrap_or(fresh.len()) } else { fresh.len() };
-        self.diff(fresh);
+        self.diff(fresh, &alphas);
         // nothing is final before the non-Morse gate has a verdict
         let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks && l.stable && (!cfg.decoder.non_morse_gate || l.non_morse == Some(false) && l.morse_votes >= 2 || l.non_morse.is_none() && now - l.lock_t >= 0.8 * cfg.history_s));
         // age finalises too, but not while the non-Morse gate has no verdict
@@ -542,13 +732,14 @@ impl StreamDecoder {
         self.finalise(closed, mature, now, agree, gated);
     }
 
-    fn diff(&mut self, fresh: Vec<Token>) {
+    fn diff(&mut self, fresh: Vec<Token>, alphas: &[u8]) {
         let common = self.shown.len().min(fresh.len());
-        for (seg, tok) in self.shown.iter_mut().zip(&fresh) {
+        for ((seg, tok), &a) in self.shown.iter_mut().zip(&fresh).zip(alphas) {
             if seg.tok.text != tok.text || seg.tok.raw != tok.raw {
                 self.pending.push(StreamEvent::Revise { seg: seg.id, text: tok.text.clone(), raw: tok.raw.clone() });
             }
             seg.tok = tok.clone();
+            seg.alpha = a;
         }
         for seg in self.shown.drain(common..) {
             self.pending.push(StreamEvent::Revise { seg: seg.id, text: String::new(), raw: String::new() });
@@ -563,11 +754,11 @@ impl StreamDecoder {
                 self.pending.push(StreamEvent::Final { seg: id, text: " ".into(), raw: " ".into() });
             }
         }
-        for tok in fresh.into_iter().skip(common) {
+        for (tok, &alpha) in fresh.into_iter().zip(alphas).skip(common) {
             let id = self.next_id;
             self.next_id += 1;
             self.pending.push(StreamEvent::Partial { seg: id, text: tok.text.clone(), raw: tok.raw.clone(), start_s: tok.start_s, end_s: tok.end_s });
-            self.shown.push(Seg { id, tok });
+            self.shown.push(Seg { id, tok, alpha });
         }
     }
 
@@ -596,6 +787,12 @@ impl StreamDecoder {
             }
         }
         for seg in self.shown.drain(..upto) {
+            if seg.tok.text.trim() != "" {
+                if let Some(c) = self.alpha_counts.get_mut(seg.alpha as usize) {
+                    *c += seg.tok.text.chars().count() as f32;
+                    self.last_alpha = Some(seg.alpha);
+                }
+            }
             self.final_t = seg.tok.end_s;
             self.final_text.push_str(&seg.tok.text);
             self.pending.push(StreamEvent::Final { seg: seg.id, text: seg.tok.text, raw: seg.tok.raw });
@@ -639,6 +836,15 @@ impl StreamDecoder {
     fn reset(&mut self, end_of_input: bool) {
         let keep_from = match self.locked.take() {
             Some(l) => {
+                if l.active_t > l.lock_t {
+                    // a transmission ended: the next one is learned fresh
+                    self.drop_channel_priors();
+                } else if l.prior_lock {
+                    // the priors' carrier stayed silent: search instead
+                    if let Some(p) = self.priors.as_mut() {
+                        p.carrier_hz = None;
+                    }
+                }
                 self.sep_pending = true;
                 self.meta(Status::NoSignal, None, None, None);
                 // 2 s margin: a new station may have started while the old
