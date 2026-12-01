@@ -117,9 +117,15 @@
       state: function () { return state; },
     };
   };
-  // Random session id for a new pairing.
+  // Random session id for a new pairing: 16 letters of 31, about 79 bits.
+  // Anyone who knows the id can join the session, so it must not be
+  // guessable. Bytes >= 248 are dropped so every letter is equally likely.
   window.MorseLink.newId = function () {
-    var a = new Uint8Array(6); crypto.getRandomValues(a);
-    return Array.prototype.map.call(a, function (b) { return "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]; }).join("");
+    var A = "abcdefghjkmnpqrstuvwxyz23456789", out = "", a = new Uint8Array(32);
+    while (out.length < 16) {
+      crypto.getRandomValues(a);
+      for (var i = 0; i < a.length && out.length < 16; i++) if (a[i] < 248) out += A[a[i] % 31];
+    }
+    return out;
   };
 })();

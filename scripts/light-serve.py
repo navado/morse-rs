@@ -16,6 +16,21 @@ can drive send.html (keyer) and measure it:
 
 Sessions live in memory only. Binds 127.0.0.1 so only this computer and
 `tailscale serve` (which proxies to it) can reach it.
+
+What goes through the relay: everything the pages post, which is the plan of
+every run (its text and key timing), the edge reports, the phone's browser
+user agent (first 120 characters) and the decoded result summaries. With
+`tailscale serve` that traffic also crosses the tailnet (inside its
+encryption). Nothing is written to disk.
+
+Checks on every request:
+  - Host must be 127.0.0.1:<port>, localhost:<port> or the Tailscale name
+    (plus any in LIGHT_ALLOWED_HOSTS, comma-separated host[:port]), so a
+    DNS-rebinding page cannot reach the relay under another name;
+  - an Origin header, when present, must be this server's own origin (POSTs
+    and the event stream; other API GETs too);
+  - limits: MAX_SUBS_PER_SESSION event streams per session, MAX_SUBS_TOTAL in
+    all, MAX_SESSIONS sessions; no directory listings.
 """
 import json
 import os
@@ -35,6 +50,9 @@ SID = re.compile(r"^/api/s/([A-Za-z0-9_-]{1,32})/(events|msg)$")
 lock = threading.Lock()
 sessions = {}  # sid -> list of Sub
 MAX_BODY = 4 * 1024 * 1024  # a long WAV's plan carries thousands of spans
+MAX_SUBS_PER_SESSION = 8   # a receiver, a phone, and room for reconnects
+MAX_SUBS_TOTAL = 64
+MAX_SESSIONS = 32
 MAX_QUEUED = 1000           # messages, per subscriber
 MAX_QUEUED_BYTES = 16 * 1024 * 1024
 PING_S = 5                  # keeps proxies from closing an idle stream
@@ -52,11 +70,15 @@ def tailscale_base():
 # Looked up in the background: `tailscale status` can take a second, and the
 # server should answer right away.
 PHONE_BASE = None
+_base_known = threading.Event()
 
 
 def _lookup_base():
     global PHONE_BASE
-    PHONE_BASE = tailscale_base()
+    try:
+        PHONE_BASE = tailscale_base()
+    finally:
+        _base_known.set()
 
 
 threading.Thread(target=_lookup_base, daemon=True).start()
@@ -131,13 +153,41 @@ def peers(sid):
     broadcast(sid, {"type": "peers", "roles": roles, "ts": now_ms()})
 
 
+PORT = 8081
+EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("LIGHT_ALLOWED_HOSTS", "").split(",") if h.strip()}
+
+
+def allowed_hosts():
+    hosts = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"} | EXTRA_HOSTS
+    if PHONE_BASE:
+        name = urlsplit(PHONE_BASE).netloc.lower()
+        # tailscale serve forwards the name the phone used, with or without
+        # the default https port
+        hosts |= {name, name + ":443"}
+    return hosts
+
+
+def host_ok(host):
+    """The Host header names this server. Anything else is a DNS-rebinding
+    attempt (a hostile name resolving to 127.0.0.1) or a misdirected
+    request."""
+    if not host:
+        return False
+    host = host.strip().lower()
+    if host in allowed_hosts():
+        return True
+    # the Tailscale name may still be being looked up (first second or so)
+    return not _base_known.is_set() and _base_known.wait(6) and host in allowed_hosts()
+
+
 def origin_ok(origin, host):
-    """Browsers send Origin on cross-site POSTs; scripts and same-origin
-    fetches may leave it out. Only this server's own pages may post."""
+    """Browsers send Origin on cross-site requests (POSTs, cross-origin
+    EventSource); same-origin GETs and scripts may leave it out. Only this
+    server's own pages may post or listen. host has passed host_ok."""
     if not origin:
         return True
     o = urlsplit(origin)
-    if host and o.netloc == host:
+    if host and o.netloc.lower() == host.strip().lower():
         return True
     return bool(PHONE_BASE) and origin.rstrip("/") == PHONE_BASE
 
@@ -164,7 +214,31 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def list_directory(self, path):  # serve index.html or nothing: no listings
+        self.send_error(404, "File not found")
+        return None
+
+    def _refuse(self):
+        """Host and Origin checks for every request; True if refused."""
+        host = self.headers.get("Host")
+        if not host_ok(host):
+            self.close_connection = True
+            self._json(421, {"error": "unknown host"})
+            return True
+        if self.path.startswith("/api/") and not origin_ok(self.headers.get("Origin"), host):
+            self.close_connection = True
+            self._json(403, {"error": "origin not allowed"})
+            return True
+        return False
+
+    def do_HEAD(self):
+        if self._refuse():
+            return
+        return super().do_HEAD()
+
     def do_GET(self):
+        if self._refuse():
+            return
         path = self.path.split("?", 1)[0]
         if path == "/api/time":
             return self._json(200, {"t": now_ms()})
@@ -181,8 +255,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(404, {"error": "not found"})
         # nothing is read from a refused request, so don't keep the connection
         self.close_connection = True
-        if not origin_ok(self.headers.get("Origin"), self.headers.get("Host")):
-            return self._json(403, {"error": "origin not allowed"})
+        if self._refuse():
+            return
         # a plain form or text/plain post (possible cross-site without CORS)
         # is refused; the pages always send JSON
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
@@ -218,15 +292,25 @@ class Handler(SimpleHTTPRequestHandler):
     def _events(self, sid):
         q = self.path.split("?", 1)[1] if "?" in self.path else ""
         role = (re.search(r"(?:^|&)role=([a-z]{1,12})", q) or [None, "anon"])[1]
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
         mine = Sub(role, self.connection)
         with lock:
-            sessions.setdefault(sid, []).append(mine)
-        peers(sid)
+            total = sum(len(v) for v in sessions.values())
+            lst = sessions.get(sid)
+            why = ("too many listeners" if total >= MAX_SUBS_TOTAL
+                   else "too many sessions" if lst is None and len(sessions) >= MAX_SESSIONS
+                   else "session full" if lst is not None and len(lst) >= MAX_SUBS_PER_SESSION
+                   else None)
+            if why is None:
+                sessions.setdefault(sid, []).append(mine)
+        if why:
+            self.close_connection = True
+            return self._json(503, {"error": why})
         try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            peers(sid)
             self.wfile.write(b": hello\n\n")
             self.wfile.flush()
             idle = 0
@@ -266,6 +350,6 @@ class Server(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8081
-    print(f"serving {os.path.normpath(ROOT)} on http://127.0.0.1:{port}", flush=True)
-    Server(("127.0.0.1", port), Handler).serve_forever()
+    PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8081
+    print(f"serving {os.path.normpath(ROOT)} on http://127.0.0.1:{PORT}", flush=True)
+    Server(("127.0.0.1", PORT), Handler).serve_forever()
