@@ -12,16 +12,18 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Directory holding the cdylib built for this test run (target/<profile>/deps,
-/// or target/<profile> after `cargo build`).
+/// Directory holding the cdylib built for this test run: target/<profile>/deps
+/// or target/<profile>. The test binary sits in target/<profile>/deps, or,
+/// with cargo's newer build-dir layout, in
+/// target/<profile>/build/<pkg>/<hash>/out, so walk up from it.
 fn lib_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
-    let deps = exe.parent().unwrap().to_path_buf();
     let names = ["libmorse.dylib", "libmorse.so"];
-    [deps.clone(), deps.parent().unwrap().to_path_buf()]
-        .into_iter()
+    exe.ancestors()
+        .skip(1)
+        .flat_map(|d| [d.to_path_buf(), d.join("deps")])
         .find(|d| names.iter().any(|n| d.join(n).exists()))
-        .unwrap_or_else(|| panic!("libmorse not built near {}", deps.display()))
+        .unwrap_or_else(|| panic!("libmorse not built near {}", exe.display()))
 }
 
 fn tmp() -> PathBuf {
