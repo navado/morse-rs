@@ -169,7 +169,7 @@ pub struct LatticeConfig {
 
 impl Default for LatticeConfig {
     fn default() -> Self {
-        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 6.0 }
+        Self { lm_weight: 0.0, beam: 32, invalid_penalty: 6.0, prior_uniform: 0.0, flip_base: None, packs: ActivePacks::default(), switch_penalty: 3.0 }
     }
 }
 
@@ -360,13 +360,18 @@ impl Search<'_> {
         s.last = self.push(s.last, Token { text: " ".into(), raw: " ".into(), start_s, end_s }, s.alpha);
     }
 
-    /// The state after a word gap read in each other alphabet.
+    /// The state after a word gap read in each other alphabet (not into
+    /// or out of Wabun, which only its shifts switch).
     fn switches(&self, s: &State, out: &mut Vec<State>) {
         if self.alphas.len() < 2 || !s.chars {
             return;
         }
+        // Wabun is entered and left by its shifts only (DO / SN), as sent
+        if self.wabun == Some(s.alpha) {
+            return;
+        }
         for j in 0..self.alphas.len() as u8 {
-            if j != s.alpha {
+            if j != s.alpha && self.wabun != Some(j) {
                 let mut n = s.clone();
                 n.alpha = j;
                 n.ctx = (0, 0);

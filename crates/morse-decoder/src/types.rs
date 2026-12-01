@@ -120,12 +120,16 @@ pub struct DecoderConfig {
     /// (words between switches) takes the best-scoring alphabet.
     pub packs: crate::pack::ActivePacks,
     /// Cost of switching alphabet at a word gap, nats (with several packs).
+    /// 3 on the multilingual held-out set (tuning seed): 6 kept Latin call
+    /// signs inside Russian text in Cyrillic (alphabet sequence right in 53 %
+    /// of mixed cases, 100 % at 3); 2 began to misread Bulgarian and Hebrew
+    /// words as Latin.
     pub switch_penalty: f32,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 6.0 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0 }
     }
 }
 

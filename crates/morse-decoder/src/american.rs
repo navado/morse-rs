@@ -21,8 +21,9 @@ use crate::pipeline::analyse;
 use crate::prior::{sym, Prior};
 use crate::types::{DecodeResult, DecoderConfig, Pcm, Status};
 
-/// Log-normal spread of every class, ln units.
-const SIGMA: f64 = 0.28;
+/// Log-normal spread of every class, ln units (0.15 on the tuning seed of
+/// the American cases: CER 0.28 %; 0.2: 0.70 %, 0.25: 3.9 %, 0.28: 4.6 %).
+const SIGMA: f64 = 0.15;
 const BEAM: usize = 64;
 const INVALID: f64 = 8.0;
 const MAX_GROUP: usize = 12;
@@ -92,10 +93,11 @@ fn read(events: &[KeyEvent], u: f64, prior: Option<&Prior>) -> St {
         for s in &states {
             if e.on {
                 for (c, k) in marks {
-                    if s.group.len() >= MAX_GROUP {
-                        continue;
-                    }
                     let mut n = s.clone();
+                    if n.group.len() >= MAX_GROUP {
+                        // too long for any code: start a new group
+                        flush(&mut n, prior);
+                    }
                     n.group.push(c);
                     n.score += ll(e.dur_s, u, k);
                     n.fit.push((e.dur_s, k));

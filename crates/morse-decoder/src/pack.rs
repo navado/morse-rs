@@ -451,7 +451,7 @@ pub fn registered_packs() -> Vec<&'static Pack> {
 }
 
 /// Up to this many packs can be active at once.
-pub const MAX_ACTIVE: usize = 8;
+pub const MAX_ACTIVE: usize = 16;
 
 /// The packs a decoder reads with, in order. Empty means the built-in
 /// `en` alone (the default, identical to decoding without packs).
