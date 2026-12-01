@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use morse_decoder::{decode_american, read_wav, register_pack, registered_packs, ActivePacks, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder};
+use morse_decoder::{decode_american, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks, CodePack, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder, TokenInfo};
 
 #[path = "../cli/media.rs"]
 mod media;
@@ -29,6 +29,17 @@ struct PackArgs {
     /// Cost of an alphabet switch at a word gap, nats.
     #[arg(long)]
     switch_penalty: Option<f32>,
+    /// Code packs, comma-separated (e.g. `ham-q,contest`; `ham` = ham-q,
+    /// ham-abbr, callsign, contest; `none` = off): complete codes score
+    /// higher and are listed with their meaning (`--explain`, `--json`).
+    #[arg(long, value_delimiter = ',')]
+    codes: Option<Vec<String>>,
+    /// Extra code pack files (.mcp) to load.
+    #[arg(long)]
+    code_file: Vec<PathBuf>,
+    /// Bonus per complete code token in the beam search, nats.
+    #[arg(long)]
+    code_weight: Option<f32>,
 }
 
 /// Register the bundled packs and any `--pack-file`.
@@ -55,6 +66,16 @@ impl PackArgs {
         }
         if let Some(p) = self.switch_penalty {
             cfg.switch_penalty = p;
+        }
+        for f in &self.code_file {
+            let p = CodePack::from_bytes(&std::fs::read(f)?).map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+            register_code_pack(p);
+        }
+        if let Some(c) = &self.codes {
+            cfg.codes = ActiveCodes::from_ids(c).map_err(|e| anyhow::anyhow!("{e} (see `morse packs list`)"))?;
+        }
+        if let Some(w) = self.code_weight {
+            cfg.code_weight = w;
         }
         Ok(cfg)
     }
@@ -88,6 +109,10 @@ enum Cmd {
         /// Read American (railroad) Morse timing and codes (tone .wav input).
         #[arg(long)]
         american: bool,
+        /// After the text, list the recognised code tokens with their
+        /// meaning (needs code packs: `--codes`).
+        #[arg(long)]
+        explain: bool,
     },
     /// Feed a WAV file through the streaming decoder and print each event as
     /// a JSON line (as fast as possible, not paced to real time). Tone input
@@ -100,7 +125,7 @@ enum Cmd {
         #[command(flatten)]
         packs: PackArgs,
     },
-    /// Language packs.
+    /// Language and code packs.
     Packs {
         #[command(subcommand)]
         cmd: PacksCmd,
@@ -109,11 +134,20 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum PacksCmd {
-    /// List the available packs (built in, bundled, and `--pack-file`).
+    /// List the available language packs (built in, bundled, and
+    /// `--pack-file`) and code packs.
     List {
         #[arg(long)]
         pack_file: Vec<PathBuf>,
     },
+}
+
+/// One line per recognised code token: time, text, kind, meaning.
+fn print_tokens(tokens: &[TokenInfo]) {
+    for t in tokens {
+        let value = t.value.as_deref().filter(|v| *v != t.text && !t.meaning.contains(*v)).map(|v| format!(" [{v}]")).unwrap_or_default();
+        println!("{:>7.2}s  {:<10} {:<12} {}{value}", t.start_s, t.text, t.kind, t.meaning);
+    }
 }
 
 fn main() -> Result<()> {
@@ -125,8 +159,14 @@ fn main() -> Result<()> {
                 let size = if p.is_builtin() { "built-in".to_string() } else { p.to_bytes().len().to_string() };
                 println!("{:<4} {:<12} {:<10} {:>8}  {}", p.id, p.table.id, format!("{:?}", p.kind()).to_lowercase(), size, p.name);
             }
+            println!("\ncode packs (--codes):");
+            println!("{:<9} {:<12} {:>6} {:>8} {:>8}  name", "id", "alphabet", "tokens", "patterns", "bytes");
+            for p in registered_code_packs() {
+                let pats = if p.prefixes.is_empty() { p.patterns.len().to_string() } else { format!("{}+{}pfx", p.patterns.len(), p.prefixes.len()) };
+                println!("{:<9} {:<12} {:>6} {:>8} {:>8}  {}", p.id, p.alphabet, p.tokens.len(), pats, p.byte_len(), p.name);
+            }
         }
-        Cmd::Decode { file, json, medium, packs, american } => {
+        Cmd::Decode { file, json, medium, packs, american, explain } => {
             let cfg = packs.config()?;
             if american {
                 let r = decode_american(&read_wav(&file)?, &cfg);
@@ -134,6 +174,9 @@ fn main() -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&r)?);
                 } else {
                     println!("{}", r.text);
+                    if explain {
+                        print_tokens(&r.tokens);
+                    }
                 }
                 return Ok(());
             }
@@ -143,6 +186,9 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&v)?);
             } else {
                 println!("{}", r.primary.text);
+                if explain {
+                    print_tokens(&r.primary.tokens);
+                }
                 if let Some(v) = r.video.as_ref().filter(|v| v.speed_exceeds_frame_rate) {
                     eprintln!(
                         "warning: speed exceeds the frame rate ({:.0} fps decodes up to {:.0} WPM)",
