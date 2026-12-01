@@ -138,7 +138,7 @@ impl SessionArgs {
 
 /// Morse decoder.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "morse", version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,

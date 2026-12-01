@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  lint:
+    name: fmt, clippy, licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: ALSA headers (for the optional capture feature)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p morse-cli --features capture --all-targets --locked -- -D warnings
+      - name: THIRD_PARTY.md is up to date and every licence is allowed
+        run: python3 scripts/third-party.py --check
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ffmpeg (optional; its tests skip without it)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      # release: the acceptance tests decode minutes of synthetic audio.
+      # The Python extension has no Rust tests (pytest, below).
+      - run: cargo test --workspace --release --locked --exclude morse-py
+
+  wasm:
+    name: wasm + Node tests + web page test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: scripts/build-wasm.sh --lite
+      - run: scripts/build-bindings.sh --test wasm
+      - name: Headless live-capture page (fake microphone and camera)
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.49.1
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright-core" install --with-deps chromium
+          PLAYWRIGHT_CORE="$RUNNER_TEMP/pw/node_modules/playwright-core" node web/live/test/live.test.mjs
+
+  python:
+    name: Python wheel + pytest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install maturin pytest numpy
+      - name: Build the wheel
+        run: maturin build --release --locked -m bindings/python/Cargo.toml -o target/wheels
+      - name: Fixtures
+        shell: bash
+        run: cargo run --release --locked -p morse-bind --features fixtures --example fixtures -- target/binding-fixtures
+      - name: Install and test
+        shell: bash
+        env:
+          MORSE_FIXTURES: target/binding-fixtures
+        run: |
+          python -m pip install --force-reinstall --no-deps target/wheels/morse_rs-*.whl
+          python -m pytest -q -p no:cacheprovider bindings/python/tests
+
+  c-and-uniffi:
+    name: C ABI and UniFFI bindings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+      - run: PYTHON=python scripts/build-bindings.sh --test c uniffi
