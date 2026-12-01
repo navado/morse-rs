@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use morse_core::{encode, itu_code, timeline, EncodeOpts, KeySpan, TimingParams};
+use morse_core::{american_code, american_timeline, encode, encode_with, itu_code, timeline, CodeTable, EncodeOpts, KeySpan, TimingParams};
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,10 @@ pub struct Matrix {
     /// `reverb_rt60_s` is the maximum: each case draws its own RT60 in
     /// `0..=max` from its seed.
     pub taps: Option<TapParams>,
+    /// Code table for every case (`morse_core::TABLES` id, e.g.
+    /// `"cyrillic-ru"`; `"american"` also uses American Morse timing).
+    /// Default: ITU Latin.
+    pub table: Option<String>,
 }
 
 /// A named channel condition of a matrix.
@@ -112,6 +116,7 @@ impl Default for Matrix {
             conditions: vec![],
             audio: true,
             taps: None,
+            table: None,
         }
     }
 }
@@ -130,6 +135,22 @@ pub struct CaseSpec {
     /// Keyboard clicks instead of a tone (`kind=taps`).
     #[serde(default)]
     pub taps: Option<TapParams>,
+    /// Code table id (default ITU Latin); `"american"` uses American
+    /// Morse codes and timing.
+    #[serde(default)]
+    pub table: Option<String>,
+}
+
+/// Key spans of a case's text in its table.
+pub fn case_spans(case: &CaseSpec) -> Result<Vec<KeySpan>, SynthError> {
+    match case.table.as_deref() {
+        None | Some("itu") => Ok(timeline(&encode(&case.text, EncodeOpts::default())?, &case.timing)?),
+        Some("american") => Ok(american_timeline(&case.text, &case.timing)?),
+        Some(id) => {
+            let t = CodeTable::builtin(id).ok_or_else(|| SynthError::InvalidParam(format!("unknown table {id}")))?;
+            Ok(timeline(&encode_with(&case.text, &t, None, false)?, &case.timing)?)
+        }
+    }
 }
 
 /// Ground truth written next to each generated media file.
@@ -153,14 +174,14 @@ pub struct Truth {
     pub taps: Option<TapParams>,
 }
 
-fn corpus_words(corpus: &str) -> Vec<String> {
+fn corpus_words(corpus: &str, table: Option<&str>) -> Vec<String> {
+    let t = table.filter(|t| *t != "itu" && *t != "american").and_then(CodeTable::builtin);
     corpus
         .split_whitespace()
-        .map(|w| {
-            w.to_uppercase()
-                .chars()
-                .filter(|c| itu_code(*c).is_some())
-                .collect::<String>()
+        .map(|w| match (&t, table) {
+            (Some(t), _) => t.normalize(w).chars().filter(|c| t.code_of(&c.to_string()).is_some()).collect::<String>(),
+            (None, Some("american")) => w.to_uppercase().chars().filter(|c| american_code(*c).is_some()).collect::<String>(),
+            _ => w.to_uppercase().chars().filter(|c| itu_code(*c).is_some()).collect::<String>(),
         })
         .filter(|w| !w.is_empty())
         .collect()
@@ -193,6 +214,7 @@ fn taps_case(
     // per-case room: RT60 drawn from the seed in 0..=max
     let rt60 = tp.reverb_rt60_s * ((seed >> 11) as f64 / (1u64 << 53) as f64) as f32;
     CaseSpec {
+        table: None,
         id: format!(
             "k-w{}-s{}-j{}-r{r}",
             fmt_num(wpm),
@@ -230,7 +252,7 @@ fn taps_case(
 }
 
 pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthError> {
-    let words = corpus_words(corpus);
+    let words = corpus_words(corpus, m.table.as_deref());
     if words.is_empty() {
         return Err(SynthError::InvalidParam(
             "corpus has no encodable words".into(),
@@ -275,6 +297,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                     if m.conditions.is_empty() {
                         let seed: u64 = rng.gen();
                         out.push(CaseSpec {
+        table: None,
                             id: format!("{base_id}-r{r}"),
                             tags: tags.clone(),
                             text: pick_text(&words, m.words_per_case, &mut rng),
@@ -301,6 +324,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                         let mut tags = tags.clone();
                         tags.push(format!("cond={}", c.name));
                         out.push(CaseSpec {
+        table: None,
                             id: format!("{base_id}-c{}-r{r}", c.name),
                             tags,
                             text: pick_text(&words, m.words_per_case, &mut rng),
@@ -332,6 +356,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                     let seed: u64 = rng.gen();
                     let v = c.apply(&m.video)?;
                     out.push(CaseSpec {
+        table: None,
                         id: format!("v-{}-w{}-f{}-r{r}", c.name, fmt_num(wpm), fmt_num(fps)),
                         tags: vec![
                             "kind=video".into(),
@@ -358,6 +383,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                 }
                 let seed: u64 = rng.gen();
                 out.push(CaseSpec {
+        table: None,
                     id: format!("v-w{}-f{}-r{r}", fmt_num(wpm), fmt_num(fps)),
                     tags: vec![
                         "kind=video".into(),
@@ -384,12 +410,15 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
             }
         }
     }
+    for c in &mut out {
+        c.table = m.table.clone();
+    }
     Ok(out)
 }
 
 /// Render one case into `out_dir` and write `<id>.truth.json`.
 pub fn generate(case: &CaseSpec, out_dir: &Path) -> Result<Truth, SynthError> {
-    let spans = timeline(&encode(&case.text, EncodeOpts::default())?, &case.timing)?;
+    let spans = case_spans(case)?;
     let end = spans.last().map(|s| s.start_s + s.dur_s).unwrap_or(0.0);
     let mut warnings = Vec::new();
     let mut media = Vec::new();
