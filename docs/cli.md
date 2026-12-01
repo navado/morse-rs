@@ -3,8 +3,8 @@
 The `morse` binary is built from `crates/morse-cli`:
 
 ```sh
-cargo install --path crates/morse-cli                     # or: cargo build --release -p morse-cli
-cargo install --path crates/morse-cli --features capture  # adds microphone input to `morse listen`
+cargo install --locked --path crates/morse-cli                    # or: cargo build --release -p morse-cli
+cargo install --locked --path crates/morse-cli --features capture  # adds microphone input to `morse listen`
 ```
 
 It bundles every language pack in `packs/` (licences: `packs/LICENSE`). For

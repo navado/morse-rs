@@ -39,15 +39,15 @@ is measured in a 500 Hz bandwidth. Details and every per-cell table are in
 | Condition | Result | Target |
 |---|---|---|
 | Clean to 12 dB, 5–60 WPM, no jitter (M2 acceptance) | 0.00 % | < 1 % ✔ |
-| ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.66 % | < 1 % ✔ |
+| ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.68 % | < 1 % ✔ |
 | Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.48 % / 4.55 % | – |
 | Held-out set, 0 dB (batch / stream) | 22.7 % / 30.5 % | < 5 % ✘ |
 | Fading (QSB 15 dB) at 12 dB | 24–30 % | < 1 % ✘ |
 | Jitter 25 % (held-out set) | 11.6 % | reported only: dit/dah overlap makes < 1 % unreachable |
 | Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.3 % / 1.2 % / 12.6 % | < 1 % ✘ at 12 dB |
 | Video, m6 matrix (160 cases) | 0.44 % | < 1 % ✔ |
-| Video, M1 cases | 27.6 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
-| 14 languages, alphabet locked, clean and 12 dB | 0.00 % (worst 0.15 %) | < 1 % ✔ |
+| Video, M1 cases | 31.5 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
+| 14 languages, alphabet locked, clean and 12 dB | 0.00 % (worst 0.14 %) | < 1 % ✔ |
 | Every pack active at once, ≥ 12 dB / 6 dB | 0–3.3 % / up to 5.9 % | – |
 | American Morse | 0.16 % | < 1 % ✔ |
 | Streaming latency after the letter gap | median −40 ms, worst +10 ms | ≤ 200 ms ✔ |
@@ -60,20 +60,37 @@ synthetic or loopback input.
 
 ## Quick start
 
+Every command below runs in order from a fresh clone.
+
 ### Install
 
 From source (Rust 1.88 or newer):
 
 ```sh
 git clone https://github.com/OWNER/morse-rs && cd morse-rs
-cargo install --path crates/morse-cli                     # the `morse` command
-cargo install --path crates/morse-cli --features capture  # with microphone input (Linux: libasound2-dev)
+cargo install --locked --path crates/morse-cli                     # the `morse` command
+cargo install --locked --path crates/morse-cli --features capture  # with microphone input (Linux: libasound2-dev)
 ```
 
 Or download a binary from the [releases page](https://github.com/OWNER/morse-rs/releases):
 `morse-rs-<version>-<target>.tar.gz` (Linux and macOS, x86_64 and aarch64)
 or `.zip` (Windows). Check it against `SHA256SUMS`. The archive holds `morse`,
-this README and the licences.
+this README and the licences. The Linux binaries have no microphone input
+and need only glibc; the `morse-rs-<version>-<target>-capture.tar.gz`
+variants add `morse listen` from the microphone and need the ALSA runtime
+library `libasound.so.2` (package `libasound2` or `alsa-lib`). The macOS
+and Windows binaries always include microphone input.
+
+### Make test signals
+
+The generator writes WAV files with a known text (from the clone):
+
+```sh
+cargo run --release -p morse-synth -- --text "CQ CQ DE DL1ABC DL1ABC K" --wav cq.wav --wpm 22 --snr 12
+cargo run --release -p morse-synth -- --text "ПРИВЕТ МИР" --table cyrillic-ru --wav ru.wav --snr 12
+cargo run --release -p morse-synth -- --text "QRZ? DE OK1RR 5NN 14 TU" --wav q.wav --wpm 22 --snr 12
+cargo run --release -p morse-synth -- --text "TEST DE DL1ABC K" --wav next.wav --wpm 22 --snr 12 --seed 2
+```
 
 ### Decode
 
@@ -82,41 +99,41 @@ $ morse decode cq.wav
 CQ CQ DE DL1ABC DL1ABC K
 
 $ morse decode --json cq.wav            # carrier, speed, SNR, segments, raw elements
-$ morse decode clip.mp4                 # needs ffmpeg on PATH (or MORSE_FFMPEG)
+$ morse decode docs/media/video-demo.mp4   # a blinking light; needs ffmpeg on PATH (or MORSE_FFMPEG)
 CQ TEST
 $ morse decode --packs ru ru.wav
 ПРИВЕТ МИР
 $ morse decode --codes ham --explain q.wav
 QRZ? DE OK1RR 5NN 14 TU
    0.50s  QRZ?       q-question   Who is calling me?
-   4.22s  DE         procedure    From (this is)
-   5.30s  OK1RR      callsign     Call sign: Czech Republic (prefix OK1)
-   9.50s  5NN        report       Signal report 599 (cut numbers, as sent)
-  11.42s  14         number       Contest number (serial or zone; cut digits read as digits)
-  13.70s  TU         abbreviation Thank you
+   3.89s  DE         procedure    From (this is)
+   4.87s  OK1RR      callsign     Call sign: Czech Republic (prefix OK1)
+   8.69s  5NN        report       Signal report 599 (cut numbers, as sent)
+  10.43s  14         number       Contest number (serial or zone; cut digits read as digits)
+  12.50s  TU         abbreviation Thank you
 ```
 
 ### Stream and listen
 
 ```console
 $ morse stream cq.wav                   # one JSON event per line on stdout, final text on stderr
-{"end_s":1.12,"kind":"partial","raw":"-.-.","seg":0,"start_s":0.5,"t":1.26,"text":"C"}
+{"carrier_hz":701.1202392578125,"kind":"meta","snr_db":12.373626708984375,"status":"low_confidence","t":0.7,"wpm":7.5471696853637695}
+...
+{"end_s":1.0999999999999999,"kind":"partial","raw":"-.-.","seg":0,"start_s":0.503,"t":1.2,"text":"C"}
 ...
 $ morse stream --snapshot station.json cq.wav       # save what it learned
 $ morse stream --resume station.json next.wav       # start warm
-$ morse listen                          # microphone (build with --features capture)
-$ morse listen --wav cq.wav --realtime  # a file through the same live path
-[   14.87] final    CQ CQ DE DL1ABC DL1ABC K
+$ morse listen --wav cq.wav --realtime  # a file through the live path, paced in real time
+[   14.91] final    CQ CQ DE DL1ABC DL1ABC K
+$ morse listen                          # the microphone (needs a `capture` build)
 $ morse packs list                      # language and code packs
 ```
 
-Make test signals with the generator:
-`cargo run --release -p morse-synth -- --text "CQ DE M0RSE" --wav cq.wav --wpm 22 --snr 6`.
 Every subcommand and option is listed in [docs/cli.md](docs/cli.md).
 
 ## Library use
 
-**Rust** (`crates/morse-decoder`; runnable as `cargo run -p morse-decoder --example quickstart -- clip.wav`):
+**Rust** (`crates/morse-decoder`; runnable as `cargo run --release -p morse-decoder --example quickstart -- cq.wav`):
 
 ```rust
 use std::path::Path;
