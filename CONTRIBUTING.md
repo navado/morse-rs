@@ -49,14 +49,17 @@ The decoder is tuned on synthetic data with exact ground truth. The rules
 keep the reported numbers honest:
 
 - **Tune on held-out synthetic data only.** Use `morse-heldout` with its
-  tuning seeds, or a matrix seed other than the report seed. Never tune on
-  the M1 matrix, on report seeds or on real recordings. Real recordings
-  (`data/`, git-ignored) are a check, never a tuning set.
+  tuning seeds (`--seeds` within 1000..1999, the default `v1` texts), or a
+  matrix seed other than the report seed. Never tune on the M1 matrix, on
+  the report seeds (9001..9010) or the `fresh` text set, or on real
+  recordings. The old report seed 20261130 was used in tuning; it is not a
+  held-out check. Real recordings (`data/`, git-ignored) are a check, never
+  a tuning set.
 - **`datasets/corpus/en.txt` is test text.** Do not use it to train a prior,
   a language model or the neural detector.
 - **Report before and after.** For any change that can affect accuracy, give
-  the M1 (`morse-eval`) and held-out (`morse-heldout`) numbers in the pull
-  request. A regression above 0.3 pp on held-out ≥ 3 dB CER needs a written
+  the M1 (`morse-eval`) and held-out (`morse-heldout`, tuning seeds)
+  numbers in the pull request. A regression above 0.3 pp on held-out ≥ 3 dB CER needs a written
   reason.
 - **Report targets you do not meet.** Write the numbers down rather than
   dropping the condition.

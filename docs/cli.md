@@ -40,12 +40,22 @@ QRZ? DE OK1RR 5NN 14 TU
    9.50s  5NN        report       Signal report 599 (cut numbers, as sent)
   11.42s  14         number       Contest number (serial or zone; cut digits read as digits)
   13.70s  TU         abbreviation Thank you
+$ morse decode --channels all band.wav        # every station, one line each
+   699.9 Hz   28.9 dB  CQ DE DL1ABC K
+  1099.9 Hz   21.2 dB  TEST SM5XYZ
+$ morse decode --freq 1100 band.wav           # one pinned channel
+TEST SM5XYZ
 ```
+
+When several carriers are present, the strongest keyed one is decoded: a
+stronger steady tone (mains hum, a birdie) is passed over. Keying outside
+5-60 WPM gives no text, status `low_confidence` and a `warning:` line on
+stderr.
 
 `--json` prints the whole result. The fields are `text`, `status` (`ok`,
 `low_confidence`, `no_signal`), `carrier_hz`, `wpm`, `snr_db`,
 `timing_misfit`, `raw` (element groups), `segments` (alphabet per segment),
-`tokens` (with `--codes`), and for video `video` (light position, polarity,
+`tokens` (with `--codes`), `warnings` (when there are any), and for video `video` (light position, polarity,
 fps, `max_wpm`) and `tracks` (each track's own result):
 
 ```console
@@ -93,6 +103,10 @@ Options:
           Read American (railroad) Morse timing and codes (tone .wav input)
       --explain
           After the text, list the recognised code tokens with their meaning (needs code packs: `--codes`)
+      --freq <FREQ>
+          Decode the carrier at this frequency, Hz, instead of searching (a pinned channel; .wav input)
+      --channels <CHANNELS>
+          Decode several channels and print one line per channel (frequency, level, text): `all`, or the strongest N (.wav input)
   -h, --help
           Print help
 ```
@@ -122,6 +136,7 @@ CQ CQ DE DL1ABC DL1ABC K                      (stderr)
 $ morse stream --snapshot station.json cq.wav  # save the learned state (no audio)
 $ morse stream --resume station.json next.wav  # resume it; --half-life ages it
 $ morse stream --wpm 25 --carrier 650 next.wav # manual priors
+$ morse stream --freq 1100 band.wav            # lock on one carrier, no search
 ```
 
 ```text
@@ -163,6 +178,8 @@ Options:
           Manual prior: carrier frequency, Hz (overrides the snapshot's)
       --alphabet <ALPHABET>
           Manual prior: alphabet (pack id, table id or script, e.g. `cyrillic`)
+      --freq <FREQ>
+          Lock on the carrier at this frequency, Hz, instead of searching
   -h, --help
           Print help
 ```

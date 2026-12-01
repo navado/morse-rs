@@ -60,6 +60,11 @@
     - Screenshots and short videos of the web tools (headless, fake media) and a synthetic decode video; history and licence audit.
 11. **Independent review** of the whole repository and results; fix the findings; final tracker update.
 
+> Note (release review): the "held-out" numbers in the phase results below
+> were measured on one report seed (20261130) that was also used while
+> tuning, so they are not a held-out check. Release numbers are on fresh
+> seeds 9001–9010; see "Release review" at the end.
+
 ## Phase 4 (M7) results
 
 Done; details in `2026-12-01-m7-alphabets.md`.
@@ -170,3 +175,62 @@ Done. The repository is ready to push as `morse-rs` (MIT). Creating the GitHub r
   - the absolute home path in commits `22a5a35`, `00a7334` and `5029d10`;
   - `ts.net` (generic, no machine name) in `af09d4e`;
   - the author e-mail in all commits.
+
+## Release review (1 Dec 2026)
+
+Four independent reviews, all fixed before 0.1.0 except where noted. The
+web, release and FFI fixes are in the commits from `0c79381` to `1809cd4`;
+the decoder and evaluation fixes from `0ca88f6` on.
+
+**Web (12 findings, fixed).** Light relay: Host allowlist, Origin check on
+GETs, session and listener caps; `send.html` remote commands need Arm and
+cannot open the remote camera, flash limits; camera and rig pages escape
+error text and bound text, runs and edges; live page tears down every
+session; band view scoped to WebSDR addresses with no URL in the DOM;
+system fonts instead of Google Fonts; media capture ports configurable.
+
+**Release (20 findings, fixed).** Release workflow gated on CI and never
+publishing from a manual run; Linux CLI without ALSA plus `-capture`
+variants; CLI licence covering the bundled packs; wheel licence files and
+metadata; `scripts/set-owner.sh`; `.gitattributes`; MSRV checked; quiet
+exit on a closed pipe; actions pinned, least privilege, dependabot;
+README quick start that runs from a fresh clone.
+
+**FFI (15 findings, fixed).** Rates, configs, `pin_hz` and priors
+validated in every binding (1000–384000 Hz); panics caught and streams
+poisoned (C, Python, UniFFI), no wasm traps on bad input; `load_pack` in
+all bindings; Python `MorseError`, `dtype`, `resume(sr, snapshot)`; C ABI
+version and `@rpath`; wasm `md_last_error`, `md_out_len`, `md_load_pack`,
+`md_abi_version`; the `mobile` profile.
+
+**Decoder and evaluation (14 findings).**
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | Held-out "report seed" was used in tuning | fixed: `--seeds`, `--texts fresh`, mean and range; report on 9001–9010 only, once |
+| 2 | README quoted only the loose real metric | fixed: all three RBN measures with the chance rate |
+| 3 | One speed per batch clip | fixed: per-over timing (pauses, speed changes); stream re-times too (a slower over after 8 marks) |
+| 4 | NaN / inf / one huge spike killed decoding | fixed: zeroed at every entry, causal outlier clipper |
+| 5 | Strongest steady tone won the carrier | fixed: strongest keyed peak, batch and stream; CLI `--freq`, `--channels` |
+| 6 | 200–280× streaming claim | fixed: per-condition CPU numbers; fading 64× → 270×, 20 s clips 35–140× → 120–140× |
+| 7 | Light keying rejected as non-Morse | fixed: band follows the fitted dit/dah; dah ratio 2.0 decodes too |
+| 8 | Filtered noise routed to taps | fixed: clicks must reach 16 noise sigmas; m5 unchanged |
+| 9 | Y4M huge sizes, `decode_frames` width 0 panicked | fixed: 8192×8192 cap, checked sizes, short frames skipped |
+| 10 | `LiveSession::push_audio(sr = 1)` hung | fixed: rate checked in live, WAV reading and CLI |
+| 11 | Stream text where batch is silent | fixed: band-edge leakage is no carrier; non-Morse verdict kept across resets (rttyish 83 → 0 chars/min). Left: 45-baud OOK 37, fading carrier 1.5 chars/min |
+| 12 | Garbage above 60 WPM | fixed: `warnings` field, status `low_confidence`, no stream text. Left: the live window re-decode can still show text |
+| 13 | Anti-phase stereo cancelled | fixed: stronger channel when the mix cancels |
+| 14 | Simulator: sinusoidal QSB, white noise, i.i.d. jitter | fixed: Watterson-like fading, CW filter, AGC, bug / weighting / drift fists, in a realistic held-out section |
+
+Fresh seeds 9001–9010, before → after the decoder fixes: ≥ 3 dB batch
+4.92 → 4.92 %, stream 5.13 → 5.18 %; 0 dB 23.79 → 23.79 % / 31.68 → 31.71 %;
+jitter 0.25 12.72 → 12.72 %; random groups 7.04 → 7.04 %; realistic set
+8.34 → 7.87 % (light sending 5.0 → 0 %); non-Morse mean 18.3 / 35.9 → 15.5 /
+4.3 chars/min. M1 26.53 % (stream 27.59 → 27.80 %), M4 15.02 %, M5 28.20 %
+unchanged. Full tables in `docs/evaluation.md`.
+
+**Left to the owner.** Create the GitHub repository and fill in the owner
+(`scripts/set-owner.sh`, RELEASING.md); decide whether to rewrite history
+(it still holds a home path and the author e-mail, see Phase 10); run on
+real phones and webcams; hand-label a few real clips for a true CER;
+unmet targets stay listed (0 dB, fast fading, taps at 12 dB, 45-baud OOK).

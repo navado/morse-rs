@@ -31,17 +31,57 @@ First public release.
 - Session state: snapshot and resume, manual priors, staleness decay, a
   versioned format with migration.
 - Live session: audio and video, a 30 s ring, background re-decode, fusion.
+- Input hygiene (release review):
+  - NaN and infinite samples count as 0 everywhere (batch, stream, live,
+    bindings);
+  - one huge outlier is clipped against a running level instead of
+    blanking the clip;
+  - anti-phase stereo uses the stronger channel;
+  - sample rates outside 1000-384000 Hz are refused;
+  - Y4M frames over 8192 x 8192 are refused.
+- Carrier choice: the strongest keyed peak wins over a stronger steady tone
+  (hum, birdie), in batch and stream; a carrier above the searched band is
+  no carrier.
+- Batch decoding times each over on its own: overs at different speeds,
+  or separated by long pauses, are split. The stream re-times a new over.
+- Light keying (dahs of 2-2.5 dits) is Morse; the non-Morse gate follows
+  the clip's fitted dit and dah. Band-filtered noise no longer passes as
+  keyboard taps. The stream's non-Morse gate decides as batch does.
+- `DecodeResult.warnings` (new field, absent when empty): keying faster
+  than 60 WPM (with margin) or slower than 5 WPM is reported with status
+  `low_confidence` instead of garbage text.
+- Faster streaming: cached soft-detector thresholds, a tabulated balance
+  point and an O(log n) timing fit (`examples/stream_speed` reports CPU
+  time per condition).
 
 ### Tools and bindings
 
 - `morse` CLI (`crates/morse-cli`): `decode`, `stream`, `listen` (microphone
-  with `--features capture`), `packs list`.
+  with `--features capture`), `packs list`. `decode --freq HZ` pins a
+  channel, `decode --channels all|N` prints one line per channel, `stream
+  --freq HZ` locks on a given carrier.
 - Bindings:
-  - C ABI (`libmorse`, `morse.h`);
-  - Python `morse_rs` (abi3 wheel);
-  - WebAssembly ES module with TypeScript types;
-  - UniFFI (Swift, Kotlin).
-- Generator (`morse-synth`) and evaluation tools (`morse-eval`).
+  - C ABI (`libmorse`, `morse.h`), with `morse_pack_load`,
+    `morse_pack_load_file` and `morse_abi_version`;
+  - Python `morse_rs` (abi3 wheel): `MorseError` (a `ValueError`) for every
+    failure, caught panics, a `dtype` argument for raw sample bytes,
+    `load_pack` / `loaded_packs`, and `StreamDecoder.resume(sr, snapshot)`
+    with the sample rate first, as in the other bindings;
+  - WebAssembly ES module with TypeScript types; new exports
+    `md_last_error`, `md_out_len`, `md_load_pack` and `md_abi_version`, and
+    `loadPack` in `morse.js`;
+  - UniFFI (Swift, Kotlin), with `load_pack` and `loaded_packs`.
+- All bindings accept sample rates 1000-384000 Hz and report others as
+  errors, and can load language packs at run time.
+- Build profiles: `lite` (WebAssembly only; panics abort) and `mobile`
+  (small native libraries for phones; panics unwind so the bindings can
+  catch them).
+- Generator (`morse-synth`) and evaluation tools (`morse-eval`). The
+  generator also simulates Watterson-like Rayleigh/Rician fading, a
+  receiver CW filter, AGC pumping, and bug-key, weighted and drifting fists.
+  `morse-heldout` takes seed ranges (`--seeds`) and text sets (`--texts
+  v1|fresh`), reports the mean and range over seeds, and has realistic and
+  band-filtered-noise sections.
 - Web pages: playground, light link, live capture, WebSDR band view, light
   rig.
 

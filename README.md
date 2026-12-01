@@ -17,7 +17,7 @@ the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
 |---|---|
 | Tone audio (M2–M4) | Finds the carrier, mixes it to baseband and detects marks with a hysteresis or soft (probabilistic) detector. A per-clip duration model and a beam search with a character prior read the elements. It handles fading, nearby interference, drift, impulse noise and hand-keyed jitter. |
 | Multi-channel (M4) | Decodes every station in the passband, only the strongest, or the top N (`decode_pcm_channels`). Each channel has its own drift tracking. Stations 125 Hz apart decode cleanly. |
-| Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). The stream decoder runs at 200–280× real time. |
+| Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). One core of an Apple M-series laptop decodes minute-long clips at about 270–300× real time, fading included, and 20 s clips at 120–140× (CPU time, `examples/stream_speed`). |
 | Keyboard taps (M5) | Decodes Morse keyed as key clicks, such as a laptop keyboard recorded by a microphone. A classifier routes each clip to the tone or the tap front end. |
 | Video and light (M6) | Y4M input, or mp4/mov/mkv through `ffmpeg`. Finds the blinking light by its keying pattern, follows it, and corrects auto-exposure. Both polarities work. The picture and the soundtrack are decoded separately and the better result wins. |
 | Alphabets and language packs (M7) | 17 tables: ITU Latin and its national extensions, Cyrillic (ru/uk/bg), Greek, Hebrew, Arabic, Persian, Japanese Wabun, Korean SKATS, American (railroad) Morse with its own timing, and the Chinese telegraph code. 14 language packs (table + trigram model, 37–233 KB). The alphabet is chosen per segment, so mixed traffic works. |
@@ -30,20 +30,33 @@ the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
 ## Accuracy
 
 All numbers are character error rate (CER) on **synthetic** data with exact
-ground truth, held out from tuning. The design targets are under 1 % CER at
-SNR ≥ 6 dB (jitter ≤ 15 %, alphabet known) and under 5 % from 0 to 6 dB. SNR
-is measured in a 500 Hz bandwidth. Details and every per-cell table are in
-[docs/evaluation.md](docs/evaluation.md) and the milestone plans in
-[docs/plans/](docs/plans/).
+ground truth. The design targets are under 1 % CER at SNR ≥ 6 dB (jitter
+≤ 15 %, alphabet known) and under 5 % from 0 to 6 dB. SNR is measured in a
+500 Hz bandwidth.
+
+The held-out rows are the mean over ten seeds (9001–9010) with a text set
+written for the release review; the range over the seeds is in brackets.
+Neither the seeds nor the texts were used in tuning. Earlier versions of
+this README quoted a single report seed (20261130). That seed had been used
+while tuning the defaults, so its numbers were optimistic: ≥ 3 dB 4.48 %
+there, 4.92 % on the fresh seeds with the same decoder. Details and every
+per-cell table are in [docs/evaluation.md](docs/evaluation.md) and the
+milestone plans in [docs/plans/](docs/plans/).
 
 | Condition | Result | Target |
 |---|---|---|
 | Clean to 12 dB, 5–60 WPM, no jitter (M2 acceptance) | 0.00 % | < 1 % ✔ |
 | ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.68 % | < 1 % ✔ |
-| Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.48 % / 4.55 % | – |
-| Held-out set, 0 dB (batch / stream) | 22.7 % / 30.5 % | < 5 % ✘ |
+| Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.92 % (4.65–5.29) / 5.18 % (4.93–5.54) | – |
+| Held-out set, 0 dB (batch / stream) | 23.8 % (21.7–26.3) / 31.7 % (30.6–32.7) | < 5 % ✘ |
+| Held-out random 5-character groups, ≥ 3 dB (batch) | 7.04 % (6.78–7.30) | – |
 | Fading (QSB 15 dB, 0.5 Hz) at 12 dB | 30 % | < 1 % ✘ |
-| Jitter 25 % (held-out set) | 11.6 % | reported only: dit/dah overlap makes < 1 % unreachable |
+| Rayleigh fading at 12 dB, Doppler spread 0.1 / 0.5 / 2 Hz | 5.8 % / 14.8 % / 54.5 % | < 1 % ✘ |
+| Rician fading (K 6 dB, 1 Hz) at 6 dB | 9.9 % | < 1 % ✘ |
+| Receiver CW filter 250 / 500 Hz at 6 dB; AGC pumping at 12 dB | 0.00 % / 0.06 %; 1.45 % | < 1 % ✔ / ✘ (AGC) |
+| Bug key, heavy and light weighting, 10 % speed drift (12 dB) | 0.08 %, 0.00 %, 0.00 %, 0.00 % | < 1 % ✔ |
+| Jitter 25 % (held-out set) | 12.7 % (12.2–13.6) | reported only: dit/dah overlap makes < 1 % unreachable |
+| Non-Morse input (noise, carriers, random telegraph, 45-baud OOK, filtered noise): characters per minute, batch / stream | 15.5 / 4.3 (all from 45-baud OOK: 140 / 37) | 0 ✘ |
 | Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.3 % / 1.2 % / 12.6 % | < 1 % ✘ at 12 dB |
 | Video, m6 matrix (160 cases) | 0.44 % | < 1 % ✔ |
 | Video, M1 cases | 31.5 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
@@ -52,9 +65,21 @@ is measured in a 500 Hz bandwidth. Details and every per-cell table are in
 | American Morse | 0.16 % | < 1 % ✔ |
 | Streaming latency after the letter gap | median −40 ms, worst +10 ms | ≤ 200 ms ✔ |
 
-On real recordings there is no transcript. In 32 one-minute clips from a
-contest weekend on a public WebSDR, 59 % of the call signs we decoded were
-also spotted by the Reverse Beacon Network that day. Real-device latency on
+On real recordings there is no transcript. 32 one-minute clips from a
+contest weekend on a public WebSDR were compared with the Reverse Beacon
+Network (RBN) spots of that day (`morse-real`; a check only, never tuned
+on):
+
+- 185 of the 1734 RBN calls spotted in the clips' passbands within ±5 min
+  were decoded (10.7 %; a loose figure, since the RBN list includes
+  stations too weak to hear on this receiver);
+- 260 call-shaped tokens we decoded (8.1 per minute) match no RBN spot that
+  day: misreadings or merged exchanges;
+- 366 of 626 call-shaped tokens (58.5 %) match a call RBN spotted that day
+  on any frequency, where a random one-character change of a real call
+  still matches 15.6 % of the time.
+
+Real-device latency on
 phones and webcams has not been measured; every capture path is tested with
 synthetic or loopback input.
 
