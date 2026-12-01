@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Morse band view for WebSDR",
-  "version": "0.1.0",
-  "description": "Decodes every CW station in a WebSDR's audio passband live, with the project's WebAssembly decoder. Runs only on pages titled WebSDR; nothing leaves the browser.",
+  "version": "0.1.1",
+  "description": "Decodes every CW station in a WebSDR's audio passband live, in the browser. Loads only on likely WebSDR addresses (websdr in the URL, or port 8901); the panel appears on pages titled WebSDR. Nothing leaves the browser.",
   "content_scripts": [
-    { "matches": ["http://*/*", "https://*/*"], "js": ["hook.js"], "run_at": "document_start", "world": "MAIN" },
-    { "matches": ["http://*/*", "https://*/*"], "js": ["bridge.js"], "run_at": "document_start" },
-    { "matches": ["http://*/*", "https://*/*"], "js": ["band.js"], "run_at": "document_idle", "world": "MAIN" }
+    { "matches": ["http://*/*", "https://*/*"], "include_globs": ["*websdr*", "*WebSDR*", "http://*:8901/*", "https://*:8901/*"], "js": ["hook.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["http://*/*", "https://*/*"], "include_globs": ["*websdr*", "*WebSDR*", "http://*:8901/*", "https://*:8901/*"], "js": ["bridge.js"], "run_at": "document_start" },
+    { "matches": ["http://*/*", "https://*/*"], "include_globs": ["*websdr*", "*WebSDR*", "http://*:8901/*", "https://*:8901/*"], "js": ["band.js"], "run_at": "document_idle", "world": "MAIN" }
   ],
-  "web_accessible_resources": [{ "resources": ["morse.wasm"], "matches": ["http://*/*", "https://*/*"] }]
+  "web_accessible_resources": [{ "resources": ["morse.wasm"], "matches": ["http://*/*", "https://*/*"], "use_dynamic_url": true }]
 }

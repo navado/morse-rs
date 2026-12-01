@@ -4,7 +4,22 @@
 (() => {
   if (!/websdr/i.test(document.title) || window.__morseBand) return;
   window.__morseBand = true;
-  const base = document.documentElement.dataset.morseBase || window.__morseBase || "";
+  // The decoder comes from the extension through bridge.js; a test page can
+  // set window.__morseBase to serve it itself.
+  function wasmBytes() {
+    if (window.__morseBase) return fetch(window.__morseBase + "morse.wasm").then((r) => { if (!r.ok) throw new Error("morse.wasm: HTTP " + r.status); return r.arrayBuffer(); });
+    return new Promise((ok, fail) => {
+      const id = Math.random().toString(36).slice(2);
+      const tm = setTimeout(() => { removeEventListener("message", on); fail(new Error("the extension did not hand over the decoder")); }, 10000);
+      const on = (e) => {
+        if (e.source !== window || !e.data || e.data.morseBandWasm !== id) return;
+        removeEventListener("message", on); clearTimeout(tm);
+        if (e.data.buf instanceof ArrayBuffer) ok(e.data.buf); else fail(new Error(e.data.error || "no decoder"));
+      };
+      addEventListener("message", on);
+      window.postMessage({ morseBandWant: id }, "*");
+    });
+  }
 
   // ---------- worker (stringified; runs the WASM decoders) ----------
   function workerMain() {
@@ -109,12 +124,19 @@
   document.documentElement.appendChild(host);
   const $ = (id) => root.getElementById(id);
   const status = root.querySelector(".s");
-  let worker = null, sp = null, srcs = [], dial = null, last = null;
+  let worker = null, sp = null, srcs = [], dial = null, last = null, starting = false;
 
   $("min").onclick = () => root.querySelector(".p").classList.toggle("min");
   $("wide").onclick = () => { try { window.setmf("USB", 0.3, 3.0); } catch (e) { status.textContent = "This WebSDR has no setmf(); choose USB and widen the filter by hand."; } };
   $("all").onchange = () => last && render(last);
-  $("go").onclick = () => (worker ? stop() : start().catch((e) => { status.textContent = "Could not start: " + e.message; stop(); }));
+  // starting: a second click while start() awaits must not start a second
+  // worker and processor
+  $("go").onclick = () => {
+    if (starting) return;
+    if (worker) return stop();
+    starting = true;
+    start().catch((e) => { stop(); status.textContent = "Could not start: " + e.message; }).finally(() => { starting = false; });
+  };
 
   const dialNow = () => ({ f: +window.freq, m: String(window.mode || "").toUpperCase() });
   const rfOf = (tone, d) => (d.m === "USB" ? d.f + tone / 1000 : d.m === "LSB" ? d.f - tone / 1000 : null);
@@ -126,7 +148,7 @@
     const ctx = srcs[0].context;
     if (ctx.state !== "running") { try { await ctx.resume(); } catch (e) {} }
     const k = Math.max(1, Math.round(ctx.sampleRate / 8000)), sr = ctx.sampleRate / k;
-    const wasm = await (await fetch(base + "morse.wasm")).arrayBuffer();
+    const wasm = await wasmBytes();
     worker = new Worker(URL.createObjectURL(new Blob(["(" + workerMain.toString() + ")()"], { type: "text/javascript" })));
     worker.onmessage = (m) => { if (m.data.type === "snap") { last = m.data; render(m.data); } };
     worker.postMessage({ type: "init", wasm, sr }, [wasm]);
