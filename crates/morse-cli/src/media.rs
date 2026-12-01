@@ -48,7 +48,7 @@ fn rank(r: &DecodeResult) -> f32 {
     base + r.timing_misfit.unwrap_or(5.0)
 }
 
-fn is_wav(p: &Path) -> bool {
+pub fn is_wav(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav"))
 }
 

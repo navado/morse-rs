@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use morse_decoder::{
-    decode_american, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks, CodePack, DecoderConfig, MediumMode, Pack,
-    StreamConfig, StreamDecoder, TokenInfo,
+    check_carrier, decode_american, decode_at, decode_pcm_channels, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks,
+    ChannelMode, CodePack, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder, TokenInfo,
 };
 use morse_decoder::{now_unix_ms, Priors, SessionState, SnapshotOptions, DEFAULT_HALF_LIFE_S};
 
@@ -168,6 +168,14 @@ enum Cmd {
         /// meaning (needs code packs: `--codes`).
         #[arg(long)]
         explain: bool,
+        /// Decode the carrier at this frequency, Hz, instead of searching
+        /// (a pinned channel; .wav input).
+        #[arg(long)]
+        freq: Option<f32>,
+        /// Decode several channels and print one line per channel
+        /// (frequency, level, text): `all`, or the strongest N (.wav input).
+        #[arg(long)]
+        channels: Option<String>,
     },
     /// Feed a WAV file through the streaming decoder and print each event as
     /// a JSON line (as fast as possible, not paced to real time). Tone input
@@ -181,6 +189,9 @@ enum Cmd {
         packs: PackArgs,
         #[command(flatten)]
         session: SessionArgs,
+        /// Lock on the carrier at this frequency, Hz, instead of searching.
+        #[arg(long)]
+        freq: Option<f32>,
     },
     /// Live decoding with a rolling window and background re-decode: the
     /// default microphone (builds with `--features capture`), or a WAV file
@@ -277,8 +288,44 @@ fn run(cli: Cli) -> Result<()> {
                 writeln!(stdout, "{:<9} {:<12} {:>6} {:>8} {:>8}  {}", p.id, p.alphabet, p.tokens.len(), pats, p.byte_len(), p.name)?;
             }
         }
-        Cmd::Decode { file, json, medium, packs, american, explain } => {
+        Cmd::Decode { file, json, medium, packs, american, explain, freq, channels } => {
             let cfg = packs.config()?;
+            if freq.is_some() || channels.is_some() {
+                anyhow::ensure!(!american, "--american cannot be combined with --freq or --channels");
+                anyhow::ensure!(freq.is_none() || channels.is_none(), "use either --freq or --channels");
+                anyhow::ensure!(media::is_wav(&file), "--freq and --channels read .wav input");
+                let pcm = read_wav(&file)?;
+                if let Some(f) = freq {
+                    check_carrier("--freq", f, pcm.sr).map_err(anyhow::Error::msg)?;
+                    let r = decode_at(&pcm, f, &cfg);
+                    if json {
+                        writeln!(stdout, "{}", serde_json::to_string_pretty(&r)?)?;
+                    } else {
+                        writeln!(stdout, "{}", r.text)?;
+                        if explain {
+                            print_tokens(&r.tokens)?;
+                        }
+                        for w in &r.warnings {
+                            eprintln!("warning: {w}");
+                        }
+                    }
+                    return Ok(());
+                }
+                let mode = match channels.as_deref() {
+                    Some("all") => ChannelMode::All,
+                    Some(n) => ChannelMode::TopN { n: n.parse().map_err(|_| anyhow::anyhow!("--channels takes `all` or a count, not {n:?}"))?, min_snr_db: 0.0 },
+                    None => unreachable!("checked above"),
+                };
+                let chans = decode_pcm_channels(&pcm, &DecoderConfig { channels: mode, ..cfg });
+                if json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&chans)?)?;
+                } else {
+                    for c in &chans {
+                        writeln!(stdout, "{:>8.1} Hz {:>6.1} dB  {}", c.channel.freq_hz, c.channel.snr_db, c.result.text)?;
+                    }
+                }
+                return Ok(());
+            }
             if american {
                 let r = decode_american(&read_wav(&file)?, &cfg);
                 if json {
@@ -308,11 +355,18 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Stream { file, chunk_ms, packs, session } => {
+        Cmd::Stream { file, chunk_ms, packs, session, freq } => {
             let cfg = packs.config()?;
             let priors = session.priors()?;
             let pcm = read_wav(&file)?;
-            let mut d = StreamDecoder::with_priors(pcm.sr, StreamConfig { decoder: cfg, ..Default::default() }, &priors);
+            let scfg = StreamConfig { decoder: cfg, ..Default::default() };
+            let mut d = match freq {
+                Some(f) => {
+                    check_carrier("--freq", f, pcm.sr).map_err(anyhow::Error::msg)?;
+                    StreamDecoder::pinned_with_priors(pcm.sr, scfg, f, &priors)
+                }
+                None => StreamDecoder::with_priors(pcm.sr, scfg, &priors),
+            };
             let chunk = ((pcm.sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
             let mut out = std::io::stdout().lock();
             let mut emit = |t: f64, evs: Vec<morse_decoder::StreamEvent>| -> Result<()> {

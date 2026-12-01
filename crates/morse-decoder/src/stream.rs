@@ -48,6 +48,10 @@ const PRIOR_JUDGE_S: f64 = 2.0;
 /// Only hypotheses within this many nats of the best must agree.
 const AGREE_NATS: f64 = 6.0;
 
+/// A carrier this strong (dB over the floor) that is steady is not locked
+/// on while acquiring.
+const STEADY_LOCK_DB: f32 = 15.0;
+
 /// Raw PCM kept for re-acquisition, seconds.
 const RAW_KEEP_S: f64 = 10.0;
 
@@ -580,6 +584,17 @@ impl StreamDecoder {
         let Some(c) = found else {
             return;
         };
+        // a strong steady tone (hum, a birdie) is not locked on while
+        // acquiring: a station may start under it (the end of input still
+        // locks, and then finds no keying)
+        if !at_end
+            && self.pin.is_none()
+            && prior_hz.is_none()
+            && c.peak_db >= STEADY_LOCK_DB
+            && crate::frontend::keying_depth(&self.raw, self.sr, c.freq_hz) < crate::frontend::STEADY_DEPTH
+        {
+            return;
+        }
         let mut mixer = Mixer::new(self.sr, c.freq_hz);
         let mut values = Vec::with_capacity((self.cfg.history_s * 1000.0) as usize + 1024);
         mixer.push(&self.raw, &mut values);

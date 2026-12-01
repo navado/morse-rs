@@ -295,6 +295,21 @@ pub fn decode_tone(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     decode_carrier(&bb, carrier, cfg)
 }
 
+/// Decode the carrier at `freq_hz` (a pinned channel): no carrier search,
+/// drift followed as in `decode_tone`. `snr_db` is the long-term level at
+/// that frequency over the spectral floor.
+pub fn decode_at(pcm: &Pcm, freq_hz: f32, cfg: &DecoderConfig) -> DecodeResult {
+    let pcm = &*crate::sanitize::tone_pcm(pcm);
+    let mut cs = crate::frontend::CarrierSearch::new(pcm.sr, None);
+    cs.push(&pcm.samples);
+    let Some(level) = cs.level_db_at(freq_hz) else {
+        return DecodeResult::no_signal(None);
+    };
+    let carrier = Carrier { freq_hz, peak_db: level, threshold_db: f32::NEG_INFINITY };
+    let bb = if cfg.track_drift { baseband_tracked(pcm, freq_hz).0 } else { baseband(pcm, freq_hz) };
+    decode_carrier(&bb, carrier, cfg)
+}
+
 /// Keying that is clean but not Morse (random telegraph, other on/off
 /// keyed modes). Among the events the soft detector is sure of (evidence
 /// beyond 3 nats either way), the share of marks that fall between the dit and dah classes

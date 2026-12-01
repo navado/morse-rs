@@ -232,9 +232,10 @@ pub const KEYED_CANDIDATES: usize = 4;
 /// birdie, an unkeyed carrier. Keyed CW at 0 dB SNR reaches about 3.
 pub const STEADY_DEPTH: f32 = 2.0;
 
-/// Keying depth of the carrier at `freq_hz`: the 90th over the 10th
-/// percentile of its 20 ms envelope (a steady carrier in noise: 1.1-1.5;
-/// keying: the mark-to-gap ratio). At most the last 60 s are read.
+/// Keying depth of the carrier at `freq_hz`: the 95th over the 10th
+/// percentile of its 20 ms envelope (a steady carrier well above the noise:
+/// 1.1-1.5; keying: the mark-to-gap ratio once marks fill 5 % of the
+/// time). At most the last 60 s are read.
 pub fn keying_depth(samples: &[f32], sr: u32, freq_hz: f32) -> f32 {
     let from = samples.len().saturating_sub(60 * sr as usize);
     let mut values = Vec::with_capacity((samples.len() - from) / block_len(sr) + 1);
@@ -244,7 +245,7 @@ pub fn keying_depth(samples: &[f32], sr: u32, freq_hz: f32) -> f32 {
         return f32::INFINITY;
     }
     let k = |p: f64| ((env.len() - 1) as f64 * p).round() as usize;
-    let (k10, k90) = (k(0.1), k(0.9));
+    let (k10, k90) = (k(0.1), k(0.95));
     let p90 = *env.select_nth_unstable_by(k90, |a, b| a.total_cmp(b)).1;
     let p10 = *env[..k90].select_nth_unstable_by(k10, |a, b| a.total_cmp(b)).1;
     if p10 <= 0.0 {
