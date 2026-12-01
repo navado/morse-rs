@@ -1,16 +1,42 @@
 import os
 from array import array
-from typing import Any, Iterable, List, Literal, Optional, TypedDict, Union
+from typing import Any, Iterable, List, Literal, Optional, Protocol, TypedDict, Union
 
-import numpy as np
-import numpy.typing as npt
+# numpy is optional: arrays are typed structurally, so this stub needs no numpy.
+class _Array(Protocol):
+    @property
+    def ndim(self) -> int: ...
+    @property
+    def dtype(self) -> Any: ...
+    def tobytes(self) -> bytes: ...
 
 __version__: str
 
-Samples = Union[npt.NDArray[np.floating[Any]], npt.NDArray[np.integer[Any]], array, bytes, Iterable[float]]
+class MorseError(ValueError): ...
+
+Samples = Union[_Array, array, bytes, bytearray, memoryview, Iterable[float]]
+DType = Literal["f32", "i16"]
 Status = Literal["ok", "no_signal", "low_confidence"]
 
-class DecodeResult(TypedDict):
+class Segment(TypedDict):
+    alphabet: str
+    table: str
+    text: str
+    start_s: float
+    end_s: float
+
+class _TokenInfoBase(TypedDict):
+    text: str
+    start_s: float
+    end_s: float
+    pack: str
+    kind: str
+    meaning: str
+
+class TokenInfo(_TokenInfoBase, total=False):
+    value: str
+
+class _DecodeResultBase(TypedDict):
     text: str
     raw: List[str]
     carrier_hz: Optional[float]
@@ -18,6 +44,16 @@ class DecodeResult(TypedDict):
     snr_db: Optional[float]
     timing_misfit: Optional[float]
     status: Status
+
+class DecodeResult(_DecodeResultBase, total=False):
+    segments: List[Segment]
+    tokens: List[TokenInfo]
+
+class PackInfo(TypedDict):
+    id: str
+    name: str
+    lang: str
+    table: str
 
 class PartialEvent(TypedDict):
     kind: Literal["partial"]
@@ -46,7 +82,11 @@ class MetaEvent(TypedDict):
     wpm: Optional[float]
     snr_db: Optional[float]
 
-StreamEvent = Union[PartialEvent, ReviseEvent, FinalEvent, MetaEvent]
+class CodeEvent(TypedDict):
+    kind: Literal["code"]
+    token: TokenInfo
+
+StreamEvent = Union[PartialEvent, ReviseEvent, FinalEvent, MetaEvent, CodeEvent]
 
 def default_config() -> dict[str, Any]: ...
 class Priors(dict[str, Any]):
@@ -64,7 +104,9 @@ class Priors(dict[str, Any]):
 
 Snapshot = Union[str, bytes, dict[str, Any]]
 
-def decode_pcm(samples: Samples, sr: int, priors: Optional[dict[str, Any]] = None, **config: Any) -> DecodeResult: ...
+def decode_pcm(samples: Samples, sr: int, priors: Optional[dict[str, Any]] = None, *, dtype: Optional[DType] = None, **config: Any) -> DecodeResult: ...
+def load_pack(pack: Union[bytes, bytearray, memoryview, str, os.PathLike[str]]) -> PackInfo: ...
+def loaded_packs() -> List[PackInfo]: ...
 def priors_from_snapshot(snapshot: Snapshot, elapsed_s: Optional[float] = None, half_life_s: Optional[float] = None) -> dict[str, Any]: ...
 def decode_file(path: Union[str, os.PathLike[str]], **config: Any) -> DecodeResult: ...
 
@@ -72,9 +114,9 @@ class StreamDecoder:
     sr: int
     def __init__(self, sr: int, priors: Optional[dict[str, Any]] = None, **config: Any) -> None: ...
     @classmethod
-    def resume(cls, snapshot: Snapshot, sr: int, half_life_s: Optional[float] = None, **config: Any) -> "StreamDecoder": ...
+    def resume(cls, sr: int, snapshot: Snapshot, half_life_s: Optional[float] = None, **config: Any) -> "StreamDecoder": ...
     def snapshot(self, text_context: bool = True) -> dict[str, Any]: ...
-    def push(self, samples: Samples) -> List[StreamEvent]: ...
+    def push(self, samples: Samples, *, dtype: Optional[DType] = None) -> List[StreamEvent]: ...
     def flush(self) -> List[StreamEvent]: ...
     @property
     def text(self) -> str: ...

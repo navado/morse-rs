@@ -5,6 +5,8 @@ import pytest
 
 import morse_rs
 
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[3]
+
 TEXT = "PARIS CQ DE W1ABC K"
 # Same rule as morse-decoder/tests/stream_latency.rs and the C/WASM tests.
 WARM_S, MAX_LATENCY_S, COLD_LATENCY_S = 3.0, 0.2, 3.0
@@ -141,7 +143,7 @@ def test_session_snapshot_resume_priors(fixtures):
     assert abs(ch["carrier_hz"] - 700) < 10 and abs(ch["timing"]["wpm"] - f["wpm"]) < 2
     assert snap["text_context"].endswith("W1ABC K")
     assert "text_context" not in d.snapshot(text_context=False)
-    r = morse_rs.StreamDecoder.resume(snap, sr, half_life_s=300)
+    r = morse_rs.StreamDecoder.resume(sr, snap, half_life_s=300)
     r.push(x)
     r.flush()
     assert r.text == TEXT
@@ -153,7 +155,11 @@ def test_session_snapshot_resume_priors(fixtures):
     m.flush()
     assert m.text == TEXT
     with pytest.raises(ValueError, match="newer"):
-        morse_rs.StreamDecoder.resume({"version": 99, "header": {}}, sr)
+        morse_rs.StreamDecoder.resume(sr, {"version": 99, "header": {}})
+    with pytest.raises(TypeError, match="sample rate comes first"):
+        morse_rs.StreamDecoder.resume(snap, sr)
+    k = morse_rs.StreamDecoder.resume(snapshot=snap, sr=sr)
+    assert k.sr == sr
     with pytest.raises(ValueError, match="speed"):
         morse_rs.StreamDecoder(sr, priors={"speed": 20})
 
@@ -168,3 +174,75 @@ def test_code_packs_pass_through(fixtures):
     assert "tokens" not in morse_rs.decode_pcm(load(f), f["sr"])
     with pytest.raises(ValueError, match="nope"):
         morse_rs.decode_pcm(load(f), f["sr"], codes=["nope"])
+
+
+RU_TEXT = "МЫ ВЫШЛИ ИЗ ДОМА РАНО УТРОМ И ПОШЛИ К РЕКЕ"
+RU_CODES = {"А": ".-", "В": ".--", "Д": "-..", "Е": ".", "З": "--..", "И": "..", "К": "-.-", "Л": ".-..", "М": "--", "Н": "-.", "О": "---", "П": ".--.", "Р": ".-.", "Т": "-", "У": "..-", "Ш": "----", "Ы": "-.--"}
+
+
+def render_ru(sr=8000, wpm=20):
+    """Clean 700 Hz keying of RU_TEXT (ITU Cyrillic codes)."""
+    u = round(1.2 / wpm * sr)
+    key = [0] * (sr // 2)
+    for w in RU_TEXT.split(" "):
+        for ch in w:
+            for el in RU_CODES[ch]:
+                key += [1] * (u if el == "." else 3 * u) + [0] * u
+            key += [0] * (2 * u)
+        key += [0] * (4 * u)
+    key += [0] * (sr // 2)
+    k = np.array(key, dtype=np.float32)
+    return (0.5 * k * np.sin(2 * np.pi * 700 * np.arange(len(k)) / sr)).astype(np.float32)
+
+
+def test_load_pack_and_decode_russian(tmp_path):
+    ru = ROOT / "packs" / "ru.mpk"
+    info = morse_rs.load_pack(ru)
+    assert (info["id"], info["lang"]) == ("ru", "ru")
+    assert morse_rs.load_pack(ru.read_bytes()) == info
+    assert morse_rs.loaded_packs()[0]["id"] == "en"
+    assert any(p["id"] == "ru" for p in morse_rs.loaded_packs())
+    assert morse_rs.decode_pcm(render_ru(), 8000, packs=["ru"])["text"] == RU_TEXT
+    with pytest.raises(morse_rs.MorseError, match="invalid pack"):
+        morse_rs.load_pack(bytes(37))
+    with pytest.raises(OSError):
+        morse_rs.load_pack(tmp_path / "missing.mpk")
+
+
+def test_morse_error_and_ranges():
+    assert issubclass(morse_rs.MorseError, ValueError)
+    for sr in (0, 100, 999, 384001, -1, 2**40, 8000.5):
+        with pytest.raises(morse_rs.MorseError, match="sample rate"):
+            morse_rs.decode_pcm([0.0] * 10, sr)
+    with pytest.raises(morse_rs.MorseError, match="sample rate"):
+        morse_rs.StreamDecoder(100)
+    with pytest.raises(morse_rs.MorseError, match="NaN"):
+        morse_rs.decode_pcm([0.0] * 10, 8000, lm_weight=float("nan"))
+    with pytest.raises(morse_rs.MorseError, match="out of range"):
+        morse_rs.StreamDecoder(8000, analysis_hop_s=0)
+    with pytest.raises(morse_rs.MorseError, match="out of range"):
+        morse_rs.decode_pcm([0.0] * 10, 8000, smooth_stages=10**9)
+    with pytest.raises(morse_rs.MorseError, match="pin_hz"):
+        morse_rs.StreamDecoder(8000, pin_hz=1e9)
+    with pytest.raises(morse_rs.MorseError, match="carrier_hz"):
+        morse_rs.StreamDecoder(8000, priors=morse_rs.Priors(carrier_hz=-5))
+    with pytest.raises(morse_rs.MorseError):
+        morse_rs.decode_file(ROOT / "README.md")
+
+
+def test_raw_bytes_need_a_dtype(fixtures):
+    f = fixtures[0]
+    x = load(f)
+    with pytest.raises(morse_rs.MorseError, match="dtype"):
+        morse_rs.decode_pcm(x.tobytes(), f["sr"])
+    assert morse_rs.decode_pcm(x.astype("<f4").tobytes(), f["sr"], dtype="f32")["text"] == TEXT
+    assert morse_rs.decode_pcm((x * 32767).astype("<i2").tobytes(), f["sr"], dtype="i16")["text"] == TEXT
+    assert morse_rs.decode_pcm(memoryview(array("f", x.tolist())), f["sr"])["text"] == TEXT
+    with pytest.raises(morse_rs.MorseError, match="dtype"):
+        morse_rs.decode_pcm(x, f["sr"], dtype="f32")
+    with pytest.raises(morse_rs.MorseError, match="dtype"):
+        morse_rs.decode_pcm(b"\0\0", f["sr"], dtype="u8")
+    d = morse_rs.StreamDecoder(f["sr"])
+    d.push((x * 32767).astype("<i2").tobytes(), dtype="i16")
+    d.flush()
+    assert d.text == TEXT
