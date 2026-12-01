@@ -29,5 +29,14 @@ tempfile = "3"
 lto = "thin"
 codegen-units = 1
 
+# Small builds for the browser and phones: `--profile lite` (see
+# scripts/build-bindings.sh). Size over speed, panics abort.
+[profile.lite]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+panic = "abort"
+strip = true
+
 [profile.dev]
 opt-level = 1
