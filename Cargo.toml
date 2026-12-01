@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "bindings/core", "bindings/c", "bindings/python"]
+members = ["crates/*", "bindings/core", "bindings/c", "bindings/python", "bindings/uniffi"]
 
 [workspace.package]
 version = "0.1.0"
