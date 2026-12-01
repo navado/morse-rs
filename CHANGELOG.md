@@ -49,5 +49,12 @@ First public release.
 
 - MIT licence. Pack licences are in `packs/LICENSE` (some packs are
   CC BY-SA 4.0), and dependency licences in `THIRD_PARTY.md`.
-- CI on Linux, macOS and Windows. A release workflow builds the CLI, the C
-  library, Python wheels and the wasm bundle.
+- CI on Linux, macOS and Windows. A release workflow runs the CI checks,
+  then builds the CLI, the C library, Python wheels and sdist and the wasm
+  bundle; it can be dry-run by hand without publishing.
+- Linux CLI binaries come without microphone input (no ALSA needed) and as
+  `-capture` variants that need `libasound.so.2`.
+- The `morse` CLI binary is `MIT AND CC-BY-SA-4.0 AND Unicode-3.0`, since it
+  bundles the packs. The wheel carries LICENSE and THIRD_PARTY.md.
+- The repository URLs keep an `OWNER` placeholder until
+  `scripts/set-owner.sh <github-user>` fills it in (RELEASING.md).
