@@ -10,8 +10,10 @@
 // Then scripts/encode-media.sh turns the recordings into docs/media/*.mp4/.gif.
 // Needs playwright-core and its Chromium (PLAYWRIGHT_CORE: path to the
 // package; default: resolved from node_modules) and python3 for the light
-// relay. Uses ports 8082-8089 only.
+// relay. Ports: CAPTURE_STATIC_PORT and CAPTURE_RELAY_PORT, or else the
+// first free ones in 8082-8089 (never 8081).
 import http from "node:http";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -31,6 +33,18 @@ for (const p of ["light", "live", "band-live", "playground"]) {
 }
 
 // ---------------------------------------------------------------- servers
+// the port from the environment, or the first free one in 8082-8089
+async function pickPort(env, skip = []) {
+  if (process.env[env]) return +process.env[env];
+  for (let p = 8082; p <= 8089; p++) {
+    if (skip.includes(p)) continue;
+    const free = await new Promise((ok) => {
+      const s = net.createServer().once("error", () => ok(false)).listen(p, "127.0.0.1", () => s.close(() => ok(true)));
+    });
+    if (free) return p;
+  }
+  throw new Error(`no free port in 8082-8089 (set ${env})`);
+}
 function staticServer(root, port) {
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
   const srv = http.createServer((req, res) => {
@@ -172,11 +186,14 @@ async function capture(name, url, { media, init = [], run, seconds, shotAt = sec
 const servers = [];
 let relay = null;
 try {
-  servers.push(await staticServer(web, 8086));
-  relay = await lightRelay(8083);
+  const sp = await pickPort("CAPTURE_STATIC_PORT");
+  servers.push(await staticServer(web, sp));
+  const rp = await pickPort("CAPTURE_RELAY_PORT", [sp]);
+  relay = await lightRelay(rp);
+  const S = `http://127.0.0.1:${sp}`, R = `http://127.0.0.1:${rp}`;
   const msg = (text, wpm, pause = 2.5) => ({ ...schedule(text, wpm, pause), lead: 1.0, tone: 650 });
 
-  await capture("playground", "http://127.0.0.1:8086/playground/", {
+  await capture("playground", S + "/playground/", {
     seconds: 20,
     shotAt: 8.5,
     run: async (p) => {
@@ -188,7 +205,7 @@ try {
     },
   });
 
-  await capture("light-camera", "http://127.0.0.1:8083/camera.html", {
+  await capture("light-camera", R + "/camera.html", {
     media: msg("CQ CQ DE M0RSE K", 12, 2.0),
     seconds: 30,
     run: async (p) => {
@@ -199,7 +216,7 @@ try {
     },
   });
 
-  await capture("live", "http://127.0.0.1:8086/live/index.html", {
+  await capture("live", S + "/live/index.html", {
     media: msg("CQ CQ DE M0RSE M0RSE K", 20, 2.0),
     seconds: 22,
     run: async (p) => {
@@ -209,7 +226,7 @@ try {
   });
 
   const hook = fs.readFileSync(path.join(web, "band-live/hook.js"), "utf8");
-  await capture("band-view", "http://127.0.0.1:8086/band-live/mock-websdr.html", {
+  await capture("band-view", S + "/band-live/mock-websdr.html", {
     init: ['window.__morseBase = "/band-live/";', hook],
     seconds: 30,
     run: async (p) => {
@@ -220,7 +237,7 @@ try {
     },
   });
 
-  await capture("rig", "http://127.0.0.1:8086/rig/index.html", {
+  await capture("rig", S + "/rig/index.html", {
     media: msg("PARIS", 15, 1.5),
     view: { width: 430, height: 900 },
     seconds: 8,
