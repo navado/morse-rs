@@ -8,3 +8,5 @@
 /.playwright-mcp/
 /tools/band-live/morse.wasm
 /tools/light/morse.wasm
+/tools/live/morse.wasm
+/tools/live/test/*.png
