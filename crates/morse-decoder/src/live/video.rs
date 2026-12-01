@@ -80,11 +80,15 @@ pub(crate) struct VideoIn {
     pub last_t: Option<f64>,
     dts: VecDeque<f64>,
     pub next_discover: f64,
+    /// Light of the last search (grid cells, dark), waiting for a second
+    /// search that agrees: a short window can read the light in the wrong
+    /// polarity (word gaps as marks).
+    pub candidate: Option<([usize; 4], bool)>,
 }
 
 impl VideoIn {
     pub fn new(shape: Shape) -> Self {
-        Self { shape, mode: Mode::Grid(VecDeque::new()), last_t: None, dts: VecDeque::new(), next_discover: f64::NEG_INFINITY }
+        Self { shape, mode: Mode::Grid(VecDeque::new()), last_t: None, dts: VecDeque::new(), next_discover: f64::NEG_INFINITY, candidate: None }
     }
 
     pub fn note_frame(&mut self, t: f64) {
@@ -106,6 +110,16 @@ impl VideoIn {
         d.sort_by(|a, b| a.total_cmp(b));
         (1.0 / d[d.len() / 2].max(1e-3)) as f32
     }
+}
+
+/// Two searches found the same light: the centre of each box lies in the
+/// other, same polarity.
+pub(crate) fn same_light(a: ([usize; 4], bool), b: ([usize; 4], bool)) -> bool {
+    let inside = |r: [usize; 4], q: [usize; 4]| {
+        let (cx, cy) = (2 * q[0] + q[2], 2 * q[1] + q[3]);
+        (2 * r[0]..=2 * (r[0] + r[2])).contains(&cx) && (2 * r[1]..=2 * (r[1] + r[3])).contains(&cy)
+    };
+    a.1 == b.1 && inside(a.0, b.0) && inside(b.0, a.0)
 }
 
 /// Brightness trace to tone: levels over the whole trace, synthesised from

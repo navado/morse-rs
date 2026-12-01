@@ -47,7 +47,7 @@ pub use track::Word;
 
 use buffers::{dither, Levels, Resampler, SampleRing, ToneSynth};
 use track::Track;
-use video::{trace_tone, Mode, Roi, Shape, VideoIn};
+use video::{same_light, trace_tone, Mode, Roi, Shape, VideoIn};
 
 use crate::stream::{StreamConfig, StreamStats};
 use crate::types::{DecoderConfig, Pcm, Status};
@@ -669,11 +669,21 @@ impl LiveSession {
         let cfg = self.cfg;
         let Some(vin) = self.vin.as_mut() else { return };
         let Mode::Grid(frames) = &vin.mode else { return };
-        let (Some(roi), Some(pol)) = (res.video.roi, res.video.polarity) else { return };
-        if res.result.status != Status::Ok || res.result.text.trim().is_empty() || frames.is_empty() {
+        let found = match (res.video.roi, res.video.polarity) {
+            (Some(roi), Some(pol)) if res.result.status == Status::Ok && !res.result.text.trim().is_empty() && !frames.is_empty() => Some((roi, pol == Polarity::Dark)),
+            _ => None,
+        };
+        // accept a light once two searches in a row agree on it
+        let prev = std::mem::replace(&mut vin.candidate, found);
+        let Some((roi, dark)) = found.filter(|f| prev.is_some_and(|p| same_light(p, *f))) else {
+            if found.is_some() {
+                // look again soon
+                vin.next_discover = vin.next_discover.min(vin.last_t.unwrap_or(0.0) + 0.5 * cfg.video.discover_every_s);
+            }
             return;
-        }
-        let dark = pol == Polarity::Dark;
+        };
+        vin.candidate = None;
+        let pol = if dark { Polarity::Dark } else { Polarity::Bright };
         let trace: VecDeque<(f64, f32)> = frames.iter().map(|(t, g)| (*t, vin.shape.roi_mean(g, roi))).collect();
         let t_first = trace.front().expect("frames").0;
         let t_last = trace.back().expect("frames").0;
