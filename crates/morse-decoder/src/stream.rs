@@ -413,8 +413,9 @@ impl StreamDecoder {
         let cfg = self.cfg;
         let l = self.locked.as_mut().expect("locked");
         let warm = l.est.filter(|_| l.marks >= cfg.cold_marks && l.misfit <= cfg.decoder.max_misfit);
-        // evidence is computed per hop on the tail, not here
-        let acfg = DecoderConfig { soft_flips: false, ..cfg.decoder };
+        // evidence is computed per hop on the tail, not here; the M12 net
+        // is batch-only (the tail re-read has no neural path yet)
+        let acfg = DecoderConfig { soft_flips: false, neural: false, ..cfg.decoder };
         let Some(mut a) = analyse(&l.bb, &acfg, warm, !closed) else {
             return false;
         };

@@ -1062,7 +1062,8 @@ pub fn decode_taps(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
         if marks.len() < 2 {
             continue;
         }
-        let r = decode_carrier(&tap_baseband(marks, pcm.duration_s() + 0.2), carrier, cfg);
+        // the M12 net is trained on radio audio, not tap marks
+        let r = decode_carrier(&tap_baseband(marks, pcm.duration_s() + 0.2), carrier, &DecoderConfig { neural: false, ..*cfg });
         let sc = text_score(&r, cfg) - if i == 0 { 0.0 } else { INVERT_MARGIN };
         if best.as_ref().is_none_or(|b| sc > b.0) {
             best = Some((sc, r));

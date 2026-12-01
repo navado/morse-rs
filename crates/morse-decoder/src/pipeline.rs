@@ -116,6 +116,12 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
             (est, Some(ev))
         }
     };
+    // M12: the neural net's per-sample LLR, once per baseband
+    let nn = cfg.neural.then(|| crate::neural::sample_llr(bb));
+    // share of samples the net is unsure of (|LLR| < 2)
+    let unsure = nn.as_ref().map_or(0.0, |l| l.iter().filter(|v| v.abs() < 2.0).count() as f32 / l.len().max(1) as f32);
+    // fading clips stay with the soft detector (evidence and candidates)
+    let mut faded = false;
     // smoothing matched to the current dit estimate, until stable
     let passes = if warm.is_some() { cfg.refine_passes.max(1) } else { cfg.refine_passes };
     for _ in 0..passes {
@@ -126,6 +132,7 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
         let mut e = pass_env(&env, smooth, 0.3 * est.dit_s, cfg.smooth_stages, 0.0, false);
         let mut next = estimate(&settled(&e.0)).unwrap_or(est);
         let use_soft = cfg.soft || (cfg.soft_auto && fading(&env, &est));
+        faded = use_soft;
         if use_soft {
             // soft detector as a candidate; forced, it replaces the adaptive one
             let es = pass_env(&env, smooth, 0.3 * est.dit_s, cfg.smooth_stages, soft_window_s(Some(&est)), true);
@@ -141,6 +148,14 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
                 (e, next) = (ea, na);
             }
         }
+        if let Some(llr) = nn.as_ref().filter(|_| !use_soft && unsure / (1.0 + est.wpm / 20.0) >= NEURAL_MIN_UNC && unsure <= NEURAL_MAX_UNSURE) {
+            let p = DetectorParams { smooth_s: smooth, stages: cfg.smooth_stages, glitch_s: 0.3 * est.dit_s, window_s: 0.0, soft: false, floor: e.1.floor, peak: e.1.peak };
+            let en = (merge_glitches(&crate::neural::neural_events(llr, bb.rate_hz, NEURAL_HYST), p.glitch_s), p);
+            let nn_est = estimate(&settled(&en.0)).unwrap_or(est);
+            if fit_score(&settled(&en.0), nn_est.dit_s) < fit_score(&settled(&e.0), next.dit_s) {
+                (e, next) = (en, nn_est);
+            }
+        }
         let stable = (next.dit_s / est.dit_s - 1.0).abs() < 0.02;
         est = next;
         ev = Some(e);
@@ -153,9 +168,36 @@ pub fn analyse(bb: &Baseband, cfg: &DecoderConfig, warm: Option<TimingEstimate>,
     for e in &mut events {
         e.start_s += bb.start_s;
     }
-    let evidence = if cfg.soft_flips { evidence_for(bb, &events, &det, &est) } else { vec![] };
+    let evidence = match (nn.as_ref().filter(|_| !faded), cfg.soft_flips) {
+        (_, false) => vec![],
+        (Some(llr), true) => crate::neural::neural_evidence(&events, llr, bb.rate_hz, bb.start_s, NEURAL_CORR, FLIP_MAX_DITS * est.dit_s * 1.5),
+        (None, true) => evidence_for(bb, &events, &det, &est),
+    };
     Some(Analysis { events, est, misfit, det, evidence })
 }
+
+/// Net LLR samples per independent value in the neural evidence
+/// (tuning seed, 0 dB: 4 -> 31.8, 16 -> 31.5, 32 -> 31.7 %).
+const NEURAL_CORR: f32 = 16.0;
+
+/// Hysteresis of the neural events, nats (tuning seed: 0.3 vs 1.0 lowers
+/// 0 dB CER by 0.8 pp).
+const NEURAL_HYST: f32 = 0.3;
+
+/// The net's events are a candidate only when the clip is noisy for the
+/// net: the share of samples with |LLR| < 2, over `1 + wpm / 20` (the
+/// share grows with the number of edges). About 0.02-0.04 at 3-12 dB and
+/// 0.06-0.08 at 0 dB on the tuning seed, whatever the jitter; heavy jitter
+/// raises the timing misfit but not this, and there the net's events read
+/// worse than the thresholds.
+const NEURAL_MIN_UNC: f32 = 0.055;
+
+/// Above this share of unsure samples (not normalised by speed) the clip
+/// is below the net's training range (-3 dB): 0.25-0.39 at -3 dB,
+/// 0.38-0.50 at -4.5 dB, 0.5-0.6 at -6 dB on the tuning seed. There the
+/// net's events fit Morse timing better than noise thresholds do and
+/// would pass the confidence check as garbage text.
+const NEURAL_MAX_UNSURE: f32 = 0.45;
 
 /// Characters and word breaks of an analysis, read as `cfg` says: the
 /// lattice (duration model, beam, prior) or the fixed thresholds.
@@ -284,7 +326,9 @@ pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> D
     let Some(a) = analyse(bb, cfg, None, false) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
-    if cfg.non_morse_gate && non_morse(&a) {
+    // the gate is tuned on the soft detector's evidence
+    let gate = |a: &Analysis| if cfg.neural && cfg.soft_flips { non_morse(&Analysis { evidence: evidence_for(bb, &a.events, &a.det, &a.est), ..a.clone() }) } else { non_morse(a) };
+    if cfg.non_morse_gate && gate(&a) {
         return DecodeResult { status: Status::LowConfidence, wpm: Some(a.est.wpm), carrier_hz: Some(carrier.freq_hz), timing_misfit: Some(a.misfit), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
     }
     let codes = cfg.codes.set();

@@ -819,7 +819,8 @@ fn decode_grid(g: Grid, width: usize, height: usize, fps: f32, cfg: &DecoderConf
         for pol in [Polarity::Bright, Polarity::Dark] {
             let bb = baseband(&tr.x, fps, pol == Polarity::Dark);
             let car = Carrier { freq_hz: 0.0, peak_db: snr, threshold_db: 0.0 };
-            let r = decode_carrier(&bb, car, cfg);
+            // the M12 net is trained on radio audio, not brightness traces
+            let r = decode_carrier(&bb, car, &DecoderConfig { neural: false, ..*cfg });
             let dit_frames = r.wpm.map_or(f32::INFINITY, |w| fps * 1.2 / w);
             let q = rank(&r) + long_marks(&tr.x, pol == Polarity::Dark, dit_frames);
             all.push(Cand { q, r, seed: *s, path: path.clone(), pol, snr });

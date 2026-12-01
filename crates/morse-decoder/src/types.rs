@@ -137,11 +137,19 @@ pub struct DecoderConfig {
     /// Bonus per complete code token in the beam search, nats (times the
     /// token's boost). 0 keeps the annotation but not the scoring.
     pub code_weight: f32,
+    /// M12: the small neural net (`neural`, per-frame P(key down) trained
+    /// on synthetic audio only) gives the lattice its soft evidence, and
+    /// its own key events become a detector candidate (chosen by timing
+    /// fit) when the clip is noisy for the net; clips that fade stay with
+    /// the soft detector. On by default in batch decoding (held-out 0 dB
+    /// CER 31.9 -> 22.7 %, >= 3 dB 4.52 -> 4.48 %); the streaming decoder
+    /// does not use it yet.
+    pub neural: bool,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0, codes: crate::codes::ActiveCodes::default(), code_weight: 2.0 }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All, packs: crate::pack::ActivePacks::default(), switch_penalty: 3.0, codes: crate::codes::ActiveCodes::default(), code_weight: 2.0, neural: true }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Held-out synthetic evaluation and the non-Morse (noise) set.
 //!
-//! morse-heldout --out out/heldout-m4.md [--no-lattice] [--lm-weight W] [--set synth|noise|all]
+//! morse-heldout --out out/heldout-m4.md [--no-lattice] [--lm-weight W] [--set synth|noise|all] [--config JSON]
 //!
 //! Tune on this set, not on M1; check on M1 and on real recordings.
 
@@ -55,6 +55,10 @@ struct Args {
     /// Seconds per noise clip (5 clips per kind).
     #[arg(long, default_value_t = 60.0)]
     noise_secs: f64,
+    /// Decoder settings as JSON over the defaults (applied before the
+    /// flags above), e.g. `{"neural": true}`.
+    #[arg(long)]
+    config: Option<String>,
 }
 
 #[derive(Serialize, Default, Clone)]
@@ -93,7 +97,10 @@ fn stream_text(pcm: &morse_decoder::Pcm, cfg: DecoderConfig) -> String {
 
 fn main() -> Result<()> {
     let a = Args::parse();
-    let mut cfg = DecoderConfig::default();
+    let mut cfg: DecoderConfig = match &a.config {
+        Some(j) => serde_json::from_str(j)?,
+        None => DecoderConfig::default(),
+    };
     if let Some(c) = &a.codes {
         cfg.codes = morse_decoder::ActiveCodes::from_ids(c).map_err(anyhow::Error::msg)?;
     }
@@ -122,6 +129,9 @@ fn main() -> Result<()> {
     }
     if cfg.soft_flips {
         name.push_str(&format!(", soft flips (base {})", cfg.flip_base));
+    }
+    if cfg.neural {
+        name.push_str(", neural S2 (M12)");
     }
     if !cfg.codes.is_empty() {
         let ids: Vec<String> = cfg.codes.packs().iter().map(|p| p.id.clone()).collect();
