@@ -16,7 +16,7 @@ use crate::frontend::{carrier_offset, envelope_bb_k, Baseband, Carrier, CarrierS
 use crate::detector::{event_evidence, soft_levels, soft_window_s, SoftLevels};
 use crate::lattice::{decode_lattice_soft, DurationModel, FLIP_MAX_DITS};
 use crate::lookup::{tokens, Token};
-use crate::pipeline::{analyse, DetectorParams};
+use crate::pipeline::{analyse, evidence_for, non_morse_verdict, DetectorParams};
 use crate::prior::Prior;
 use crate::timing::TimingEstimate;
 use crate::types::{DecoderConfig, Status};
@@ -30,6 +30,10 @@ const YOUNG_S: f64 = 20.0;
 const SWITCH_WINDOW_S: f64 = 10.0;
 /// How much stronger, dB.
 const SWITCH_DB: f32 = 3.0;
+/// Full analyses between two non-Morse checks.
+const NON_MORSE_EVERY: u64 = 4;
+/// Sure marks the stream's non-Morse gate needs for a verdict.
+const STREAM_GATE_MARKS: usize = 40;
 const AGREE_HYPS: usize = 4;
 /// Only hypotheses within this many nats of the best must agree.
 const AGREE_NATS: f64 = 6.0;
@@ -122,6 +126,9 @@ struct Locked {
     full_t: f64,
     /// Full analyses so far.
     fulls: u64,
+    /// Last verdict of the non-Morse gate.
+    non_morse: Option<bool>,
+    morse_votes: u32,
     /// Another carrier may still take over (no final yet, young lock).
     switchable: bool,
     /// Current mixing frequency (follows drift) and when it last moved.
@@ -361,6 +368,8 @@ impl StreamDecoder {
             fulls: 0,
             freq: c.freq_hz,
             switchable: self.pin.is_none(),
+            non_morse: None,
+            morse_votes: 0,
             retune_t: self.now(),
             lock_t: self.now(),
             stable: false,
@@ -400,7 +409,24 @@ impl StreamDecoder {
         l.marks = a.events.iter().filter(|e| e.on).count();
         l.est = Some(a.est);
         l.misfit = a.misfit;
-        let confident = a.misfit <= cfg.decoder.max_misfit && l.marks > 0;
+        let mut confident = a.misfit <= cfg.decoder.max_misfit && l.marks > 0;
+        if confident && cfg.decoder.non_morse_gate {
+            // the keying's kind does not change quickly: check every few full analyses
+            // a "not Morse" verdict sticks for the lock; finals wait for two
+            // "Morse" verdicts in a row (the feature is noisy near its threshold)
+            if l.non_morse != Some(true) && (l.morse_votes < 2 || l.fulls.is_multiple_of(NON_MORSE_EVERY)) {
+                a.evidence = evidence_for(&l.bb, &a.events, &a.det, &a.est);
+                match non_morse_verdict(&a, STREAM_GATE_MARKS) {
+                    Some(true) => l.non_morse = Some(true),
+                    Some(false) => {
+                        l.non_morse = Some(false);
+                        l.morse_votes += 1;
+                    }
+                    None => l.morse_votes = 0,
+                }
+            }
+            confident = l.non_morse != Some(true);
+        }
         if confident {
             if let Some(e) = a.events.iter().rev().find(|e| e.on) {
                 l.active_t = l.active_t.max(e.start_s + e.dur_s);
@@ -508,8 +534,12 @@ impl StreamDecoder {
         let same = |a: &Token, b: &Token| a.text == b.text && a.raw == b.raw && (a.start_s - b.start_s).abs() < 1e-6;
         let agree = if cfg.final_needs_agreement { hyps.iter().skip(1).map(|h| fresh.iter().zip(h).take_while(|(a, b)| same(a, b)).count()).min().unwrap_or(fresh.len()) } else { fresh.len() };
         self.diff(fresh);
-        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks && l.stable);
-        self.finalise(closed, mature, now, agree);
+        // nothing is final before the non-Morse gate has a verdict
+        let mature = self.locked.as_ref().is_some_and(|l| l.marks >= cfg.cold_marks && l.stable && (!cfg.decoder.non_morse_gate || l.non_morse == Some(false) && l.morse_votes >= 2 || l.non_morse.is_none() && now - l.lock_t >= 0.8 * cfg.history_s));
+        // age finalises too, but not while the non-Morse gate has no verdict
+        let young = |l: &Locked| now - l.lock_t < 0.8 * cfg.history_s;
+        let gated = cfg.decoder.non_morse_gate && self.locked.as_ref().is_some_and(|l| l.morse_votes < 2 && young(l));
+        self.finalise(closed, mature, now, agree, gated);
     }
 
     fn diff(&mut self, fresh: Vec<Token>) {
@@ -543,7 +573,7 @@ impl StreamDecoder {
 
     /// Look-ahead finalisation waits for a `mature` estimate (enough marks);
     /// age and end of input finalise regardless.
-    fn finalise(&mut self, closed: bool, mature: bool, now: f64, agree: usize) {
+    fn finalise(&mut self, closed: bool, mature: bool, now: f64, agree: usize, hold: bool) {
         let mut upto = 0; // number of leading segments to finalise
         if closed {
             upto = self.shown.len();
@@ -556,7 +586,7 @@ impl StreamDecoder {
             if upto > agree {
                 upto = breaks.iter().rev().map(|&b| b + 1).find(|&b| b <= agree).unwrap_or(0);
             }
-            while upto < self.shown.len() && self.shown[upto].tok.start_s < now - self.cfg.max_partial_s {
+            while !hold && upto < self.shown.len() && self.shown[upto].tok.start_s < now - self.cfg.max_partial_s {
                 upto += 1;
             }
         }

@@ -179,11 +179,51 @@ pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
     decode_carrier(&bb, carrier, cfg)
 }
 
+/// Keying that is clean but not Morse (random telegraph, other on/off
+/// keyed modes). Among the events the soft detector is sure of (evidence
+/// beyond 3 nats either way), the share of marks that fall between the dit and dah classes
+/// (1.7-2.3 dit means) or beyond 4.2 is the feature: Morse with 25 %
+/// jitter reached at most 0.18 on the held-out set (>= 3 dB), 45-baud OOK
+/// about 0.32, random telegraph 0.16-0.23 with a timing misfit of 0.12 or
+/// more (Morse at most 0.093). Not Morse when the share is at least 0.25,
+/// or at least 0.12 with a misfit of at least 0.11.
+pub fn non_morse(a: &Analysis) -> bool {
+    non_morse_verdict(a, 20) == Some(true)
+}
+
+/// `non_morse`, or `None` while fewer than `min_marks` sure marks are known.
+pub fn non_morse_verdict(a: &Analysis, min_marks: usize) -> Option<bool> {
+    let first = a.events.iter().position(|e| e.on)?;
+    let last = a.events.iter().rposition(|e| e.on)?;
+    let u = DurationModel::fit(&a.events, &a.est).marks[0].mean_s;
+    let (mut n, mut mid) = (0usize, 0usize);
+    for (i, e) in a.events.iter().enumerate().take(last + 1).skip(first) {
+        // long events (NaN: not computed) do not count: only short marks can sit
+        // between the classes
+        if !e.on || a.evidence.get(i).is_some_and(|v| v.is_nan() || v.abs() <= 3.0) {
+            continue;
+        }
+        n += 1;
+        let r = e.dur_s / u;
+        if (1.7..2.3).contains(&r) || r > 4.2 {
+            mid += 1;
+        }
+    }
+    if n < min_marks {
+        return None;
+    }
+    let share = mid as f64 / n as f64;
+    Some(share >= 0.25 || (share >= 0.12 && a.misfit >= 0.11))
+}
+
 /// Decode one carrier from its baseband.
 pub fn decode_carrier(bb: &Baseband, carrier: Carrier, cfg: &DecoderConfig) -> DecodeResult {
     let Some(a) = analyse(bb, cfg, None, false) else {
         return DecodeResult::no_signal(Some(carrier.peak_db));
     };
+    if cfg.non_morse_gate && non_morse(&a) {
+        return DecodeResult { status: Status::LowConfidence, wpm: Some(a.est.wpm), carrier_hz: Some(carrier.freq_hz), timing_misfit: Some(a.misfit), ..DecodeResult::no_signal(Some(carrier.peak_db)) };
+    }
     let (mut text, raw) = if cfg.lattice {
         let t = read_tokens(&a, cfg, true);
         (t.iter().map(|t| t.text.as_str()).collect::<String>().trim_end().to_string(), t.into_iter().map(|t| t.raw).collect())

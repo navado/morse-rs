@@ -95,13 +95,15 @@ pub struct DecoderConfig {
     /// synthetic set: 0 -> -3 lowers CER at 0 dB from 32.5 to 31.8 %, and at
     /// >= 3 dB from 4.59 to 4.55 %; -6 starts to hurt at >= 3 dB).
     pub flip_base: f32,
+    /// Return no text for clean keying that is not Morse (`pipeline::non_morse`).
+    pub non_morse_gate: bool,
     /// Channels `decode_pcm_channels` decodes.
     pub channels: ChannelMode,
 }
 
 impl Default for DecoderConfig {
     fn default() -> Self {
-        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, channels: ChannelMode::All }
+        Self { min_peak_db: 2.0, first_pass_smooth_s: [0.006, 0.012, 0.025, 0.05], smooth_dits: 0.5, refine_passes: 4, max_misfit: 0.14, emit_low_confidence: false, smooth_stages: 3, adaptive_window_dits: 12.0, lattice: true, lm_weight: 1.0, beam: 32, prior_uniform: 0.1, track_drift: true, soft: false, soft_auto: true, soft_flips: true, flip_base: -3.0, non_morse_gate: true, channels: ChannelMode::All }
     }
 }
 

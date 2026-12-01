@@ -431,7 +431,7 @@ pub fn decode_lattice_soft(events: &[KeyEvent], evidence: Option<&[f32]>, model:
         // read as the opposite: joins the open run (not the last mark)
         if let (Some(base), Some(ev)) = (cfg.flip_base, evidence) {
             if i + 1 < last && e.dur_s < max_flip {
-                let against = if e.on { ev[i] } else { -ev[i] }.max(0.0) as f64;
+                let against = if e.on { ev[i] } else { -ev[i] }.max(0.0) as f64; // NaN (long event) -> 0
                 let flippable = if against < FLIP_MAX_AGAINST { states.as_slice() } else { &[] };
                 // states are best first: only those near the best may flip
                 let floor = flippable.first().map_or(0.0, |s| s.score) - FLIP_BEAM_NATS;

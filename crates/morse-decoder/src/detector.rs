@@ -459,7 +459,8 @@ pub(crate) fn events_soft(env: &Envelope, lv: &SoftLevels) -> Vec<KeyEvent> {
 /// envelope's samples are not independent within it). `env` starts at
 /// stream time `t0_s`; `lv` was computed on an envelope starting at
 /// `lv_t0_s` (a stream reuses the levels of its last full analysis).
-/// Events longer than `max_dur_s` get 0 (they are never flipped).
+/// Events longer than `max_dur_s` get NaN (not computed: they are never
+/// flipped, and a long event is sure anyway).
 pub fn event_evidence(events: &[KeyEvent], env: &Envelope, t0_s: f64, lv: &SoftLevels, lv_t0_s: f64, smooth_s: f32, max_dur_s: f64) -> Vec<f32> {
     let rate = env.rate_hz as f64;
     let ns = (smooth_s as f64 * rate).max(1.0) as f32;
@@ -473,7 +474,7 @@ pub fn event_evidence(events: &[KeyEvent], env: &Envelope, t0_s: f64, lv: &SoftL
         .iter()
         .map(|e| {
             if e.dur_s > max_dur_s {
-                return 0.0;
+                return f32::NAN;
             }
             let i0 = (((e.start_s - t0_s) * rate).round().max(0.0) as usize).min(n);
             let i1 = (((e.start_s + e.dur_s - t0_s) * rate).round().max(0.0) as usize).min(n);

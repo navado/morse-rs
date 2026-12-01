@@ -20,7 +20,7 @@ pub use timing::{classify, estimate, fit_score, TimingEstimate};
 mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
-pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, evidence_for, fading, read_tokens, Analysis, DetectorParams};
+pub use pipeline::{analyse, decode_carrier, decode_file, decode_pcm, evidence_for, fading, non_morse, non_morse_verdict, read_tokens, Analysis, DetectorParams};
 
 mod lattice;
 mod prior;
