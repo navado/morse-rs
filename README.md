@@ -124,6 +124,10 @@ $ morse stream cq.wav                   # one JSON event per line on stdout, fin
 $ morse stream --snapshot station.json cq.wav       # save what it learned
 $ morse stream --resume station.json next.wav       # start warm
 $ morse listen --wav cq.wav --realtime  # a file through the live path, paced in real time
+[    1.20] partial  C
+...
+[    3.78] redecode Audio Lock 0.00-3.76 s: CQ C
+...
 [   14.91] final    CQ CQ DE DL1ABC DL1ABC K
 $ morse listen                          # the microphone (needs a `capture` build)
 $ morse packs list                      # language and code packs
