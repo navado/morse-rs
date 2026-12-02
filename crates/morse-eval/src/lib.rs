@@ -21,4 +21,4 @@ pub use langs::{
     PACK_SPECS,
 };
 pub use metrics::{cer, normalize, wer};
-pub use rbn::{call_tokens, chance_match_rate, load_rbn, spots_in, unreadable_call_tokens, ClipWindow, Spot};
+pub use rbn::{call_tokens, chance_match_rate, load_rbn, rbn_file_in, rbn_url, sideband, spots_in, unreadable_call_tokens, ClipWindow, Spot};

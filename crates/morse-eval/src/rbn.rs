@@ -81,6 +81,28 @@ pub fn spots_in<'a>(spots: &'a [Spot], w: &ClipWindow) -> Vec<&'a Spot> {
     out
 }
 
+/// How a clip's audio maps to RF: `rf_khz = dial_khz + sign * tone_khz`,
+/// and the RF passband `(lo, hi)`. LSB, or a filter given below the dial
+/// (negative, as in the WebSDR CW mode), is the lower sideband; the filter
+/// edges count as audio offsets whatever their sign.
+pub fn sideband(dial_khz: f64, mode: &str, filter_khz: [f64; 2]) -> (f64, f64, f64) {
+    let sign = if mode.eq_ignore_ascii_case("LSB") || filter_khz[1] <= 0.0 { -1.0 } else { 1.0 };
+    let (a, b) = (dial_khz + sign * filter_khz[0].abs(), dial_khz + sign * filter_khz[1].abs());
+    (sign, a.min(b), a.max(b))
+}
+
+/// The day's file in the RBN archive (published the next day).
+pub fn rbn_url(date: &str) -> String {
+    format!("https://data.reversebeacon.net/rbn_history/{}.zip", date.replace('-', ""))
+}
+
+/// The unzipped RBN CSV for `date` ("YYYY-MM-DD") under `root`:
+/// `root/YYYYMMDD/YYYYMMDD.csv` or `root/YYYYMMDD.csv`, whichever exists.
+pub fn rbn_file_in(root: &Path, date: &str) -> Option<std::path::PathBuf> {
+    let d = date.replace('-', "");
+    [root.join(&d).join(format!("{d}.csv")), root.join(format!("{d}.csv"))].into_iter().find(|p| p.is_file())
+}
+
 /// Tokens shaped like amateur call signs: letters and digits, at least one
 /// digit followed by a letter, optional /suffix (e.g. YT7X, 9A5W, DL1ABC/P).
 /// Unique, in order of first appearance.

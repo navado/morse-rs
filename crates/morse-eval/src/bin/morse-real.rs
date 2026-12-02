@@ -1,9 +1,12 @@
 //! Score the decoder on real recordings against Reverse Beacon Network spots.
 //!
-//! morse-real --clips data/websdr --rbn 20261129.csv --out out/real.md
+//! morse-real --clips data/websdr --rbn data/rbn --out out/real.md
 //!
 //! Each clip is a WAV plus a JSON with `dial_khz`, `mode` (USB/LSB/CW),
-//! `filter_khz` and `start_utc` (see web/websdr/tap.js).
+//! `filter_khz` and `start_utc` (see web/websdr/tap.js). `--rbn` is one
+//! unzipped RBN daily CSV, or a directory holding `YYYYMMDD/YYYYMMDD.csv`
+//! (or `YYYYMMDD.csv`) per day; clips from a day with no RBN data are skipped
+//! with a note naming the file to download.
 //!
 //! Headline: calls confirmed in passband, i.e. our call-shaped tokens that
 //! an RBN skimmer spotted inside the clip's passband within ±5 min. The
@@ -12,21 +15,22 @@
 //! still spotted that day. Tokens that would be call-shaped but contain an
 //! unreadable character (`*`) are counted separately.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use morse_decoder::{decode_channels, read_wav, ChannelMode, DecoderConfig};
-use morse_eval::{call_tokens, chance_match_rate, load_rbn, spots_in, unreadable_call_tokens, ClipWindow};
+use morse_eval::{call_tokens, chance_match_rate, load_rbn, rbn_file_in, rbn_url, sideband, spots_in, unreadable_call_tokens, ClipWindow, Spot};
 use serde::Deserialize;
 
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
     clips: PathBuf,
-    /// Unzipped RBN daily CSV.
+    /// Unzipped RBN daily CSV, or a directory of them (`YYYYMMDD/YYYYMMDD.csv`
+    /// or `YYYYMMDD.csv`), looked up by each clip's date.
     #[arg(long)]
     rbn: PathBuf,
     #[arg(long)]
@@ -68,10 +72,47 @@ struct Meta {
     seconds: f64,
 }
 
+/// RBN spots by UTC date ("YYYY-MM-DD"): one file read up front, or a
+/// directory read one day at a time as clips need it.
+struct Rbn {
+    dir: Option<PathBuf>,
+    days: HashMap<String, Option<Vec<Spot>>>,
+}
+
+impl Rbn {
+    fn open(path: &Path) -> Result<Self> {
+        if path.is_dir() {
+            return Ok(Rbn { dir: Some(path.to_path_buf()), days: HashMap::new() });
+        }
+        if !path.is_file() {
+            bail!("RBN file {} not found: download a day's spots from {} and unzip them there, or pass a directory", path.display(), rbn_url("YYYYMMDD"));
+        }
+        let mut days: HashMap<String, Option<Vec<Spot>>> = HashMap::new();
+        for s in load_rbn(path)? {
+            let d = s.minute_utc.get(..10).unwrap_or_default().to_string();
+            days.entry(d).or_insert_with(|| Some(vec![])).get_or_insert_with(Vec::new).push(s);
+        }
+        Ok(Rbn { dir: None, days })
+    }
+
+    /// The day's spots, or None when there is no RBN data for it.
+    fn day(&mut self, date: &str) -> Result<Option<&[Spot]>> {
+        if !self.days.contains_key(date) {
+            let spots = match self.dir.as_deref().and_then(|d| rbn_file_in(d, date)) {
+                Some(f) => Some(load_rbn(&f)?),
+                None => None,
+            };
+            self.days.insert(date.to_string(), spots);
+        }
+        Ok(self.days[date].as_deref())
+    }
+}
+
 fn main() -> Result<()> {
     let a = Args::parse();
-    let spots = load_rbn(&a.rbn)?;
-    let day_calls: HashSet<&str> = spots.iter().map(|s| s.dx.as_str()).collect();
+    let mut rbn = Rbn::open(&a.rbn)?;
+    let mut missing: Vec<(String, String)> = vec![]; // (clip id, date)
+    let mut all_day_calls: HashSet<String> = HashSet::new();
     let mut cfg = DecoderConfig::default();
     if let Some(c) = &a.codes {
         cfg.codes = morse_decoder::ActiveCodes::from_ids(c).map_err(anyhow::Error::msg)?;
@@ -101,18 +142,24 @@ fn main() -> Result<()> {
     let mut metas: Vec<PathBuf> = std::fs::read_dir(&a.clips)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     metas.sort();
     for mp in metas {
-        let m: Meta = serde_json::from_str(&std::fs::read_to_string(&mp)?)?;
+        let m: Meta = serde_json::from_str(&std::fs::read_to_string(&mp)?).with_context(|| format!("reading clip metadata {}", mp.display()))?;
         let wav = mp.with_extension("wav");
         let Ok(pcm) = read_wav(&wav) else { continue };
         if pcm.duration_s() < 5.0 {
             continue;
         }
+        let date = m.start_utc.get(..10).unwrap_or_default().to_string();
+        let Some(spots) = rbn.day(&date)? else {
+            missing.push((m.id.clone(), date));
+            continue;
+        };
+        let day_calls: HashSet<&str> = spots.iter().map(|s| s.dx.as_str()).collect();
+        all_day_calls.extend(day_calls.iter().map(|c| c.to_string()));
         minutes += pcm.duration_s() / 60.0;
-        // audio tone f -> RF: USB dial + f, LSB dial - f; CW as USB around the dial
-        let sign = if m.mode.eq_ignore_ascii_case("LSB") { -1.0 } else { 1.0 };
-        let (lo, hi) = (m.dial_khz + sign * m.filter_khz[0], m.dial_khz + sign * m.filter_khz[1]);
-        let w = ClipWindow { lo_khz: lo.min(hi), hi_khz: lo.max(hi), start_utc: m.start_utc.clone(), seconds: m.seconds, slack_min: a.slack_min };
-        let expected = spots_in(&spots, &w);
+        // audio tone f -> RF: dial + f on the upper sideband, dial - f on the lower
+        let (sign, lo, hi) = sideband(m.dial_khz, &m.mode, m.filter_khz);
+        let w = ClipWindow { lo_khz: lo, hi_khz: hi, start_utc: m.start_utc.clone(), seconds: m.seconds, slack_min: a.slack_min };
+        let expected = spots_in(spots, &w);
         let chans = decode_channels(&pcm, &cfg, ChannelMode::All);
         let mut ours: Vec<String> = vec![];
         let mut texts = vec![];
@@ -157,6 +204,25 @@ fn main() -> Result<()> {
             texts.join("<br>")
         )?;
     }
+    let mut missing_days: Vec<&str> = missing.iter().map(|(_, d)| d.as_str()).collect();
+    missing_days.sort();
+    missing_days.dedup();
+    for d in &missing_days {
+        let ids: Vec<&str> = missing.iter().filter(|(_, x)| x == d).map(|(i, _)| i.as_str()).collect();
+        let place = if rbn.dir.is_some() { "no file for that day in" } else { "not in" };
+        eprintln!(
+            "morse-real: skipped {} clip(s) from {d}: no RBN spots for that day ({place} {}). RBN publishes a day's spots the next day: {} (unzip to data/rbn/{}/). Clips: {}",
+            ids.len(),
+            a.rbn.display(),
+            rbn_url(d),
+            d.replace('-', ""),
+            ids.join(" ")
+        );
+    }
+    if minutes == 0.0 {
+        bail!("no clip in {} could be scored (each needs a JSON sidecar, at least 5 s of audio and RBN spots for its day)", a.clips.display());
+    }
+    let day_calls: HashSet<&str> = all_day_calls.iter().map(String::as_str).collect();
     speed_err.sort_by(|a, b| a.total_cmp(b));
     let confirmed_day = tot_ours - tot_false;
     all_ours.sort();
@@ -183,7 +249,8 @@ fn main() -> Result<()> {
         n_exp = tot_exp,
         slack = a.slack_min,
     );
-    std::fs::write(&a.out, format!("# Real recordings vs RBN\n\n{summary}{md}"))?;
+    let skipped = if missing.is_empty() { String::new() } else { format!("Skipped {} clip(s) with no RBN spots for their day ({}).\n\n", missing.len(), missing_days.join(", ")) };
+    std::fs::write(&a.out, format!("# Real recordings vs RBN\n\n{summary}{skipped}{md}"))?;
     std::fs::write(
         a.out.with_extension("json"),
         serde_json::to_string_pretty(&serde_json::json!({

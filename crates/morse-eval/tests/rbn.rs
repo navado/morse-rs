@@ -46,3 +46,29 @@ fn chance_rate_counts_single_substitutions_spotted_that_day() {
     assert!((r - 0.25).abs() < 0.03, "{r}");
     assert_eq!(chance_match_rate(&[], &day, 10, 1), 0.0);
 }
+
+#[test]
+fn sideband_from_mode_and_filter() {
+    use morse_eval::sideband;
+    // USB: tones above the dial
+    assert_eq!(sideband(7010.0, "USB", [0.3, 3.0]), (1.0, 7010.3, 7013.0));
+    // LSB, filter written either way
+    assert_eq!(sideband(7010.0, "lsb", [-3.0, -0.3]), (-1.0, 7007.0, 7009.7));
+    assert_eq!(sideband(7010.0, "LSB", [0.3, 3.0]), (-1.0, 7007.0, 7009.7));
+    // WebSDR CW: passband below the BFO
+    let (s, lo, hi) = sideband(7010.75, "cw", [-0.95, -0.55]);
+    assert_eq!(s, -1.0);
+    assert!((lo - 7009.8).abs() < 1e-9 && (hi - 7010.2).abs() < 1e-9);
+}
+
+#[test]
+fn rbn_day_lookup() {
+    use morse_eval::{rbn_file_in, rbn_url};
+    assert_eq!(rbn_url("2026-11-29"), "https://data.reversebeacon.net/rbn_history/20261129.zip");
+    let dir = std::env::temp_dir().join(format!("morse-rbn-test-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("20261129")).unwrap();
+    std::fs::copy(fixture(), dir.join("20261129/20261129.csv")).unwrap();
+    assert_eq!(rbn_file_in(&dir, "2026-11-29"), Some(dir.join("20261129/20261129.csv")));
+    assert_eq!(rbn_file_in(&dir, "2026-12-02"), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
