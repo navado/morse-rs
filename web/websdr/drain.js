@@ -1,4 +1,7 @@
 async (page) => {
+  // For a manual browser-automation session with tap.js injected (a function
+  // of a Playwright `page`). From the command line, scripts/websdr-capture.mjs
+  // does the whole capture and saves clips through window.__takeClip instead.
   // Save every clip link on the page that is not on disk yet. Clicks go through
   // element.click() in the page (Playwright's actionability waits time out on
   // these off-screen links), and every clip ever recorded keeps its link, so a

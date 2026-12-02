@@ -28,6 +28,9 @@ Read only the part that matches your task.
 3. `docs/evaluation.md`: datasets, matrices and how to run `morse-eval`.
 4. `docs/design/morse-decoder-architecture.html`: the full design record and
    milestone results; `docs/plans/` has the plan behind each milestone.
+5. Real-radio checks (WebSDR/KiwiSDR capture, RBN scoring with
+   `morse-real`): `docs/evaluation.md`, section "Real radio: WebSDR and
+   KiwiSDR".
 
 Before committing: `cargo fmt --all --check`,
 `cargo clippy --workspace --all-targets --locked -- -D warnings`,

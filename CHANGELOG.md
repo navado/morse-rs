@@ -4,6 +4,26 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Tools
+
+- `scripts/websdr-capture.mjs`: records clips from a public WebSDR from the
+  command line (headless Chromium with `web/websdr/tap.js`). It tunes a list
+  of frequencies in turn, prints one line per clip, and does not save clips
+  without audio. `tap.js` sets the mode before the frequency, records
+  the dial the page actually tuned plus the raw level (`in_peak`, `in_rms`),
+  stops each clip at its planned length, and has `window.__takeClip()`.
+- `scripts/kiwi-listen.sh`: pipes a KiwiSDR receiver (kiwiclient's
+  `kiwirecorder.py`) into `morse stream -` live, and with `--record` keeps a
+  WAV and JSON sidecar that `morse-real` can score.
+- `morse-real --rbn` takes a directory of RBN days (`YYYYMMDD/YYYYMMDD.csv`)
+  and picks each clip's day. Clips from a day without RBN data are skipped
+  with a note naming the file to download, not scored against another day.
+  LSB clips and negative (WebSDR CW) filters map tones to RF below the
+  dial.
+- `docs/evaluation.md`: new section "Real radio: WebSDR and KiwiSDR".
+
 ## [0.1.0] - 2026-12-02
 
 First public release.

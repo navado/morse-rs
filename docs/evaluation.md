@@ -93,12 +93,207 @@ target/release/morse-session --out out/m10-session.md
 target/release/morse-codes --out out/m11-codes.md
 
 # real recordings against Reverse Beacon Network spots (your own data/)
-target/release/morse-real --clips data/websdr --rbn data/rbn/20261129/20261129.csv --out out/real.md
+target/release/morse-real --clips data/websdr --rbn data/rbn --out out/real.md   # see "Real radio" below
 ```
 
 The acceptance tests run parts of these in `cargo test` (release mode
 recommended): `crates/morse-decoder/tests/acceptance*.rs`, `taps.rs`,
 `video.rs`, `packs.rs`, `stream_latency.rs`.
+
+## Real radio: WebSDR and KiwiSDR
+
+Real recordings are a check, never a tuning set. They live in `data/`
+(git-ignored) and are never committed. The reference is the Reverse Beacon
+Network (RBN): CW skimmers that log which call signs they heard, on which
+frequency and at what speed. Every step below uses public receivers: keep
+one connection at a time and short sessions.
+
+### Recording from a WebSDR
+
+`scripts/websdr-capture.mjs` drives a PA3FWM WebSDR page (for example
+`http://websdr.ewi.utwente.nl:8901` or `http://sdr.websdrmaasbree.nl:8901`)
+in headless Chromium. `web/websdr/tap.js` is injected before the page
+loads. It taps the audio on its way to the speakers and leaves the output
+silent. The script then tunes each frequency in turn and saves an 8 kHz
+mono WAV plus a JSON sidecar per clip. No microphone or camera is used.
+
+Prerequisites: Node 18 or later, and `playwright-core` with its Chromium
+(`npm install --no-save playwright-core && npx playwright-core install
+chromium`, or point `PLAYWRIGHT_CORE` at an existing copy of the package).
+
+```sh
+# survey: 12 s per frequency into a scratch folder, then decode each clip
+node scripts/websdr-capture.mjs --url http://websdr.ewi.utwente.nl:8901 \
+  --freqs 7000,7005,7010,7015,7020,7025,7030,7035 --seconds 12 --out /tmp/survey
+for f in /tmp/survey/*.wav; do echo "$f"; target/release/morse decode --channels all "$f"; done
+
+# where there is CW: 60 s clips into data/websdr (15 clips, about 16 min)
+node scripts/websdr-capture.mjs --url http://websdr.ewi.utwente.nl:8901 \
+  --freqs 7000,7002.5,7005,7007.5,7010,7012.5,7015,7017.5,7020,7022.5,7025,7027.5,7030,7032.5,7035 \
+  --seconds 60
+```
+
+Options:
+
+- `--mode usb|lsb|cw` (default `usb`).
+- `--filter LO,HI`: audio passband in kHz relative to the dial. Defaults:
+  `0.3,3` for USB, `-3,-0.3` for LSB, and `-0.95,-0.55` for CW (the WebSDR
+  CW filter, which lies below the dial).
+- `--out DIR` (default `data/websdr`).
+- `--settle S`: pause after each retune, at least 1 s (default 3).
+- `--max-minutes M`: refuse longer plans (default 30).
+- `--headed`: show the browser window.
+
+USB with steps of 2.5 kHz covers a CW segment without gaps (each clip sees
+2.7 kHz). The console shows one line per clip on stderr, then a summary:
+
+```text
+websdr-capture: http://websdr.ewi.utwente.nl:8901, 15 × 60 s USB filter 0.3..3 kHz -> data/websdr
+[1/15]     7000 kHz USB  60.1 s peak 0.3084 S-meter -91.0 dB  -> 20261202T105505Z-7000-usb.wav
+[5/15]     7010 kHz USB  60.1 s peak 0.7681 S-meter -95.0 dB  -> 20261202T105920Z-7010-usb.wav
+...
+websdr-capture: 15 of 15 clips saved (15.0 min), 0 without audio, 0 not recorded; in data/websdr
+```
+
+`peak` is the raw tapped level (full scale 1.0) before the clip is
+normalised. The S-meter value is the page's reading averaged over the clip,
+in the page's dB scale. A clip with under 1 s of audio or a peak below
+1e-4 is printed as `NO AUDIO, not saved`. The exit status is 1 when no clip
+had audio, when the page refuses the session ("too busy") or when the audio
+never starts.
+
+The sidecar records `dial_khz` (the frequency the page actually tuned; in
+narrow filters the page moves its dial so that the typed frequency is the
+passband centre), `requested_khz`, `mode`, `filter_khz`, `start_utc`,
+`seconds`, `sr`, `in_peak`, `in_rms` and `smeter_mean`. The audio tone maps
+to RF as dial + tone on the upper sideband, and as dial − tone for LSB or a
+negative filter. `web/websdr/drain.js` saves the same clips from a manual
+browser-automation session.
+
+### Cleaning
+
+The script does not save clips without audio. A clip saved by hand with
+`drain.js` while the page had no audio is a 44-byte WAV (header only) with
+`"seconds": 0` in its JSON. Delete such a WAV together with its JSON:
+
+```sh
+find data/websdr data/kiwisdr -name '*.wav' -size -1k    # look first
+```
+
+`morse-real` skips clips under 5 s in any case.
+
+### RBN reference data
+
+RBN publishes each UTC day as a zip the next day:
+`https://data.reversebeacon.net/rbn_history/YYYYMMDD.zip` (one CSV,
+`YYYYMMDD.csv`, with a header row). Unzip it to `data/rbn/YYYYMMDD/`:
+
+```sh
+d=20261202
+mkdir -p data/rbn/$d
+curl -fo data/rbn/$d/rbn.zip https://data.reversebeacon.net/rbn_history/$d.zip
+unzip -o data/rbn/$d/rbn.zip -d data/rbn/$d        # data/rbn/20261202/20261202.csv
+```
+
+### Scoring with morse-real
+
+```sh
+cargo build --release -p morse-eval --bin morse-real
+target/release/morse-real --clips data/websdr --rbn data/rbn --out out/real.md
+target/release/morse-real --clips data/kiwisdr --rbn data/rbn --out out/real-kiwi.md
+```
+
+`--rbn` takes one CSV or a directory. A directory is searched for
+`YYYYMMDD/YYYYMMDD.csv` (or `YYYYMMDD.csv`) by each clip's UTC date. Clips
+from a day without RBN data, for example today's, are skipped with a
+note on stderr that gives the URL to download. If no clip can be scored,
+`morse-real` exits with status 1 and says why. Each clip is decoded with
+`--channels all`. Each decoded channel's tone is mapped to RF, and the
+call-shaped tokens (`DL1ABC`, `YT7X`, `9A5W`, `DL1ABC/P`) are compared with
+the spots. The summary (stdout and the top of `out/real.md`) has these
+lines:
+
+| line | meaning |
+|---|---|
+| confirmed in passband ±5 min | the headline: RBN calls spotted inside the clip's RF passband within ±5 min (`--slack-min`) of the clip that appear as a token in our text. The percentage is of all such spots. |
+| found anywhere in the text (spaces removed) | the same spots matched with the text's spaces removed. This catches calls split by a wrong word gap. |
+| call-shaped tokens | distinct call-shaped tokens we decoded, summed over clips. |
+| confirmed that day (any frequency) | our tokens that RBN spotted anywhere that day. This is looser, so read it next to the chance rate. |
+| chance rate | how often one of our tokens with one character changed is still spotted that day. If "confirmed that day" is not far above it, the matches say little. |
+| unconfirmed | tokens RBN never spotted that day, per minute of audio. Most are misreads. Some are real stations that no skimmer heard. |
+| tokens with unreadable chars | tokens that would be call-shaped but hold `*` (an unreadable character). They are counted, not matched. |
+| speed abs(ours − RBN), median | the WPM difference to the nearest spot within 0.3 kHz, over channels with text. |
+
+Below the summary, one row per clip lists the channels, the RBN calls in
+the passband, the calls we found, our calls not in RBN that day, and each
+channel's text with its RF frequency. `out/real.json` holds the totals.
+
+On the clips of 29 November 2026 (Maasbree WebSDR, 40 m and 80 m CW
+segments, 32.2 min of audio, RBN file of that day), the summary reads:
+confirmed in passband 185 of 1734 RBN calls (10.7 %); found anywhere in the
+text 236; call-shaped tokens 626; confirmed that day 366 (58.5 %) against a
+chance rate of 15.6 %; unconfirmed 260 (8.07 per min); tokens with
+unreadable characters 48; speed difference median 2.3 WPM over 282
+channels.
+
+### Quick checks on one clip
+
+```sh
+target/release/morse decode --channels all data/websdr/20261202T110542Z-7025-usb.wav
+target/release/morse stream data/websdr/20261202T110542Z-7025-usb.wav   # JSON events, text on stderr
+```
+
+`decode --channels all` prints one line per station: tone, SNR and text.
+For example (40 m, 7025 kHz USB, 2 December 2026, shortened):
+
+```text
+  1056.9 Hz   29.3 dB  C IOA I E= EE APSEC V NM MTUEST O ETE HAF ...
+  1989.5 Hz   23.8 dB  ... /P K M0BKV MMMBKV GM DAMIAN 5NNBK GE BRUNO 5NN 73 T U ...
+  2989.5 Hz   12.9 dB  B ES ALDS ST T TTUEE TU XSQSOTADS ...
+```
+
+A station's RF frequency is `dial_khz` + tone/1000 on USB; the second
+line above is at 7026.99 kHz.
+
+### KiwiSDR pipe
+
+KiwiSDR receivers stream audio to `kiwirecorder.py` from
+[kiwiclient](https://github.com/jks-prv/kiwiclient), which is not part of
+this repository. With `--nc --nc-wav` it writes a WAV stream (about 12 kHz,
+16-bit mono) to stdout, and `morse stream -` decodes it live.
+`scripts/kiwi-listen.sh` wraps this:
+
+```sh
+git clone --depth 1 https://github.com/jks-prv/kiwiclient /path/to/kiwiclient   # needs python3 + numpy
+export KIWICLIENT=/path/to/kiwiclient
+scripts/kiwi-listen.sh --host HOST --port 8073 --freq 7018 --seconds 90                         # live only
+scripts/kiwi-listen.sh --host HOST --port 8073 --freq 7018 --seconds 90 --record data/kiwisdr  # and keep it
+```
+
+Options: `--mode usb|lsb|cw` (default `usb`; filters 300–2700, −2700 to
+−300, and 300–700 Hz), and `--seconds` (1–1800, default 120). Arguments
+after `--` go to `morse stream`. The decoder is `MORSE` if set, else
+`morse` on PATH, else `target/release/morse`. JSON events go to stdout,
+and the decoded text to stderr. With `--record` the stream is also written
+to `DIR/YYYYMMDDTHHMMSSZ-FREQ-mode.wav`. When the stream ends, the WAV
+header gets its real sizes and a JSON sidecar is written (`dial_khz`,
+`mode`, `filter_khz`, `start_utc`, `seconds`, `sr`), so `morse-real` can
+score the clip. `start_utc` is when the connection opened, a few seconds
+before the audio. A clip without audio is deleted. The same pipe by hand:
+
+```sh
+python3 kiwirecorder.py -s HOST -p 8073 -f 7018 -m usb -L 300 -H 2700 \
+  --nc --nc-wav --tlimit 90 | target/release/morse stream -
+```
+
+Find receivers with free slots on the public list (rx.kiwisdr.com) or
+receiverbook.de. Each receiver's `http://HOST:PORT/status` shows `users`
+and `users_max`. The bundled libsamplerate in kiwiclient does not load on
+arm64 macOS, and kiwirecorder then stops at import. The wrapper hides that
+module, because native-rate output needs no resampling. By hand, delete
+kiwiclient's `samplerate/` directory or build it as its README describes.
+A streamed WAV file keeps the placeholder sizes from its header. `morse
+decode FILE` rejects such a file, while `morse decode - < FILE` reads it.
 
 ## Building packs and models
 
