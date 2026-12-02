@@ -64,6 +64,7 @@ another speed after a pause is re-timed once it has 8 marks, after the text
 before it is made final. A strong steady tone is not locked on while
 acquiring, and a "not Morse" verdict carries over a silence reset on the
 same carrier. Results do not depend on chunk sizes.
+The event contract and every setting: [api/json.md](api/json.md#stream-events).
 
 The live session (`morse_decoder::live`, M9) adds a few things on top:
 audio and video frames on one clock, a 30 s ring, background re-decodes of

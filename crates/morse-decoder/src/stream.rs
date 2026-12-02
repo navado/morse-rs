@@ -62,9 +62,13 @@ const STEADY_LOCK_DB: f32 = 15.0;
 /// Raw PCM kept for re-acquisition, seconds.
 const RAW_KEEP_S: f64 = 10.0;
 
+/// Settings of a `StreamDecoder`: the decoder settings plus the stream's
+/// own timing. `validate` checks the ranges.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StreamConfig {
+    /// Decoder settings used by the analyses (`neural`, `channels` and
+    /// `track_drift` do not apply to streams).
     pub decoder: DecoderConfig,
     /// Baseband look-back kept for re-analysis, seconds.
     pub history_s: f64,
@@ -129,43 +133,35 @@ impl StreamConfig {
     }
 }
 
+/// Output of a `StreamDecoder` (JSON: tagged by `kind`). Host contract:
+/// keep the final text and a map `seg -> text` of provisional segments;
+/// show the final text followed by the map values in `seg` order. `seg` ids
+/// are unique and increase; times are stream time in seconds since the
+/// first sample.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StreamEvent {
-    Partial {
-        seg: u64,
-        text: String,
-        raw: String,
-        start_s: f64,
-        end_s: f64,
-    },
-    Revise {
-        seg: u64,
-        text: String,
-        raw: String,
-    },
-    Final {
-        seg: u64,
-        text: String,
-        raw: String,
-    },
-    Meta {
-        status: Status,
-        carrier_hz: Option<f32>,
-        wpm: Option<f32>,
-        snr_db: Option<f32>,
-    },
+    /// A new provisional segment: a character (`raw` its code group) or a
+    /// word space (`" "`), keyed from `start_s` to `end_s`.
+    Partial { seg: u64, text: String, raw: String, start_s: f64, end_s: f64 },
+    /// New text for a provisional segment; empty: the segment is removed.
+    Revise { seg: u64, text: String, raw: String },
+    /// The segment is final: append its text. Never revised afterwards.
+    Final { seg: u64, text: String, raw: String },
+    /// Decoder state changed (status, carrier Hz, speed WPM, SNR dB).
+    Meta { status: Status, carrier_hz: Option<f32>, wpm: Option<f32>, snr_db: Option<f32> },
     /// A final word recognised by the active code packs, with its meaning.
-    Code {
-        token: crate::codes::TokenInfo,
-    },
+    Code { token: crate::codes::TokenInfo },
 }
 
 /// Buffer sizes, for tests and monitoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamStats {
+    /// Raw samples kept for re-acquisition.
     pub raw_len: usize,
+    /// Baseband samples of the history.
     pub baseband_len: usize,
+    /// Provisional segments shown.
     pub shown: usize,
 }
 
@@ -250,6 +246,10 @@ impl Full {
     }
 }
 
+/// Streaming decoder: `push` mono PCM in chunks of any size, `poll` the
+/// events, `flush` at the end of input. Work happens inside `push` on a
+/// fixed grid of `StreamConfig::analysis_hop_s`, so the events do not depend
+/// on chunk sizes. Memory is bounded by `StreamConfig::history_s`.
 pub struct StreamDecoder {
     sr: u32,
     cfg: StreamConfig,
@@ -289,6 +289,10 @@ pub struct StreamDecoder {
 }
 
 impl StreamDecoder {
+    /// A decoder for mono audio at `sr` Hz that searches for the carrier.
+    /// Neither `sr` nor `cfg` is checked here: pass a rate within
+    /// `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` and call `cfg.validate()` on
+    /// untrusted settings.
     pub fn new(sr: u32, cfg: StreamConfig) -> Self {
         let sr = sr.max(1);
         Self {
@@ -357,6 +361,8 @@ impl StreamDecoder {
         self.snapshot_with(SnapshotOptions::default())
     }
 
+    /// `snapshot` with options: leave the text context out, stamp another
+    /// clock.
     pub fn snapshot_with(&self, opts: SnapshotOptions) -> SessionState {
         let now = self.now();
         let mut channels = vec![];
@@ -427,6 +433,7 @@ impl StreamDecoder {
         Self { pin: Some(freq_hz), ..Self::new(sr, cfg) }
     }
 
+    /// Sample rate, Hz.
     pub fn sample_rate(&self) -> u32 {
         self.sr
     }
@@ -476,10 +483,12 @@ impl StreamDecoder {
         s
     }
 
+    /// Final text only (never revised).
     pub fn final_text(&self) -> &str {
         &self.final_text
     }
 
+    /// Buffer sizes.
     pub fn stats(&self) -> StreamStats {
         StreamStats { raw_len: self.raw.len(), baseband_len: self.locked.as_ref().map_or(0, |l| l.bb.values.len()), shown: self.shown.len() }
     }

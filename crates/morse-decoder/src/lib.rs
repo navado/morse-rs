@@ -1,5 +1,62 @@
-//! Batch Morse decoder. One module per pipeline stage; each stage is a pure
-//! function so the streaming decoder (M3) can wrap them with state.
+//! Morse decoder: batch ([`decode_pcm`], [`decode_file`]), streaming
+//! ([`StreamDecoder`]), session snapshots ([`SessionState`], [`Priors`])
+//! and a live capture session ([`LiveSession`]). One module per pipeline
+//! stage; each stage is a pure function, and the streaming decoder wraps
+//! them with state.
+//!
+//! Input is mono `f32` PCM (nominally -1..1) at 1000..=384000 Hz
+//! ([`MIN_SAMPLE_RATE`], [`MAX_SAMPLE_RATE`]). The API reference with every
+//! type and setting is `docs/api/rust.md`; the JSON schemas the bindings
+//! share are in `docs/api/json.md`.
+//!
+//! # Example
+//!
+//! Batch decode, stream the same audio in 20 ms chunks, then resume a new
+//! stream from the first one's snapshot. The test audio comes from
+//! `morse-core` (text to timing) and `morse-synth` (timing to audio).
+//!
+//! ```
+//! use morse_core::{encode, timeline, EncodeOpts, TimingParams};
+//! use morse_decoder::{decode_pcm, DecoderConfig, Pcm, SessionState, Status, StreamConfig, StreamDecoder, StreamEvent};
+//! use morse_synth::{render_audio, ChannelParams, ToneParams};
+//!
+//! // "CQ DE W1ABC" at 20 WPM on a 700 Hz tone, 8000 Hz, 0.5 s of silence either side
+//! let spans = timeline(&encode("CQ DE W1ABC", EncodeOpts::default())?, &TimingParams { wpm: 20.0, ..Default::default() })?;
+//! let tone = ToneParams { freq_hz: 700.0, ..Default::default() };
+//! let pcm = Pcm { sr: 8000, samples: render_audio(&spans, &tone, &ChannelParams::default(), 8000, 0.5)? };
+//!
+//! // batch: the whole clip at once
+//! let r = decode_pcm(&pcm, &DecoderConfig::default());
+//! assert_eq!((r.text.as_str(), r.status), ("CQ DE W1ABC", Status::Ok));
+//!
+//! // streaming: push chunks of any size, poll events, flush at the end
+//! let mut s = StreamDecoder::new(pcm.sr, StreamConfig::default());
+//! let mut final_text = String::new();
+//! for chunk in pcm.samples.chunks(160) {
+//!     s.push(chunk);
+//!     for ev in s.poll() {
+//!         if let StreamEvent::Final { text, .. } = ev {
+//!             final_text.push_str(&text);
+//!         }
+//!     }
+//! }
+//! for ev in s.flush() {
+//!     if let StreamEvent::Final { text, .. } = ev {
+//!         final_text.push_str(&text);
+//!     }
+//! }
+//! assert_eq!(final_text.trim_end(), "CQ DE W1ABC");
+//!
+//! // session: store what the decoder learned (no audio), resume later
+//! let json = s.snapshot().to_json();
+//! let state = SessionState::from_json(&json)?;
+//! assert_eq!(state.channels[0].carrier_hz.map(|f| f.round()), Some(700.0));
+//! let mut resumed = StreamDecoder::resume(pcm.sr, StreamConfig::default(), &state);
+//! resumed.push(&pcm.samples);
+//! resumed.flush();
+//! assert_eq!(resumed.final_text().trim_end(), "CQ DE W1ABC");
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 mod ingest;
 mod sanitize;

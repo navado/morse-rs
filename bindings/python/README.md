@@ -3,6 +3,10 @@
 PyO3 extension built with maturin; one abi3 wheel for CPython ≥ 3.9.
 numpy is optional (used when you pass arrays).
 
+Full reference (every function, samples and dtypes, errors, threads, a
+complete example): [docs/api/python.md](../../docs/api/python.md).
+Configuration keys, results and events: [docs/api/json.md](../../docs/api/json.md).
+
 ## Install
 
 ```sh
@@ -13,7 +17,7 @@ pip install target/wheels/morse_rs-*.whl
 maturin develop -m bindings/python/Cargo.toml
 ```
 
-## Use
+## Quick start
 
 ```python
 import morse_rs
@@ -24,9 +28,9 @@ print(r["text"], r["wpm"], r["status"])          # 'PARIS CQ', 20.1, 'ok'
 r = morse_rs.decode_pcm(samples, 8000, beam=16)  # float or int16 numpy array, list
 r = morse_rs.decode_pcm(raw, 8000, dtype="i16")  # raw bytes need dtype ("f32" or "i16")
 
-d = morse_rs.StreamDecoder(48000, history_s=20)
+d = morse_rs.StreamDecoder(48000)
 for chunk in chunks:
-    for ev in d.push(chunk):                     # partial / revise / final / meta dicts
+    for ev in d.push(chunk):                     # partial / revise / final / meta / code dicts
         ...
     print(d.text)                                # final + provisional text
 d.flush()
@@ -38,18 +42,9 @@ morse_rs.load_pack("packs/ru.mpk")               # or bytes; only "en" is built 
 r = morse_rs.decode_pcm(samples, 8000, packs=["en", "ru"])
 ```
 
-Keyword arguments are decoder settings (`morse_rs.default_config()` lists
-them): flat decoder keys, stream keys, `decoder={...}`, and `pin_hz` for a
-stream fixed to one carrier. Unknown keys, out-of-range values (NaN
-included), sample rates outside 1000..384000 Hz, bad snapshots and bad
-packs raise `morse_rs.MorseError` (a `ValueError`); unreadable files raise
-`OSError`. A panic inside the decoder is raised as `MorseError` too, and
-the stream it happened in refuses further calls. Raw `bytes` are not
-guessed: pass `dtype="f32"` or `dtype="i16"` (little endian). Decoding
-releases the GIL. Types: `morse_rs/__init__.pyi` (no numpy needed).
-
-Language packs are not bundled in the wheel: load the `.mpk` files you
-need from the repository's `packs/` (or your own build) with `load_pack`.
+Invalid input raises `morse_rs.MorseError` (a `ValueError`), unreadable
+files `OSError`. Language packs are not bundled in the wheel: load the
+`.mpk` files you need from the repository's `packs/` with `load_pack`.
 
 ## Tests
 

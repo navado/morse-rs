@@ -129,7 +129,7 @@ class Priors(dict):
 
     ``Priors(wpm=22, alphabet="cyrillic", carrier_hz=700)``. Keys:
     ``wpm``, ``carrier_hz``, ``alphabet`` (pack id, table id or script such
-    as ``"cyrillic"``), ``packs``, ``polarity`` (``"bright"``/``"dark"``),
+    as ``"cyrillic"``), ``packs``, ``codes``, ``polarity`` (``"bright"``/``"dark"``),
     ``front_end`` (``"tone"``/``"taps"``/``"video"``), ``weight`` (0..1).
     A plain dict works as well; unknown keys raise ``ValueError``.
     """
@@ -155,9 +155,9 @@ def decode_pcm(samples: Samples, sr: int, priors: Optional[Dict[str, Any]] = Non
 
     Returns ``{"text", "raw", "carrier_hz", "wpm", "snr_db",
     "timing_misfit", "status"}`` plus ``segments`` (alphabet per stretch,
-    with several packs) and ``tokens`` (recognised codes, with code packs)
-    when they are not empty; status is ``ok``, ``no_signal`` or
-    ``low_confidence``.
+    with several packs), ``tokens`` (recognised codes, with code packs)
+    and ``warnings`` when they are not empty; status is ``ok``,
+    ``no_signal`` or ``low_confidence``.
     """
     b, dt = _samples(samples, dtype)
     return json.loads(_native.decode_pcm(b, _sr(sr), _config(config), _priors(priors), dt))
@@ -188,7 +188,8 @@ def priors_from_snapshot(snapshot: Union[str, bytes, Dict[str, Any]], elapsed_s:
 
 
 def decode_file(path: Union[str, "os.PathLike[str]"], **config: Any) -> Dict[str, Any]:
-    """Decode an audio file (WAV, any channel count). Same result as ``decode_pcm``."""
+    """Decode an audio file (WAV, any channel count; a ``.y4m`` video goes
+    through the video front end). Same result as ``decode_pcm``."""
     return json.loads(_native.decode_file(os.fspath(path), _config(config)))
 
 
@@ -200,7 +201,8 @@ class StreamDecoder:
     - ``partial``: ``seg, text, raw, start_s, end_s``: a new provisional segment;
     - ``revise``: ``seg, text, raw``: new text for a provisional segment (empty: removed);
     - ``final``: ``seg, text, raw``: the segment is final, append its text;
-    - ``meta``: ``status, carrier_hz, wpm, snr_db``.
+    - ``meta``: ``status, carrier_hz, wpm, snr_db``;
+    - ``code``: ``token``: a final word recognised by the code packs.
 
     ``text`` gives what a host following these events shows.
 

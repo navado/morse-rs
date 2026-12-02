@@ -275,6 +275,9 @@ Swift and Kotlin on phones: [bindings/uniffi](bindings/uniffi/README.md);
 JVM details: [bindings/jvm](bindings/jvm/README.md). All bindings take the
 same JSON configuration ([bindings/README.md](bindings/README.md)).
 
+API reference for every interface (methods, parameters, call sequences,
+JSON schemas): [docs/api/](docs/api/README.md).
+
 ## Web pages
 
 | Page | |
@@ -305,6 +308,7 @@ docs/       architecture, CLI, evaluation, web, media, milestone plans
 ## Documentation
 
 - [docs/README.md](docs/README.md): index
+- [docs/api/](docs/api/README.md): API reference (Rust, C, Python, JavaScript, JVM, Swift, JSON)
 - [docs/architecture.md](docs/architecture.md), with the full design in
   [docs/design/morse-decoder-architecture.html](docs/design/morse-decoder-architecture.html)
 - [docs/cli.md](docs/cli.md), [docs/evaluation.md](docs/evaluation.md), [docs/web.md](docs/web.md)

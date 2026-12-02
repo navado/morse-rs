@@ -50,16 +50,22 @@ pub const MIN_WEIGHT: f32 = 0.05;
 /// Characters of decoded text kept as context.
 pub const TEXT_CONTEXT_CHARS: usize = 16;
 
+/// Why a snapshot could not be read.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SessionError {
+    /// Not a valid snapshot (bad JSON or CBOR, wrong field types).
     #[error("session state is not valid: {0}")]
     Invalid(String),
+    /// Written by a newer library; start without it.
     #[error("session state version {found} is newer than this decoder (reads up to {SESSION_VERSION}); starting fresh is safe")]
     Newer { found: u32 },
+    /// The `version` field is missing or not a positive integer.
     #[error("session state has no or a bad version field")]
     NoVersion,
+    /// The binary form does not start with `SESSION_MAGIC`.
     #[error("not a binary session state (bad magic)")]
     Magic,
+    /// Larger than `MAX_SESSION_BYTES`.
     #[error("session state is {0} bytes; the limit is {MAX_SESSION_BYTES}")]
     TooLarge(usize),
 }
@@ -68,11 +74,15 @@ pub enum SessionError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FrontEnd {
+    /// A keyed tone (radio, oscillator).
     Tone,
+    /// Key clicks recorded by a microphone.
     Taps,
+    /// A keyed light in a video.
     Video,
 }
 
+/// Snapshot metadata.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionHeader {
     /// Library version that wrote the snapshot.
@@ -86,6 +96,7 @@ pub struct SessionHeader {
     /// Stream time at the snapshot, seconds.
     #[serde(default)]
     pub stream_time_s: f64,
+    /// Sample rate of the stream, Hz.
     #[serde(default)]
     pub sample_rate: Option<u32>,
 }
@@ -171,7 +182,7 @@ pub struct AlphabetBelief {
     pub current: Option<String>,
     /// Wabun (kana) shift in effect; `None` without a Wabun pack.
     pub wabun_shift: Option<bool>,
-    /// Code packs (M11) the decoder read with; empty: none.
+    /// Code packs the decoder read with; empty: none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub active_codes: Vec<String>,
 }
@@ -179,6 +190,7 @@ pub struct AlphabetBelief {
 /// Everything a snapshot holds. See the module docs for the format.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
+    /// Schema version (`SESSION_VERSION`).
     pub version: u32,
     pub header: SessionHeader,
     /// Channel beliefs, most confident first.
@@ -320,10 +332,12 @@ impl SessionState {
         s
     }
 
+    /// The snapshot as compact JSON.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("session state serialises")
     }
 
+    /// The snapshot as indented JSON.
     pub fn to_json_pretty(&self) -> String {
         serde_json::to_string_pretty(self).expect("session state serialises")
     }

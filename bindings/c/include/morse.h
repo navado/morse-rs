@@ -91,9 +91,10 @@ int32_t morse_stream_push(struct MorseStream *s, const float *samples_ptr, size_
 
 // Events since the last poll, as a JSON array. Each event has a `"kind"`:
 // `partial {seg,text,raw,start_s,end_s}`, `revise {seg,text,raw}`,
-// `final {seg,text,raw}`, `meta {status,carrier_hz,wpm,snr_db}`.
-// Host contract: keep the final text and a map seg -> text of non-final
-// segments; show final text + map values in seg order. NULL on error.
+// `final {seg,text,raw}`, `meta {status,carrier_hz,wpm,snr_db}`, and
+// `code {token}` with code packs. Host contract: keep the final text and
+// a map seg -> text of non-final segments; show final text + map values in
+// seg order. NULL on error.
 //
 // # Safety
 // `s` from `morse_stream_new`.
@@ -114,7 +115,7 @@ char *morse_stream_flush(struct MorseStream *s);
 char *morse_stream_text(const struct MorseStream *s);
 
 // New streaming decoder starting from manual priors, a JSON object:
-// `{"wpm","carrier_hz","alphabet","packs","polarity","front_end","weight"}`
+// `{"wpm","carrier_hz","alphabet","packs","codes","polarity","front_end","weight"}`
 // (all optional; `alphabet` is a pack id, table id or script such as
 // `"cyrillic"`). NULL priors: as `morse_stream_new`. NULL on error.
 //

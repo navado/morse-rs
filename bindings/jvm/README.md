@@ -86,34 +86,9 @@ try (MorseStream s = new MorseStream(wav.getSampleRate())) {
 
 ## API
 
-`rs.morse.MorseRs` (static from Java): `version()`, `defaultConfigJson()`,
-`decodePcm(float[], int sampleRate[, configJson])`,
-`decodePcmWithPriors(...)`, `decodeWav(path[, configJson])` (path as
-`String` or `Path`), `priorsFromSnapshot(snapshot[, elapsedS[,
-halfLifeS]])`, `loadPack(byte[] | Path)`, `loadedPacks()` and
-`readWav(path)` (PCM 8/16/24/32-bit or float WAV to mono floats; channels
-are averaged).
-
-`rs.morse.MorseStream` (`AutoCloseable`): `new MorseStream(sampleRate[,
-configJson])`, `MorseStream.withPriors(...)`, `MorseStream.resume(sampleRate,
-configJson, snapshot[, halfLifeS])`; `push(float[])`, `push(float[], offset,
-length)`, `flush()`, `text()`, `snapshot([textContext])`, `sampleRate()`,
-`close()`. Calls after `close()` throw `IllegalStateException`; an unclosed
-stream is freed by the garbage collector.
-
-`StreamEvent` is a sealed class (`Partial`, `Revise`, `Final`, `Meta`,
-`Other`) with a `kind` enum for `switch`; segment ids are `long`. The host
-contract is the same as in the other bindings (see the KDoc of
-`StreamEvent`).
-
-Sample rates and lengths are `int` and segment ids `long`: the generated
-UniFFI Kotlin uses `UInt`/`ULong`, whose methods Java cannot call. A
-negative sample rate raises `IllegalArgumentException`; rates outside
-1000..384000 Hz, invalid configs, snapshots and packs raise
-`MorseException` (unchecked) with kind `CONFIG`, unreadable files kind
-`IO`, and a caught panic in the native code kind `INTERNAL`. NaN and
-infinite samples count as 0. The generated API is also on the class path
-(package `uniffi.morse_uniffi`) for Kotlin code that wants it.
+Full reference (`MorseRs`, `MorseStream`, `StreamEvent`, errors, threads,
+complete Java and Kotlin examples): [docs/api/jvm.md](../../docs/api/jvm.md).
+Configuration keys, results and events: [docs/api/json.md](../../docs/api/json.md).
 
 ## Examples
 

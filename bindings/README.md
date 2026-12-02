@@ -4,6 +4,9 @@ One Rust API, five wrappers. All of them take the configuration as a JSON
 object merged over the defaults (see `bindings/core/src/lib.rs`), so a new
 decoder setting reaches every host without an interface change.
 
+API reference for each binding (functions, parameters, call sequences,
+errors, complete examples) and the shared JSON schemas: [docs/api/](../docs/api/README.md).
+
 | Directory | Crate | Host | Artifacts |
 |-----------|-------|------|-----------|
 | `core/`   | `morse-bind` | shared glue: config JSON, batch/stream helpers, test fixtures | rlib |
@@ -21,20 +24,11 @@ scripts/build-bindings.sh --test            # or: ... --test c python wasm uniff
 
 ## Configuration keys
 
-`default_config()` (every binding has one) returns the defaults:
-
-```json
-{"decoder": {"min_peak_db": 2.0, "beam": 32, "lm_weight": 1.0, "channels": "all", ...},
- "history_s": 30.0, "analysis_hop_s": 0.05, ...}
-```
-
-Pass any of these back, flat (`{"beam": 16}`) or nested
-(`{"decoder": {"beam": 16}}`). Stream decoders also take `pin_hz` (fix the
-carrier, as in a band view). Unknown keys are errors, and so are
-out-of-range values: every numeric setting has a range
-(`DecoderConfig::validate`, `StreamConfig::validate`), sample rates must be
-1000..=384000 Hz, and `pin_hz` / a prior `carrier_hz` must lie between 0
-and the Nyquist frequency. Batch decoding ignores the stream-only keys.
+`default_config()` (every binding has one) returns the defaults. Pass any
+key back, flat (`{"beam": 16}`) or nested (`{"decoder": {"beam": 16}}`);
+stream decoders also take `pin_hz`. Unknown keys and out-of-range values
+are errors. Every key with its type, default and range:
+[docs/api/json.md](../docs/api/json.md#configuration).
 
 ## Language packs
 
@@ -60,7 +54,9 @@ snapshot)`, Python `StreamDecoder.resume(sr, snapshot)`, JS
 
 The C, Python and UniFFI layers (and the JVM one over UniFFI) catch panics
 and report them as errors (a C or Python stream that panicked is
-poisoned). That needs unwinding: build
+poisoned). Generated Swift calls non-throwing functions (`push`,
+`flush`, ...) with `try!`, so a panic there still stops a Swift app; see
+[docs/api/swift.md](../docs/api/swift.md#errors). That needs unwinding: build
 native libraries with `release` or `mobile`, never `lite` (WebAssembly
 only, panics abort). In WebAssembly a panic is a trap; `morse.js` then
 marks the instance dead and throws on every later call.

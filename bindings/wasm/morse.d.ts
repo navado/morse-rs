@@ -81,6 +81,8 @@ export interface MorsePriors {
   /** Pack id, table id or script (e.g. "cyrillic"). */
   alphabet?: string;
   packs?: string[];
+  /** Code packs, e.g. ["ham"]. */
+  codes?: string[];
   polarity?: "bright" | "dark";
   front_end?: "tone" | "taps" | "video";
   /** 0..1, default 1. */

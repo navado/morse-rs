@@ -1,4 +1,4 @@
-//! Live capture session (M9): source-agnostic, fed by the host.
+//! Live capture session: source-agnostic, fed by the host.
 //!
 //! The host (CLI microphone adapter, browser page, mobile binding) captures
 //! audio and/or video and pushes timestamped chunks on one shared clock
@@ -56,7 +56,9 @@ use crate::video::{decode_frames, Polarity, VideoConfig, VideoDecode};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
+    /// Microphone or line audio.
     Audio,
+    /// Camera frames (a keyed light).
     Video,
 }
 
@@ -101,9 +103,11 @@ impl Default for LiveVideoConfig {
     }
 }
 
+/// Settings of a `LiveSession`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveConfig {
+    /// Settings of the live stream decoders.
     pub stream: StreamConfig,
     /// Rolling window, seconds. Text older than this is final.
     pub window_s: f64,

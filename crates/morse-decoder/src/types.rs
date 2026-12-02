@@ -6,35 +6,48 @@ use crate::channels::ChannelMode;
 /// Mono PCM at its native sample rate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pcm {
+    /// Sample rate, Hz (the decoders accept `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`).
     pub sr: u32,
+    /// Mono samples, nominally -1..1.
     pub samples: Vec<f32>,
 }
 
 impl Pcm {
+    /// Length in seconds.
     pub fn duration_s(&self) -> f64 {
         self.samples.len() as f64 / self.sr.max(1) as f64
     }
 }
 
+/// Outcome of a decode (JSON: `"ok"`, `"no_signal"`, `"low_confidence"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
+    /// Morse decoded with a good timing fit.
     Ok,
+    /// No carrier, or nothing that keys.
     NoSignal,
+    /// Poor timing fit, keying that is not Morse, or a warning; the text is
+    /// empty unless `DecoderConfig::emit_low_confidence`.
     LowConfidence,
 }
 
+/// Result of a batch decode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecodeResult {
+    /// Decoded text, words separated by one space.
     pub text: String,
     /// Code groups as sent, e.g. `[".-", "-...", " "]`; `" "` marks a word break.
     pub raw: Vec<String>,
+    /// Carrier frequency, Hz.
     pub carrier_hz: Option<f32>,
+    /// Speed, words per minute (PARIS).
     pub wpm: Option<f32>,
     /// Carrier peak over spectral floor, dB (long-term average, per FFT bin).
     pub snr_db: Option<f32>,
     /// Mean timing misfit of the final pass (0 = perfect Morse timing).
     pub timing_misfit: Option<f32>,
+    /// Outcome; see `Status`.
     pub status: Status,
     /// Alphabet per segment (a run of words read with one pack).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -59,11 +72,14 @@ pub struct Segment {
     pub table: String,
     /// Text of the segment, composed (kana, Hangul syllables, Hanzi).
     pub text: String,
+    /// Start of the segment, seconds.
     pub start_s: f64,
+    /// End of the segment, seconds.
     pub end_s: f64,
 }
 
 impl DecodeResult {
+    /// An empty `NoSignal` result.
     pub fn no_signal(snr_db: Option<f32>) -> Self {
         Self {
             text: String::new(),
@@ -80,6 +96,9 @@ impl DecodeResult {
     }
 }
 
+/// Decoder settings (batch, and the analysis of a stream decoder).
+/// `Default` gives the tuned defaults; `validate` checks the ranges. The
+/// JSON form (field names as here) is what the bindings accept.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DecoderConfig {
@@ -102,8 +121,8 @@ pub struct DecoderConfig {
     /// Read elements with the per-clip duration model and beam search
     /// (`lattice`); `false` uses the fixed 2-unit / word-split thresholds.
     pub lattice: bool,
-    /// Weight of the character prior in the beam search; 0 disables it.
-    /// 1.0 was best on the M1 set (penalty for unknown groups 6 nats).
+    /// Weight of the character prior in the beam search; 0 disables it
+    /// (penalty for unknown groups 6 nats).
     pub lm_weight: f32,
     /// Beam width of the search.
     pub beam: usize,
@@ -153,13 +172,12 @@ pub struct DecoderConfig {
     /// Bonus per complete code token in the beam search, nats (times the
     /// token's boost). 0 keeps the annotation but not the scoring.
     pub code_weight: f32,
-    /// M12: the small neural net (`neural`, per-frame P(key down) trained
-    /// on synthetic audio only) gives the lattice its soft evidence, and
-    /// its own key events become a detector candidate (chosen by timing
-    /// fit) when the clip is noisy for the net; clips that fade stay with
-    /// the soft detector. On by default in batch decoding (held-out 0 dB
-    /// CER 31.9 -> 22.7 %, >= 3 dB 4.52 -> 4.48 %); the streaming decoder
-    /// does not use it yet.
+    /// The small neural net (`neural`, per-frame P(key down) trained on
+    /// synthetic audio only) gives the lattice its soft evidence, and its
+    /// own key events become a detector candidate (chosen by timing fit)
+    /// when the clip is noisy for the net; clips that fade stay with the
+    /// soft detector. Used by batch decoding only (held-out 0 dB CER 31.9
+    /// -> 22.7 %, >= 3 dB 4.52 -> 4.48 %); the streaming decoder ignores it.
     pub neural: bool,
 }
 
@@ -194,12 +212,16 @@ impl Default for DecoderConfig {
     }
 }
 
+/// Why reading a file failed.
 #[derive(Debug, Error)]
 pub enum DecodeError {
+    /// The file could not be read (missing, permissions).
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
+    /// Not a WAV file, or a corrupt one.
     #[error("wav: {0}")]
     Wav(#[from] hound::Error),
+    /// Read, but not supported: sample rate, video format, frame size.
     #[error("unsupported input: {0}")]
     Unsupported(String),
 }

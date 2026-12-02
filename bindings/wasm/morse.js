@@ -216,7 +216,7 @@ export class MorseDecoder {
 
   /**
    * Batch-decode with manual priors (`{wpm, carrier_hz, alphabet, packs,
-   * polarity, front_end, weight}`).
+   * codes, polarity, front_end, weight}`).
    */
   decodePcmWithPriors(samples, sampleRate, config, priors) {
     this._need("md_decode_priors");

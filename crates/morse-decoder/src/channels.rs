@@ -11,13 +11,14 @@ use crate::types::{DecodeResult, DecoderConfig, Pcm};
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelMode {
+    /// Every carrier found (JSON `"all"`).
     #[default]
     All,
+    /// The strongest carrier only (JSON `"strongest"`).
     Strongest,
-    TopN {
-        n: usize,
-        min_snr_db: f32,
-    },
+    /// Up to `n` carriers at least `min_snr_db` dB over the floor (JSON
+    /// `{"top_n": {"n": 3, "min_snr_db": 6}}`).
+    TopN { n: usize, min_snr_db: f32 },
 }
 
 /// Minimum spacing between two channels, Hz.
@@ -37,6 +38,7 @@ pub struct Channel {
     pub freq_range_hz: (f32, f32),
 }
 
+/// One channel of `decode_pcm_channels`: where it is and what it says.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelResult {
     pub channel: Channel,

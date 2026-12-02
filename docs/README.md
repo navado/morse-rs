@@ -4,6 +4,7 @@
 |---|---|
 | [architecture.md](architecture.md) | Pipeline, crates, streaming, session state, packs: the short version |
 | [design/morse-decoder-architecture.html](design/morse-decoder-architecture.html) | Full design document and milestone tracker (open in a browser) |
+| [api/](api/README.md) | API reference: Rust, C, Python, JavaScript (WebAssembly), Kotlin/Java, Swift, and the shared JSON schemas |
 | [cli.md](cli.md) | Every `morse` subcommand and option, with real output |
 | [evaluation.md](evaluation.md) | Datasets, evaluation rules, how to reproduce every report, results per milestone |
 | [web.md](web.md) | The browser pages, with screenshots and videos |

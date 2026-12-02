@@ -5,19 +5,17 @@ Read only the part that matches your task.
 ## Integrating morse-rs into another project
 
 1. `README.md`: what it decodes, accuracy limits, quick start.
-2. `bindings/README.md`: which binding to pick. Then the one for your
-   language:
-   - Rust: depend on `crates/morse-decoder` (`decode_pcm`, `StreamDecoder`); see
-     the library section of `README.md` and `docs/architecture.md`.
-   - C / C++: `bindings/c/README.md` (`include/morse.h`, `libmorse`).
-   - Python: `bindings/python/README.md` (`morse_rs`).
-   - Browser / Node: `bindings/wasm/README.md` (ES module, `morse.d.ts`).
-   - Kotlin / Java: `bindings/jvm/README.md` (`rs.morse.MorseRs`).
-   - Swift / Kotlin (Android): `bindings/uniffi/README.md`.
+2. `docs/api/README.md`: which interface to pick, shared concepts, call
+   sequences. Then the page for your language:
+   - Rust (`crates/morse-decoder`): `docs/api/rust.md`.
+   - C / C++ (`include/morse.h`, `libmorse`): `docs/api/c.md`.
+   - Python (`morse_rs`): `docs/api/python.md`.
+   - Browser / Node (`morse.js`): `docs/api/javascript.md`.
+   - Kotlin / Java (`rs.morse.MorseRs`): `docs/api/jvm.md`.
+   - Swift / Kotlin (Android), UniFFI: `docs/api/swift.md`.
+   - Config keys, results, events, snapshots: `docs/api/json.md`.
+   Build and packaging: `bindings/<lang>/README.md`.
 3. Command line and pipes: `docs/cli.md`.
-4. Streaming contract (`partial` / `revise` / `final` / `meta` events, chunk
-   sizes, latency) and session snapshots: `docs/architecture.md`, sections
-   Streaming and Session state.
 
 ## Changing the implementation
 

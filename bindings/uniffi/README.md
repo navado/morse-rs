@@ -3,32 +3,12 @@
 Swift (iOS) and Kotlin (Android) bindings from a proc-macro UniFFI
 interface (`src/lib.rs`, uniffi 0.33).
 
-Interface:
-
-- `version()`, `defaultConfigJson()`;
-- `decodePcm(samples, sampleRate, configJson)`, `decodeFile(path,
-  configJson)` and `decodePcmWithPriors(samples, sampleRate, configJson,
-  priorsJson)`, returning a `DecodeResult` record (`json` holds the full
-  result, including `segments` and `tokens`);
-- `loadPack(bytes) -> PackInfo` (`id`, `name`, `lang`, `table`) and
-  `loadedPacks()`: language packs other than the built-in `en` are not in
-  the library; ship the `.mpk` files you need (the repository's `packs/`)
-  as app resources, load them once, then name their ids in `"packs"`;
-- `priorsFromSnapshot(snapshotJson, elapsedS, halfLifeS)`: priors (JSON) a
-  snapshot gives, for a batch decode;
-- a `StreamDecoder` object: constructors `StreamDecoder(sampleRate,
-  configJson)`, `StreamDecoder.withPriors(sampleRate, configJson,
-  priorsJson)` and `StreamDecoder.resume(sampleRate, configJson,
-  snapshotJson, halfLifeS)`; methods `push(samples) -> [StreamEvent]`,
-  `flush()`, `text()`, `snapshot(textContext)` (versioned JSON, no audio)
-  and `sampleRate()`.
-
-`StreamEvent` is an enum (`partial`, `revise`, `final`, `meta`, `other`).
-Errors: `MorseError.Config` (invalid config, priors, snapshot, pack, or a
-sample rate outside 1000..=384000 Hz) / `MorseError.Io`. Configs are JSON
-strings (`nil` for defaults), as in the other bindings; every numeric
-setting is range-checked. A panic inside the decoder reaches Swift and
-Kotlin as UniFFI's internal error instead of aborting the app.
+Full reference (every function and type with its Swift and Kotlin
+names, errors, threads, a complete Swift example):
+[docs/api/swift.md](../../docs/api/swift.md). Configuration keys, results
+and events: [docs/api/json.md](../../docs/api/json.md). On the JVM
+(desktop Kotlin and Java) use the facade in `bindings/jvm`
+([docs/api/jvm.md](../../docs/api/jvm.md)).
 
 ## Generate
 

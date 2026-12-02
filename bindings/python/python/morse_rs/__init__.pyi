@@ -98,6 +98,7 @@ class Priors(dict[str, Any]):
         carrier_hz: Optional[float] = None,
         alphabet: Optional[str] = None,
         packs: Optional[List[str]] = None,
+        codes: Optional[List[str]] = None,
         polarity: Optional[Literal["bright", "dark"]] = None,
         front_end: Optional[Literal["tone", "taps", "video"]] = None,
         weight: Optional[float] = None,
