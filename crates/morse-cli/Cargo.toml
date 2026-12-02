@@ -22,6 +22,9 @@ path = "src/main.rs"
 
 [dependencies]
 morse-decoder.workspace = true
+# `morse encode`
+morse-core.workspace = true
+morse-synth.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 clap.workspace = true
@@ -35,6 +38,4 @@ cpal = { version = "0.16", optional = true }
 capture = ["dep:cpal"]
 
 [dev-dependencies]
-morse-core.workspace = true
-morse-synth.workspace = true
 tempfile.workspace = true

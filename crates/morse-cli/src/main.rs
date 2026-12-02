@@ -7,10 +7,14 @@ use morse_decoder::{
     check_carrier, decode_american, decode_at, decode_pcm_channels, read_wav, register_code_pack, register_pack, registered_code_packs, registered_packs, ActiveCodes, ActivePacks,
     ChannelMode, CodePack, DecoderConfig, MediumMode, Pack, StreamConfig, StreamDecoder, TokenInfo,
 };
+use morse_decoder::{decode_y4m, LiveConfig, LiveEvent, LiveSession, LiveText, Pcm, VideoConfig, Y4mReader};
 use morse_decoder::{now_unix_ms, Priors, SessionState, SnapshotOptions, DEFAULT_HALF_LIFE_S};
 
+mod encode;
 mod listen;
 mod media;
+mod pipe;
+mod sigint;
 
 mod bundled {
     include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
@@ -136,6 +140,34 @@ impl SessionArgs {
     }
 }
 
+/// Keying medium of the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum InputMedium {
+    /// Classify audio (tone or keyboard taps); video is read as a light.
+    Auto,
+    /// Audio tone.
+    Tone,
+    /// Keyboard or key clicks in audio (batch `decode` only).
+    Taps,
+    /// A flashing light in video (Y4M, or the picture of a container).
+    Light,
+}
+
+impl InputMedium {
+    fn audio_mode(self) -> MediumMode {
+        match self {
+            Self::Tone => MediumMode::Tone,
+            Self::Taps => MediumMode::Taps,
+            _ => MediumMode::Auto,
+        }
+    }
+}
+
+/// The input path: positional or `--input`; `-` is stdin.
+fn input_path(file: Option<PathBuf>, input: Option<PathBuf>) -> Result<PathBuf> {
+    file.or(input).ok_or_else(|| anyhow::anyhow!("no input: give a file, or `-` for stdin"))
+}
+
 /// Morse decoder.
 #[derive(Parser)]
 #[command(name = "morse", version)]
@@ -149,16 +181,25 @@ enum Cmd {
     /// Decode a file and print the text: .wav (audio), .y4m (video), or
     /// .mp4/.mov/.mkv/... through ffmpeg (video and soundtrack both decoded,
     /// the better-scored one printed).
+    ///
+    /// `-` reads stdin: WAV or Y4M (recognised by the header), or headerless
+    /// PCM with `--raw`.
     Decode {
-        file: PathBuf,
+        /// Input file, or `-` for stdin.
+        file: Option<PathBuf>,
+        /// Input file, or `-` for stdin (instead of the positional FILE).
+        #[arg(long, conflicts_with = "file")]
+        input: Option<PathBuf>,
+        #[command(flatten)]
+        raw: pipe::RawArgs,
         /// Print the full result as JSON (video input: with the light's
         /// position, polarity and frame-rate limit).
         #[arg(long)]
         json: bool,
         /// Keying medium: `auto` classifies (tone or keyboard taps), `tone`
-        /// or `taps` forces a front end.
-        #[arg(long, default_value = "auto")]
-        medium: MediumMode,
+        /// or `taps` forces an audio front end, `light` reads only video.
+        #[arg(long, value_enum, default_value = "auto")]
+        medium: InputMedium,
         #[command(flatten)]
         packs: PackArgs,
         /// Read American (railroad) Morse timing and codes (tone .wav input).
@@ -177,11 +218,25 @@ enum Cmd {
         #[arg(long)]
         channels: Option<String>,
     },
-    /// Feed a WAV file through the streaming decoder and print each event as
-    /// a JSON line (as fast as possible, not paced to real time). Tone input
-    /// only: keyboard taps are decoded in batch (`decode`).
+    /// Feed audio or video through the streaming decoder and print each
+    /// event as a JSON line as soon as it is decoded (as fast as the input
+    /// comes, not paced to real time). Tone input only: keyboard taps are
+    /// decoded in batch (`decode`).
+    ///
+    /// `-` reads stdin: WAV or Y4M (recognised by the header), or headerless
+    /// PCM with `--raw`. Memory stays bounded on endless input. Video (Y4M)
+    /// goes through the live session and prints its events.
     Stream {
-        file: PathBuf,
+        /// Input file (.wav, .y4m, or raw with --raw), or `-` for stdin.
+        file: Option<PathBuf>,
+        /// Input file, or `-` for stdin (instead of the positional FILE).
+        #[arg(long, conflicts_with = "file")]
+        input: Option<PathBuf>,
+        #[command(flatten)]
+        raw: pipe::RawArgs,
+        /// Keying medium: `auto`, `tone` (audio) or `light` (video).
+        #[arg(long, value_enum, default_value = "auto")]
+        medium: InputMedium,
         /// Chunk size pushed between polls, milliseconds.
         #[arg(long, default_value_t = 20)]
         chunk_ms: u32,
@@ -226,6 +281,10 @@ enum Cmd {
         #[command(flatten)]
         packs: PackArgs,
     },
+    /// Text to Morse audio (WAV, or headerless PCM with --raw) or video
+    /// (--video: Y4M of a flashing light) on stdout, written as it is
+    /// rendered: `morse encode "CQ DE W1AW" | aplay`, `... | ffplay -`.
+    Encode(encode::EncodeArgs),
     /// Language and code packs.
     Packs {
         #[command(subcommand)]
@@ -241,6 +300,37 @@ enum PacksCmd {
         #[arg(long)]
         pack_file: Vec<PathBuf>,
     },
+}
+
+/// `morse stream` on Y4M: the live session (inline, so a pipe that runs
+/// faster than real time decodes the same as a live one), one JSON line per
+/// event; the final text on stderr.
+fn stream_video(r: pipe::BoxRead, decoder: DecoderConfig) -> Result<()> {
+    let mut rd = Y4mReader::new(r)?;
+    let (w, h, fps) = (rd.header.width, rd.header.height, rd.header.fps() as f64);
+    let cfg = LiveConfig { stream: StreamConfig { decoder, ..Default::default() }, background: false, ..Default::default() };
+    let mut s = LiveSession::new(cfg);
+    let mut host = LiveText::default();
+    let mut out = std::io::stdout().lock();
+    let mut emit = |evs: Vec<LiveEvent>, host: &mut LiveText| -> Result<()> {
+        host.apply(&evs);
+        for e in evs {
+            writeln!(out, "{}", serde_json::to_string(&e)?)?;
+        }
+        Ok(())
+    };
+    let mut k = 0u64;
+    while let Some(f) = rd.next_luma()? {
+        s.push_frame((k as f64 + 0.5) / fps, f, w, h);
+        k += 1;
+        emit(s.poll(), &mut host)?;
+        if sigint::hit() {
+            break;
+        }
+    }
+    emit(s.finish(), &mut host)?;
+    eprintln!("{}", host.text().trim());
+    Ok(())
 }
 
 /// One line per recognised code token: time, text, kind, meaning.
@@ -288,13 +378,35 @@ fn run(cli: Cli) -> Result<()> {
                 writeln!(stdout, "{:<9} {:<12} {:>6} {:>8} {:>8}  {}", p.id, p.alphabet, p.tokens.len(), pats, p.byte_len(), p.name)?;
             }
         }
-        Cmd::Decode { file, json, medium, packs, american, explain, freq, channels } => {
+        Cmd::Decode { file, input, raw, json, medium, packs, american, explain, freq, channels } => {
+            let file = input_path(file, input)?;
             let cfg = packs.config()?;
+            // stdin or --raw: read the stream once, by its header
+            let (mut piped_pcm, mut piped_video) = (None, None);
+            if pipe::is_stdin(&file) || raw.raw {
+                match pipe::open(&file, &raw)? {
+                    pipe::Input::Pcm(s) => {
+                        anyhow::ensure!(medium != InputMedium::Light, "--medium light needs video input; this is audio");
+                        piped_pcm = Some(s.read_all()?);
+                    }
+                    pipe::Input::Y4m(r) => {
+                        anyhow::ensure!(matches!(medium, InputMedium::Auto | InputMedium::Light), "--medium tone and taps read audio; this is Y4M video");
+                        anyhow::ensure!(freq.is_none() && channels.is_none() && !american, "--freq, --channels and --american read audio; this is Y4M video");
+                        piped_video = Some(decode_y4m(r, &cfg, &VideoConfig::default())?);
+                    }
+                }
+            }
+            let mut load_pcm = |what: &str| -> Result<Pcm> {
+                if let Some(p) = piped_pcm.take() {
+                    return Ok(p);
+                }
+                anyhow::ensure!(media::is_wav(&file), "{what} read .wav input (or audio on stdin)");
+                Ok(read_wav(&file)?)
+            };
             if freq.is_some() || channels.is_some() {
                 anyhow::ensure!(!american, "--american cannot be combined with --freq or --channels");
                 anyhow::ensure!(freq.is_none() || channels.is_none(), "use either --freq or --channels");
-                anyhow::ensure!(media::is_wav(&file), "--freq and --channels read .wav input");
-                let pcm = read_wav(&file)?;
+                let pcm = load_pcm("--freq and --channels")?;
                 if let Some(f) = freq {
                     check_carrier("--freq", f, pcm.sr).map_err(anyhow::Error::msg)?;
                     let r = decode_at(&pcm, f, &cfg);
@@ -327,7 +439,7 @@ fn run(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             if american {
-                let r = decode_american(&read_wav(&file)?, &cfg);
+                let r = decode_american(&load_pcm("--american")?, &cfg);
                 if json {
                     writeln!(stdout, "{}", serde_json::to_string_pretty(&r)?)?;
                 } else {
@@ -338,7 +450,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 return Ok(());
             }
-            let r = media::decode_media(&file, &cfg, medium)?;
+            let r = match (piped_video, piped_pcm) {
+                (Some(v), _) => media::from_video(v),
+                (None, Some(p)) => media::from_pcm(&p, &cfg, medium.audio_mode()),
+                (None, None) => media::decode_media(&file, &cfg, medium.audio_mode(), medium == InputMedium::Light)?,
+            };
             if json {
                 let v = serde_json::to_value(&r)?;
                 writeln!(stdout, "{}", serde_json::to_string_pretty(&v)?)?;
@@ -355,19 +471,33 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Stream { file, chunk_ms, packs, session, freq } => {
+        Cmd::Stream { file, input, raw, medium, chunk_ms, packs, session, freq } => {
+            let file = input_path(file, input)?;
+            anyhow::ensure!(medium != InputMedium::Taps, "keyboard taps are decoded in batch: use `morse decode`");
             let cfg = packs.config()?;
             let priors = session.priors()?;
-            let pcm = read_wav(&file)?;
+            let src = pipe::open(&file, &raw)?;
+            sigint::install();
+            let mut s = match src {
+                pipe::Input::Y4m(r) => {
+                    anyhow::ensure!(medium != InputMedium::Tone, "--medium tone reads audio; this is Y4M video");
+                    anyhow::ensure!(freq.is_none() && session.snapshot.is_none(), "--freq and --snapshot apply to audio; this is Y4M video");
+                    return stream_video(r, cfg);
+                }
+                pipe::Input::Pcm(s) => s,
+            };
+            anyhow::ensure!(medium != InputMedium::Light, "--medium light needs video input; this is audio");
+            let sr = s.sr;
             let scfg = StreamConfig { decoder: cfg, ..Default::default() };
             let mut d = match freq {
                 Some(f) => {
-                    check_carrier("--freq", f, pcm.sr).map_err(anyhow::Error::msg)?;
-                    StreamDecoder::pinned_with_priors(pcm.sr, scfg, f, &priors)
+                    check_carrier("--freq", f, sr).map_err(anyhow::Error::msg)?;
+                    StreamDecoder::pinned_with_priors(sr, scfg, f, &priors)
                 }
-                None => StreamDecoder::with_priors(pcm.sr, scfg, &priors),
+                None => StreamDecoder::with_priors(sr, scfg, &priors),
             };
-            let chunk = ((pcm.sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
+            let chunk = ((sr as u64 * chunk_ms.max(1) as u64 / 1000) as usize).max(1);
+            // line-buffered: each event reaches a pipe at once
             let mut out = std::io::stdout().lock();
             let mut emit = |t: f64, evs: Vec<morse_decoder::StreamEvent>| -> Result<()> {
                 for e in evs {
@@ -377,13 +507,19 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 Ok(())
             };
-            let mut n = 0usize;
-            for c in pcm.samples.chunks(chunk) {
-                d.push(c);
-                n += c.len();
-                emit(n as f64 / pcm.sr as f64, d.poll())?;
+            let mut n = 0u64;
+            // a read can return less than a chunk (a live pipe): push what came
+            while let Some(x) = s.next_chunk(chunk)? {
+                for c in x.chunks(chunk) {
+                    d.push(c);
+                    n += c.len() as u64;
+                    emit(n as f64 / sr as f64, d.poll())?;
+                }
+                if sigint::hit() {
+                    break;
+                }
             }
-            emit(n as f64 / pcm.sr as f64, d.flush())?;
+            emit(n as f64 / sr as f64, d.flush())?;
             eprintln!("{}", d.final_text());
             if let Some(path) = &session.snapshot {
                 let s = d.snapshot_with(SnapshotOptions { text_context: !session.no_text_context, ..Default::default() });
@@ -394,6 +530,7 @@ fn run(cli: Cli) -> Result<()> {
             let decoder = packs.config()?;
             listen::run(listen::ListenOpts { wav, realtime, speed, chunk_ms, json, no_redecode, window_s: window, seconds, decoder })?;
         }
+        Cmd::Encode(a) => encode::run(a)?,
     }
     Ok(())
 }
