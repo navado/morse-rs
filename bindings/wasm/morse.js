@@ -179,7 +179,7 @@ export class MorseDecoder {
     return JSON.parse(this._global(this.w.md_loaded_packs()));
   }
 
-  /** Library version, e.g. "0.1.0". */
+  /** Library version, e.g. "0.2.0". */
   get version() {
     return this._global(this.w.md_version());
   }

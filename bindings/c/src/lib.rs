@@ -117,7 +117,7 @@ unsafe fn samples<'a>(ptr: *const f32, n: usize) -> Result<&'a [f32], String> {
     }
 }
 
-/// Library version, e.g. `"0.1.0"`. Static string: do not free.
+/// Library version, e.g. `"0.2.0"`. Static string: do not free.
 #[no_mangle]
 pub extern "C" fn morse_version() -> *const c_char {
     static V: &str = concat!(env!("CARGO_PKG_VERSION"), "\0");

@@ -96,7 +96,7 @@ try {
 Output:
 
 ```text
-morse 0.1.0
+morse 0.2.0
 batch: PARIS CQ DE W1ABC K 19.912664 ok
 stream: PARIS CQ DE W1ABC K | text: PARIS CQ DE W1ABC K
 resumed: PARIS CQ DE W1ABC K
@@ -117,7 +117,7 @@ packs) belongs to that instance.
 | Member | Description |
 |---|---|
 | `static load(source?) -> Promise<MorseDecoder>` | Loads and instantiates `morse.wasm`. `source`: URL or path (`string`, `URL`; relative to the page in a browser), `ArrayBuffer` or typed array of the bytes, a `Response`, or a compiled `WebAssembly.Module`. Default: `morse.wasm` next to `morse.js` (in Node read from disk for `file:` URLs). Rejects when the file cannot be fetched or is from an incompatible build. |
-| `version: string` | Library version, e.g. `"0.1.0"`. |
+| `version: string` | Library version, e.g. `"0.2.0"`. |
 | `defaultConfig() -> object` | The default [configuration](json.md#configuration). |
 | `decodePcm(samples, sampleRate, config?) -> DecodeResult` | Batch-decodes mono samples. `samples`: `Float32Array` (copied) or an array-like of numbers, at most 2^28 per call. `sampleRate`: whole Hz, 1000..384000. `config`: configuration object (flat or under `decoder`). Returns the [decode result](json.md#decode-result) of one carrier, the strongest keyed one; a `channels` setting other than `"all"` throws (use `decodeChannels`). Throws `MorseError` for invalid input. Synchronous: a long clip blocks the thread, so decode in a worker on a page. |
 | `decodeChannels(samples, sampleRate, config?) -> ChannelDecode[]` | Multi-channel batch decode: every carrier `config.channels` selects (`"all"` by default, `"strongest"`, `{top_n: {n, min_snr_db}}`), strongest first, as `[{id, freq_hz, snr_db, freq_range_hz, result}]` ([multi-channel result](json.md#multi-channel-result)); `[]` when none is found. Tone input only, no priors. |

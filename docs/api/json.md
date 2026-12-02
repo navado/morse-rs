@@ -345,7 +345,7 @@ timing model, alphabets), not the audio. A versioned JSON object, at most
 ```json
 {
   "version": 1,
-  "header": {"core_version": "0.1.0", "config_hash": "d11ea9112738dd8c",
+  "header": {"core_version": "0.2.0", "config_hash": "d11ea9112738dd8c",
              "created_unix_ms": 1796211358266, "stream_time_s": 17.4, "sample_rate": 8000},
   "channels": [{
     "front_end": "tone", "carrier_hz": 699.9, "roi": null, "polarity": null,

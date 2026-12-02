@@ -1,6 +1,6 @@
 {
   "name": "morse-rs-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Morse code decoder (WebAssembly, Rust core): batch and streaming",
   "license": "MIT",
   "repository": { "type": "git", "url": "git+https://github.com/navado/morse-rs.git", "directory": "bindings/wasm" },

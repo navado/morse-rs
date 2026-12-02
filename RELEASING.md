@@ -25,7 +25,7 @@ git diff
    and leaves the artefacts on the run. It does not publish: the `publish`
    job runs only when the event is a pushed `v*` tag, so a manual run never
    creates a release, even one started on a tag.
-4. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`. The workflow
+4. Tag and push: `git tag v<ver> && git push origin v<ver>`. The workflow
    runs the CI checks, builds everything, and publishes a GitHub release
    with all files and `SHA256SUMS` only if the checks and builds pass.
 

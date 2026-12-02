@@ -22,7 +22,7 @@ cd bindings/jvm
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation(files("libs/morse-rs-0.1.0.jar"))
+    implementation(files("libs/morse-rs-0.2.0.jar"))
     implementation("net.java.dev.jna:jna:5.19.1")
     implementation("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
 }
@@ -199,7 +199,7 @@ Configurations and priors are JSON object strings
 
 | Method | Description |
 |---|---|
-| `String version()` | Library version, e.g. `"0.1.0"`. |
+| `String version()` | Library version, e.g. `"0.2.0"`. |
 | `String defaultConfigJson()` | The default configuration. |
 | `DecodeResult decodePcm(float[] samples, int sampleRate[, String configJson])` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000): one carrier, the strongest keyed one. NaN and infinite samples count as 0. A `channels` setting other than `"all"` is a `CONFIG` error (use `decodeChannels`). |
 | `List<ChannelDecode> decodeChannels(float[] samples, int sampleRate[, String configJson])` | Multi-channel batch decode: every carrier `channels` selects (`"all"` by default, `"strongest"`, `{"top_n":{"n":N,"min_snr_db":dB}}`), strongest first; empty when none is found. Tone input only, no priors. |

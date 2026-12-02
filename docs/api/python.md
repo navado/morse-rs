@@ -17,7 +17,7 @@ pip install target/wheels/morse_rs-*.whl
 
 ```python
 import morse_rs
-print(morse_rs.__version__)          # "0.1.0"
+print(morse_rs.__version__)          # "0.2.0"
 ```
 
 Build and test details: [bindings/python/README.md](../../bindings/python/README.md).

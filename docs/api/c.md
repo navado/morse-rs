@@ -144,7 +144,7 @@ Output (shortened; on this short clip nothing is final before
 `morse_stream_flush`, see [when segments become final](json.md#host-contract-and-guarantees)):
 
 ```text
-morse 0.1.0
+morse 0.2.0
 batch: {"text":"PARIS CQ DE W1ABC K","raw":[".--.",".-",...],"carrier_hz":699.94934,"wpm":19.912664,"snr_db":96.55579,"timing_misfit":0.00046044873,"status":"ok"}
 events: [{"kind":"meta","status":"ok","carrier_hz":699.89874,"wpm":20.689655,"snr_db":94.72251}]
 events: [{"kind":"partial","seg":0,"text":"P","raw":".--.","start_s":0.503,"end_s":1.161}]
@@ -201,7 +201,7 @@ or meaning; added functions keep it.
 
 | Function | Returns |
 |---|---|
-| `const char *morse_version(void)` | Library version, e.g. `"0.1.0"`. Static: do not free. |
+| `const char *morse_version(void)` | Library version, e.g. `"0.2.0"`. Static: do not free. |
 | `uint32_t morse_abi_version(void)` | ABI version (1). |
 | `const char *morse_last_error(void)` | Last failure on this thread, or `NULL`. Valid until the next `morse_*` call on this thread; do not free. |
 | `void morse_string_free(char *s)` | Frees a string returned by this library. `NULL` is ignored. Freeing twice, or freeing other memory, is undefined behaviour. |

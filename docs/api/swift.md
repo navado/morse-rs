@@ -125,7 +125,7 @@ format's `sampleRate`), and call `push` off the main thread.
 
 | Swift | Description |
 |---|---|
-| `version() -> String` | Library version, e.g. `"0.1.0"`. |
+| `version() -> String` | Library version, e.g. `"0.2.0"`. |
 | `defaultConfigJson() -> String` | The default [configuration](json.md#configuration). |
 | `decodePcm(samples: [Float], sampleRate: UInt32, configJson: String?) throws -> DecodeResult` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000): one carrier, the strongest keyed one. A `channels` setting other than `"all"` throws `Config` (use `decodePcmChannels`). |
 | `decodePcmChannels(samples: [Float], sampleRate: UInt32, configJson: String?) throws -> [ChannelDecode]` | Multi-channel batch decode: every carrier `channels` selects (`"all"` by default, `"strongest"`, `{"top_n":{"n":N,"min_snr_db":dB}}`), strongest first; `[]` when none is found. Tone input only, no priors. |

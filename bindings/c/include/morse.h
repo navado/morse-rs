@@ -23,7 +23,7 @@ typedef struct MorseStream MorseStream;
 extern "C" {
 #endif // __cplusplus
 
-// Library version, e.g. `"0.1.0"`. Static string: do not free.
+// Library version, e.g. `"0.2.0"`. Static string: do not free.
 const char *morse_version(void);
 
 // Version of the binary interface this library implements

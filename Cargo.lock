@@ -775,7 +775,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "morse-bind"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "morse-core",
  "morse-decoder",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "morse-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "morse-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rand",
  "rand_distr",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "morse-decoder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "morse-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "morse-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "morse-bind",
  "morse-decoder",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "morse-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "morse-bind",
  "pyo3",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "morse-synth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "morse-uniffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "morse-bind",
  "serde",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "morse-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "morse-bind",
  "morse-decoder",
