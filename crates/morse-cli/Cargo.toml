@@ -30,7 +30,7 @@ serde_json.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 # microphone input for `morse listen` (feature `capture`)
-cpal = { version = "0.16", optional = true }
+cpal = { version = "0.18", optional = true }
 
 [features]
 # `morse listen` from the default microphone; off by default so builds

@@ -127,16 +127,16 @@ fn mic(s: &mut LiveSession, p: &mut Printer, o: &ListenOpts) -> Result<()> {
     let host = cpal::default_host();
     let dev = host.default_input_device().context("no default input device")?;
     let sc = dev.default_input_config().context("input device configuration")?;
-    let sr = sc.sample_rate().0;
+    let sr = sc.sample_rate();
     let ch = sc.channels().max(1) as usize;
     let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(512);
-    let err = |e: cpal::StreamError| eprintln!("audio input error: {e}");
+    let err = |e: cpal::Error| eprintln!("audio input error: {e}");
     let config: cpal::StreamConfig = sc.config();
     let stream = match sc.sample_format() {
         cpal::SampleFormat::F32 => {
             let tx = tx.clone();
             dev.build_input_stream(
-                &config,
+                config,
                 move |d: &[f32], _: &cpal::InputCallbackInfo| {
                     let _ = tx.try_send(mono(d, ch, |v| v));
                 },
@@ -147,7 +147,7 @@ fn mic(s: &mut LiveSession, p: &mut Printer, o: &ListenOpts) -> Result<()> {
         cpal::SampleFormat::I16 => {
             let tx = tx.clone();
             dev.build_input_stream(
-                &config,
+                config,
                 move |d: &[i16], _: &cpal::InputCallbackInfo| {
                     let _ = tx.try_send(mono(d, ch, |v| v as f32 / 32768.0));
                 },
@@ -158,7 +158,7 @@ fn mic(s: &mut LiveSession, p: &mut Printer, o: &ListenOpts) -> Result<()> {
         cpal::SampleFormat::U16 => {
             let tx = tx.clone();
             dev.build_input_stream(
-                &config,
+                config,
                 move |d: &[u16], _: &cpal::InputCallbackInfo| {
                     let _ = tx.try_send(mono(d, ch, |v| (v as f32 - 32768.0) / 32768.0));
                 },
