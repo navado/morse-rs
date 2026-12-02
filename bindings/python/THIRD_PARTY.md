@@ -30,8 +30,8 @@ backends of the optional `capture` feature are included).
 | crate | version | licence | used at |
 |---|---|---|---|
 | aho-corasick | 1.1.5 | Unlicense OR MIT | dev/test |
-| alsa | 0.9.1 | Apache-2.0/MIT | runtime |
-| alsa-sys | 0.3.1 | MIT | runtime |
+| alsa | 0.11.0 | Apache-2.0/MIT | runtime |
+| alsa-sys | 0.4.0 | MIT | runtime |
 | anes | 0.1.6 | MIT OR Apache-2.0 | dev/test |
 | anstream | 1.0.0 | MIT OR Apache-2.0 | runtime |
 | anstyle | 1.0.14 | MIT OR Apache-2.0 | runtime |
@@ -46,15 +46,14 @@ backends of the optional `capture` feature are included).
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | runtime |
 | autocfg | 1.5.1 | Apache-2.0 OR MIT | build |
 | basic-toml | 0.1.10 | MIT OR Apache-2.0 | runtime |
-| bitflags | 1.3.2 | MIT/Apache-2.0 | runtime |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | runtime |
+| block2 | 0.6.2 | MIT | runtime |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | runtime |
 | bytes | 1.12.2 | MIT | runtime |
 | camino | 1.2.6 | MIT OR Apache-2.0 | runtime |
 | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | runtime |
 | cargo_metadata | 0.23.1 | MIT | runtime |
 | cast | 0.3.0 | MIT OR Apache-2.0 | dev/test |
-| cesu8 | 1.1.0 | Apache-2.0/MIT | runtime |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | runtime |
 | ciborium | 0.2.2 | Apache-2.0 | runtime |
 | ciborium-io | 0.2.2 | Apache-2.0 | runtime |
@@ -66,8 +65,8 @@ backends of the optional `capture` feature are included).
 | codespan-reporting | 0.13.1 | Apache-2.0 | runtime |
 | colorchoice | 1.0.5 | MIT OR Apache-2.0 | runtime |
 | combine | 4.6.9 | MIT | runtime |
-| coreaudio-rs | 0.13.0 | MIT/Apache-2.0 | runtime |
-| cpal | 0.16.0 | Apache-2.0 | runtime |
+| coreaudio-rs | 0.14.2 | MIT/Apache-2.0 | runtime |
+| cpal | 0.18.2 | Apache-2.0 | runtime |
 | criterion | 0.5.1 | Apache-2.0 OR MIT | dev/test |
 | criterion-plot | 0.5.0 | MIT/Apache-2.0 | dev/test |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | dev/test |
@@ -97,7 +96,8 @@ backends of the optional `capture` feature are included).
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 | runtime |
 | itertools | 0.10.5 | MIT/Apache-2.0 | dev/test |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | runtime |
-| jni | 0.21.1 | MIT/Apache-2.0 | runtime |
+| jni | 0.22.4 | MIT OR Apache-2.0 | runtime |
+| jni-macros | 0.22.4 | MIT OR Apache-2.0 | runtime |
 | jni-sys | 0.3.1 | MIT OR Apache-2.0 | runtime |
 | jni-sys | 0.4.1 | MIT OR Apache-2.0 | runtime |
 | jni-sys-macros | 0.4.1 | MIT OR Apache-2.0 | runtime |
@@ -106,7 +106,7 @@ backends of the optional `capture` feature are included).
 | libm | 0.2.16 | MIT | runtime |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | runtime |
 | log | 0.4.35 | MIT OR Apache-2.0 | runtime |
-| mach2 | 0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0 | runtime |
+| mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | runtime |
 | memchr | 2.8.3 | Unlicense OR MIT | runtime |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | runtime |
 | ndk | 0.9.0 | MIT OR Apache-2.0 | runtime |
@@ -121,6 +121,7 @@ backends of the optional `capture` feature are included).
 | num_enum_derive | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | runtime |
 | objc2 | 0.6.5 | MIT | runtime |
 | objc2-audio-toolbox | 0.3.2 | Zlib OR Apache-2.0 OR MIT | runtime |
+| objc2-avf-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | runtime |
 | objc2-core-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | runtime |
 | objc2-core-audio-types | 0.3.2 | Zlib OR Apache-2.0 OR MIT | runtime |
 | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | runtime |
@@ -158,6 +159,7 @@ backends of the optional `capture` feature are included).
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | dev/test |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | dev/test |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | runtime |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | build |
 | rustfft | 6.4.1 | MIT OR Apache-2.0 | runtime |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | runtime |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | runtime |
@@ -170,6 +172,8 @@ backends of the optional `capture` feature are included).
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | runtime |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | runtime |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | runtime |
+| simd_cesu8 | 1.2.0 | Apache-2.0 OR MIT | runtime |
+| simdutf8 | 0.1.5 | MIT OR Apache-2.0 | runtime |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | runtime |
 | slab | 0.4.12 | MIT | runtime |
 | smawk | 0.3.3 | MIT | runtime |
@@ -187,7 +191,6 @@ backends of the optional `capture` feature are included).
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | runtime |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | runtime |
 | tinytemplate | 1.2.1 | Apache-2.0 OR MIT | dev/test |
-| tokio | 1.54.1 | MIT | runtime |
 | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | runtime |
 | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | runtime |
 | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | runtime |
@@ -208,36 +211,24 @@ backends of the optional `capture` feature are included).
 | utf8parse | 0.2.2 | Apache-2.0 OR MIT | runtime |
 | walkdir | 2.5.1 | Unlicense/MIT | build |
 | wasm-bindgen | 0.2.130 | MIT OR Apache-2.0 | runtime |
-| wasm-bindgen-futures | 0.4.80 | MIT OR Apache-2.0 | runtime |
 | wasm-bindgen-macro | 0.2.130 | MIT OR Apache-2.0 | runtime |
 | wasm-bindgen-macro-support | 0.2.130 | MIT OR Apache-2.0 | runtime |
 | wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | runtime |
 | web-sys | 0.3.107 | MIT OR Apache-2.0 | runtime |
 | weedle2 | 5.0.0 | MIT | runtime |
 | winapi-util | 0.1.11 | Unlicense OR MIT | runtime |
-| windows | 0.54.0 | MIT OR Apache-2.0 | runtime |
-| windows-core | 0.54.0 | MIT OR Apache-2.0 | runtime |
+| windows | 0.62.2 | MIT OR Apache-2.0 | runtime |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 | runtime |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | runtime |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 | runtime |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | runtime |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | runtime |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | runtime |
-| windows-result | 0.1.2 | MIT OR Apache-2.0 | runtime |
-| windows-sys | 0.45.0 | MIT OR Apache-2.0 | runtime |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | runtime |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | runtime |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | runtime |
 | windows-sys | 0.61.2 | MIT OR Apache-2.0 | runtime |
-| windows-targets | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows-targets | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_aarch64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_aarch64_msvc | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_i686_gnu | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_i686_msvc | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_gnu | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_gnullvm | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_msvc | 0.42.2 | MIT OR Apache-2.0 | runtime |
-| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | runtime |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 | runtime |
 | winnow | 1.0.5 | MIT | runtime |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | runtime |
 | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | runtime |
