@@ -53,6 +53,13 @@ jobs:
         with:
           toolchain: "stable"
           targets: ${{ matrix.target }}
+      # the JVM jar (scripts/build-release.sh jvm); the CI job of this run
+      # validates the Gradle wrapper, and the publish job waits for it
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: contains(matrix.what, 'jvm')
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: ALSA headers (Linux microphone support)
         if: runner.os == 'Linux' && matrix.features == 'capture'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -72,6 +79,48 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.jar
+
+  # one jar with the native libraries of all five platforms, merged from the
+  # per-platform jars of the cli job (their classes are the same)
+  jvm-all:
+    permissions:
+      contents: read
+    name: JVM jar for all platforms
+    needs: [cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: cli-*
+          path: in
+          merge-multiple: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Merge the per-platform jars
+        shell: bash
+        run: |
+          set -euo pipefail
+          jars=(in/morse-rs-jvm-*.jar)
+          [ "${#jars[@]}" = 5 ] || { echo "expected 5 platform jars, found ${#jars[@]}" >&2; exit 1; }
+          f=$(basename in/morse-rs-jvm-*-x86_64-unknown-linux-gnu.jar)
+          ver=${f#morse-rs-jvm-}
+          ver=${ver%-x86_64-unknown-linux-gnu.jar}
+          mkdir -p all out
+          for j in "${jars[@]}"; do unzip -q -o "$j" -d all; done
+          mv all/META-INF/MANIFEST.MF manifest.txt
+          jar --create --file "out/morse-rs-jvm-$ver.jar" --manifest manifest.txt -C all .
+          for lib in darwin-aarch64/libmorse_uniffi.dylib darwin-x86-64/libmorse_uniffi.dylib \
+                     linux-aarch64/libmorse_uniffi.so linux-x86-64/libmorse_uniffi.so win32-x86-64/morse_uniffi.dll; do
+            unzip -l "out/morse-rs-jvm-$ver.jar" "$lib" > /dev/null || { echo "missing $lib" >&2; exit 1; }
+          done
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: jvm-all
+          path: out/*.jar
 
   wasm:
     permissions:
@@ -143,7 +192,7 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [ci, cli, wasm, wheels, sdist]
+    needs: [ci, cli, jvm-all, wasm, wheels, sdist]
     runs-on: ubuntu-latest
     # only a pushed tag publishes; a manual run (workflow_dispatch) stops
     # after the builds, even when started on a tag
