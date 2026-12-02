@@ -116,7 +116,7 @@ sequenceDiagram
     loop for every chunk (e.g. 20 ms)
         Host->>Stream: push(chunk)
         Stream-->>Host: events (partial / revise / final / meta / code)
-        Note over Host: apply events; show text
+        Note over Host: apply the events, show the text
     end
     Host->>Stream: flush()
     Stream-->>Host: remaining events (everything final)
