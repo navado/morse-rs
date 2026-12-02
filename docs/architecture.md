@@ -47,6 +47,7 @@ language prior to S4.
 | `morse-cli` | The `morse` binary: media routing through ffmpeg, microphone via cpal (feature `capture`), bundled packs | `main.rs`, `media.rs`, `listen.rs` |
 | `bindings/core` (`morse-bind`) | JSON configuration layer shared by every binding | |
 | `bindings/c`, `bindings/python`, `bindings/uniffi` | C ABI, PyO3, UniFFI | |
+| `bindings/jvm` (Gradle, not a crate) | Kotlin/Java jar over `morse-uniffi`: generated UniFFI Kotlin, a Java-friendly facade, the native library as a JNA resource | `morse-rs/src/main/kotlin/rs/morse/` |
 
 The library crates do not depend on clap, cpal or ffmpeg. Those belong to
 `morse-cli` only.

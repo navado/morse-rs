@@ -4,7 +4,7 @@ A Morse code decoder in Rust for audio, video and live input. It reads a WAV
 file, a video of a blinking light or a microphone, finds the signal, learns
 its speed, and returns the text with timings. It runs as a library, a
 command line tool, a WebAssembly module for the browser, and Python, C,
-Swift and Kotlin bindings. Everything runs offline.
+Swift, Kotlin and Java bindings. Everything runs offline.
 
 ![The light-link camera page decoding a blinking phone torch](docs/media/light-camera.gif)
 
@@ -24,7 +24,7 @@ the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
 | Code packs (M11) | Q codes, CW abbreviations and prosigns, call signs (with ITU prefix to country), contest exchanges with cut numbers, maritime, aviation, Z codes and Russian Щ-codes. Complete codes score higher in the beam and are listed with their meaning (`--explain`). |
 | Session state (M10) | Snapshot a decoder's learned carrier, speed, levels and alphabet beliefs and resume later. The format is versioned (JSON or CBOR) and migrated; manual priors and staleness decay are included. |
 | Live capture (M9) | Microphone (and camera) on one clock, a 30 s ring and a background re-decode of the window, with audio/light fusion. Available as `morse listen` and a browser page. |
-| Bindings (M8) | C ABI (`libmorse` + `morse.h`), Python (`morse_rs`, abi3 wheel), WebAssembly (dependency-free ES module + `.d.ts`, 1.2 MB lite build), UniFFI (Swift and Kotlin). |
+| Bindings (M8) | C ABI (`libmorse` + `morse.h`), Python (`morse_rs`, abi3 wheel), WebAssembly (dependency-free ES module + `.d.ts`, 1.2 MB lite build), UniFFI (Swift and Kotlin), JVM (Kotlin and Java jar with the native library inside). |
 | Neural detector (M12) | A 4,273-parameter dilated 1-D CNN gives P(key down) per 4 ms frame. It is trained in pure Rust on synthetic audio only and is on by default in batch decoding. |
 
 ## Accuracy
@@ -160,6 +160,17 @@ $ morse packs list                      # language and code packs
 
 Every subcommand and option is listed in [docs/cli.md](docs/cli.md).
 
+### From Kotlin or Java
+
+With a JDK 17 or newer (the Gradle wrapper fetches Gradle and Kotlin):
+
+```sh
+bindings/jvm/gradlew -p bindings/jvm :examples:java:run --args="cq.wav"     # or :examples:kotlin:run
+```
+
+It decodes the file in batch, then streams it in 20 ms chunks and prints
+each event ([bindings/jvm](bindings/jvm/README.md)).
+
 ## Library use
 
 **Rust** (`crates/morse-decoder`; runnable as `cargo run --release -p morse-decoder --example quickstart -- cq.wav`):
@@ -225,8 +236,25 @@ for (const ev of s.push(chunk)) { /* partial / revise / final / meta */ }
 el.textContent = s.text;
 ```
 
-Swift and Kotlin: [bindings/uniffi](bindings/uniffi/README.md). All bindings
-take the same JSON configuration ([bindings/README.md](bindings/README.md)).
+**Kotlin / Java** (`bindings/jvm`, the release jar plus JNA and kotlin-stdlib, or `./gradlew :morse-rs:jar`):
+
+```java
+import rs.morse.*;
+
+DecodeResult r = MorseRs.decodeWav("clip.wav");
+System.out.println(r.getText() + " " + r.getWpm());
+
+try (MorseStream s = new MorseStream(48000)) {
+    for (StreamEvent e : s.push(samples)) {         // float[]
+        if (e instanceof StreamEvent.Final f) System.out.print(f.getText());
+    }
+    s.flush();
+}
+```
+
+Swift and Kotlin on phones: [bindings/uniffi](bindings/uniffi/README.md);
+JVM details: [bindings/jvm](bindings/jvm/README.md). All bindings take the
+same JSON configuration ([bindings/README.md](bindings/README.md)).
 
 ## Web pages
 
@@ -247,7 +275,7 @@ To build and serve them, see [web/README.md](web/README.md).
 ```
 crates/     morse-core (tables, timing), morse-synth (generator), morse-decoder (library),
             morse-eval (metrics and evaluation tools), morse-wasm (wasm exports), morse-cli (`morse`)
-bindings/   core (shared JSON layer), c, python, wasm (JS wrapper), uniffi
+bindings/   core (shared JSON layer), c, python, wasm (JS wrapper), uniffi, jvm (Gradle: Kotlin/Java)
 web/        browser test setups and demos (playground, light, live, band-live, rig, websdr)
 packs/      language packs (.mpk), code pack sources, corpus sources
 datasets/   condition matrices and the synthetic test corpus

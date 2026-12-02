@@ -78,6 +78,6 @@ d.push(chunk).forEach { if (it is StreamEvent.Final) out.append(it.text) }
 generated Python module plus the cdylib) exercises the same scaffolding the
 phones use: records, enums, errors, the stream object and the 200 ms
 letter latency. `tests/swift/main.swift` is a Swift smoke test compiled
-against the static library on macOS. Kotlin output is generated but not
-compiled by the tests (they need no kotlinc). Not yet tested on real phones:
-on-device latency has not been measured.
+against the static library on macOS. The generated Kotlin is compiled and
+tested on the JVM by `bindings/jvm` (Gradle, JUnit; see its README). Not
+yet tested on real phones: on-device latency has not been measured.
