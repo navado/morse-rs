@@ -132,7 +132,7 @@ through receiver filters: brick-wall 400–900 Hz (−60 dB stop band),
 ## Release review report (fresh seeds 9001–9010)
 
 Run once after the release-review fixes, with the binaries before the
-fixes (commit 94e5657) and after them. CER mean over the ten seeds, range
+fixes (commit 1618c17) and after them. CER mean over the ten seeds, range
 in brackets.
 
 | Group | Before | After |

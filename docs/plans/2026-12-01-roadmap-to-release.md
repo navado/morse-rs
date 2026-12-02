@@ -171,16 +171,15 @@ Done. The repository is ready to push as `morse-rs` (MIT). Creating the GitHub r
   - `cargo test --workspace --release`: 232 passed.
   - `scripts/build-bindings.sh --test`: passes.
   - `web/live` headless test: passes.
-- **Privacy.** The tree has no personal paths, hosts, IPs or e-mails. History still contains them; it was not rewritten:
-  - the absolute home path in commits `22a5a35`, `00a7334` and `5029d10`;
-  - `ts.net` (generic, no machine name) in `af09d4e`;
-  - the author e-mail in all commits.
+- **Privacy.** The tree has no personal paths, hosts, IPs or e-mails. History was rewritten on 2 Dec 2026 (`git filter-repo --replace-text`) to remove the absolute home paths from old versions of the WebSDR drain script and the live page test; commit hashes before that date changed and the ones quoted here are the new ones. History still has:
+  - `ts.net` (generic, no machine name) in an old light-link commit;
+  - the author e-mail in all commits (kept by the owner's choice).
 
 ## Release review (1 Dec 2026)
 
 Four independent reviews, all fixed before 0.1.0 except where noted. The
-web, release and FFI fixes are in the commits from `0c79381` to `1809cd4`;
-the decoder and evaluation fixes from `0ca88f6` on.
+web, release and FFI fixes are in the commits from `7671de9` to `ca3861b`;
+the decoder and evaluation fixes from `856e400` on.
 
 **Web (12 findings, fixed).** Light relay: Host allowlist, Origin check on
 GETs, session and listener caps; `send.html` remote commands need Arm and
