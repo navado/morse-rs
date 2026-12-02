@@ -23,6 +23,11 @@ __pycache__/
 /bindings/uniffi/out/
 /bindings/c/out/
 
+# JVM build (Gradle, Kotlin)
+/bindings/jvm/**/build/
+/bindings/jvm/.gradle/
+/bindings/jvm/.kotlin/
+
 # local tools and editors
 .DS_Store
 /.claude/
