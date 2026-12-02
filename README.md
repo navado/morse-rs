@@ -19,7 +19,7 @@ the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
 |---|---|
 | Tone audio (M2–M4) | Finds the carrier, mixes it to baseband and detects marks with a hysteresis or soft (probabilistic) detector. A per-clip duration model and a beam search with a character prior read the elements. It handles fading, nearby interference, drift, impulse noise and hand-keyed jitter. |
 | Multi-channel (M4) | Decodes every station in the passband, only the strongest, or the top N (`decode_pcm_channels`). Each channel has its own drift tracking. Stations 125 Hz apart decode cleanly. |
-| Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). One core of an Apple M-series laptop decodes minute-long clips at about 270–300× real time, fading included, and 20 s clips at 120–140× (CPU time, `examples/stream_speed`). |
+| Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). One core of an Apple M-series laptop decodes minute-long clips at about 150–300× real time, fading included, and 20 s clips at 70–140× (CPU time, `examples/stream_speed`; the lower ends are with the machine heavily loaded by other work). |
 | Keyboard taps (M5) | Decodes Morse keyed as key clicks, such as a laptop keyboard recorded by a microphone. A classifier routes each clip to the tone or the tap front end. |
 | Video and light (M6) | Y4M input, or mp4/mov/mkv through `ffmpeg`. Finds the blinking light by its keying pattern, follows it, and corrects auto-exposure. Both polarities work. The picture and the soundtrack are decoded separately and the better result wins. |
 | Alphabets and language packs (M7) | 17 tables: ITU Latin and its national extensions, Cyrillic (ru/uk/bg), Greek, Hebrew, Arabic, Persian, Japanese Wabun, Korean SKATS, American (railroad) Morse with its own timing, and the Chinese telegraph code. 14 language packs (table + trigram model, 37–233 KB). The alphabet is chosen per segment, so mixed traffic works. |
@@ -38,34 +38,32 @@ ground truth. The design targets are under 1 % CER at SNR ≥ 6 dB (jitter
 
 The held-out rows are the mean over ten seeds (9001–9010) with a text set
 written for the release review; the range over the seeds is in brackets.
-Neither the seeds nor the texts were used in tuning. Earlier versions of
-this README quoted a single report seed (20261130). That seed had been used
-while tuning the defaults, so its numbers were optimistic: ≥ 3 dB 4.48 %
-there, 4.92 % on the fresh seeds with the same decoder. Details and every
-per-cell table are in [docs/evaluation.md](docs/evaluation.md) and the
-milestone plans in [docs/plans/](docs/plans/).
+Neither the seeds nor the texts were used in tuning. The synthetic signals
+depend on the `rand` version; these figures were measured with rand 0.10 on
+2 Dec 2026. Details, the commands and every per-cell table are in
+[docs/evaluation.md](docs/evaluation.md).
 
 | Condition | Result | Target |
 |---|---|---|
 | Clean to 12 dB, 5–60 WPM, no jitter (M2 acceptance) | 0.00 % | < 1 % ✔ |
-| ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.68 % | < 1 % ✔ |
-| Held-out set, all conditions ≥ 3 dB (batch / stream) | 4.92 % (4.65–5.29) / 5.18 % (4.93–5.54) | – |
-| Held-out set, 0 dB (batch / stream) | 23.8 % (21.7–26.3) / 31.7 % (30.6–32.7) | < 5 % ✘ |
-| Held-out random 5-character groups, ≥ 3 dB (batch) | 7.04 % (6.78–7.30) | – |
+| ≥ 6 dB, jitter ≤ 15 %, no fading (M4 matrix) | 0.52 % | < 1 % ✔ |
+| Held-out set, all conditions ≥ 3 dB (batch / stream) | 5.00 % (4.65–5.36) / 5.22 % (4.85–5.58) | – |
+| Held-out set, 0 dB (batch / stream) | 24.4 % (22.4–25.9) / 32.0 % (30.5–33.7) | < 5 % ✘ |
+| Held-out random 5-character groups, ≥ 3 dB (batch) | 7.10 % (6.72–7.66) | – |
 | Fading (QSB 15 dB, 0.5 Hz) at 12 dB | 30 % | < 1 % ✘ |
-| Rayleigh fading at 12 dB, Doppler spread 0.1 / 0.5 / 2 Hz | 5.8 % / 14.8 % / 54.5 % | < 1 % ✘ |
-| Rician fading (K 6 dB, 1 Hz) at 6 dB | 9.9 % | < 1 % ✘ |
-| Receiver CW filter 250 / 500 Hz at 6 dB; AGC pumping at 12 dB | 0.00 % / 0.06 %; 1.45 % | < 1 % ✔ / ✘ (AGC) |
-| Bug key, heavy and light weighting, 10 % speed drift (12 dB) | 0.08 %, 0.00 %, 0.00 %, 0.00 % | < 1 % ✔ |
-| Jitter 25 % (held-out set) | 12.7 % (12.2–13.6) | reported only: dit/dah overlap makes < 1 % unreachable |
+| Rayleigh fading at 12 dB, Doppler spread 0.1 / 0.5 / 2 Hz | 5.9 % / 14.8 % / 52.7 % | < 1 % ✘ |
+| Rician fading (K 6 dB, 1 Hz) at 6 dB | 10.3 % | < 1 % ✘ |
+| Receiver CW filter 250 / 500 Hz at 6 dB; AGC pumping at 12 dB | 0.02 % / 0.00 %; 1.12 % | < 1 % ✔ / ✘ (AGC) |
+| Bug key, heavy and light weighting, 10 % speed drift (12 dB) | 0.20 %, 0.00 %, 0.00 %, 0.00 % | < 1 % ✔ |
+| Jitter 25 % (held-out set) | 13.0 % (12.1–14.1) | reported only: dit/dah overlap makes < 1 % unreachable |
 | Non-Morse input (noise, carriers, random telegraph, 45-baud OOK, filtered noise): characters per minute, batch / stream | 15.5 / 4.3 (all from 45-baud OOK: 140 / 37) | 0 ✘ |
-| Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.3 % / 1.2 % / 12.6 % | < 1 % ✘ at 12 dB |
-| Video, m6 matrix (160 cases) | 0.44 % | < 1 % ✔ |
-| Video, M1 cases | 31.5 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
-| 14 languages, alphabet locked, clean and 12 dB | 0.00 % (worst 0.14 %) | < 1 % ✔ |
-| Every pack active at once, ≥ 12 dB / 6 dB | 0–3.3 % / up to 5.9 % | – |
+| Keyboard taps: clean and 20 dB / 14 dB / 12 dB | 0–0.5 % / 1.4 % / 5.1 % (4–24 % on other matrix seeds) | < 1 % ✘ at 12 dB |
+| Video, m6 matrix (160 cases) | 0.17 % | < 1 % ✔ |
+| Video, M1 cases | 28.8 % | all failures are below 1.5 frames per dit (flagged as over the frame-rate limit) |
+| 14 languages, alphabet locked, clean, 12 and 6 dB | 0.00 % | < 1 % ✔ |
+| Every pack active at once, ≥ 12 dB / 6 dB | 0–3.7 % / up to 2.2 % | – |
 | American Morse | 0.16 % | < 1 % ✔ |
-| Streaming latency after the letter gap | median −40 ms, worst +10 ms | ≤ 200 ms ✔ |
+| Streaming latency after the letter gap | median −70 ms, worst +10 ms | ≤ 200 ms ✔ |
 
 On real recordings there is no transcript. 32 one-minute clips from a
 contest weekend on a public WebSDR were compared with the Reverse Beacon

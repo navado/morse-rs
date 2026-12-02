@@ -61,6 +61,10 @@ keep the reported numbers honest:
   the M1 (`morse-eval`) and held-out (`morse-heldout`, tuning seeds)
   numbers in the pull request. A regression above 0.3 pp on held-out ≥ 3 dB CER needs a written
   reason.
+- **A `rand` upgrade changes every synthetic signal.** Seeded signals are
+  reproducible only within one `rand` / `rand_distr` version (the published
+  figures use rand 0.10). After an upgrade, measure every synthetic figure
+  again without retuning, and update the docs.
 - **Report targets you do not meet.** Write the numbers down rather than
   dropping the condition.
 

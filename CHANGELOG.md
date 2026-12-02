@@ -28,6 +28,11 @@ All notable changes to this project are recorded here. The format follows
 - `morse decode --channels` text output lists only carriers that decoded
   to text; `--json` still lists every carrier found.
 
+### Dependencies
+
+- rand 0.10 / rand_distr 0.6; synthetic signals regenerated and all
+  synthetic figures re-measured (docs/evaluation.md).
+
 ## [0.1.0] - 2026-12-02
 
 First public release.

@@ -7,6 +7,15 @@ The tools are in `crates/morse-eval/src/bin/`. Reports are Markdown with a
 JSON file of per-case results next to them, written under `out/`
 (git-ignored).
 
+The synthetic signals are recipes (text, speed, SNR, fading, seed) rendered
+at run time with `rand` (`StdRng`, seeded per case) and `rand_distr`. A
+seed gives the same signal on every machine for a given `rand` version, but
+a new `rand` version may draw different values for the same seed (range
+sampling and distribution algorithms change between versions). The numbers
+here and in the README were measured with rand 0.10 / rand_distr 0.6 on
+2 Dec 2026. After a `rand` upgrade every synthetic figure has to be
+measured again.
+
 Build the tools once:
 
 ```sh
@@ -22,9 +31,8 @@ cargo build --release -p morse-synth -p morse-eval -p morse-cli
 - **Report on fresh seeds, once.** Release numbers come from seeds
   9001–9010 with the `fresh` text set (sentences, ham lines and group
   streams written for the release review, in no corpus), run once at the
-  end. The old single report seed 20261130 was used while the defaults
-  were tuned; on it ≥ 3 dB CER was 4.48 %, against 4.92 % (4.65–5.29) on
-  the fresh seeds. Its numbers in older plans are not a held-out check.
+  end. The single report seed 20261130 that older plans quote was used
+  while the defaults were tuned, so it is not a held-out check.
 - **Real recordings are never used for tuning.** They live in `data/`
   (git-ignored).
 - **`datasets/corpus/en.txt` is the M1 test text.** It is never used to
@@ -325,107 +333,140 @@ fading carrier, random telegraph keying, 45-baud on/off keying, and noise
 through receiver filters: brick-wall 400–900 Hz (−60 dB stop band),
 575–825 Hz (−40 dB), 300–2700 Hz SSB (−60 dB) and a 4-pole 500 Hz band-pass.
 
-## Release review report (fresh seeds 9001–9010)
+## Current results (fresh seeds 9001–9010)
 
-Run once after the release-review fixes, with the binaries before the
-fixes (commit 1618c17) and after them. CER mean over the ten seeds, range
-in brackets.
+From the two report commands above (batch with the realistic and
+non-Morse sections, then stream), rand 0.10, 2 Dec 2026. CER is the mean
+over the ten seeds, range over the seeds in brackets.
 
-| Group | Before | After |
+| Group | Batch | Stream |
 |---|---|---|
-| ≥ 3 dB, batch | 4.92 % (4.65–5.29) | 4.92 % (4.65–5.29) |
-| ≥ 3 dB, stream | 5.13 % (4.93–5.47) | 5.18 % (4.93–5.54) |
-| 0 dB, batch | 23.79 % (21.73–26.26) | 23.79 % (21.73–26.26) |
-| 0 dB, stream | 31.68 % (30.63–32.67) | 31.71 % (30.63–32.67) |
-| jitter 0.25, ≥ 3 dB, batch / stream | 12.72 % / 13.34 % | 12.72 % / 13.48 % |
-| random groups, ≥ 3 dB, batch / stream | 7.04 % / 7.58 % | 7.04 % / 7.73 % |
+| ≥ 3 dB, all | 5.00 % (4.65–5.36) | 5.22 % (4.85–5.58) |
+| ≥ 3 dB, English / ham / random groups | 3.89 % / 4.02 % / 7.10 % | 3.84 % / 4.19 % / 7.64 % |
+| ≥ 3 dB, jitter 0 / 0.15 | 0.75 % / 1.23 % | 0.77 % / 1.29 % |
+| ≥ 3 dB, jitter 0.25 | 13.03 % (12.06–14.06) | 13.62 % (12.62–14.50) |
+| 0 dB, all | 24.35 % (22.37–25.92) | 31.99 % (30.50–33.67) |
 
 Realistic conditions (batch, 12 cases per seed, 12–35 WPM):
 
-| Condition | Before | After |
+| Condition | CER |
+|---|---|
+| Rayleigh, Doppler 0.1 Hz, 12 dB | 5.93 % (2.90–8.74) |
+| Rayleigh, Doppler 0.5 Hz, 12 dB | 14.78 % (9.71–21.05) |
+| Rayleigh, Doppler 2 Hz, 12 dB | 52.74 % (48.97–55.71) |
+| Rician K 6 dB, 1 Hz, 6 dB | 10.29 % (8.38–13.57) |
+| CW filter 250 Hz / 500 Hz, 6 dB | 0.02 % / 0.00 % |
+| AGC pumping (500 Hz filter), 12 dB | 1.12 % (0.28–1.60) |
+| bug key, 12 dB | 0.20 % (0.00–0.43) |
+| heavy weighting (+0.35 dit) | 0.00 % |
+| light sending (dah 2.3 dits, −0.1 dit) | 0.00 % |
+| speed drift 10 %, 8 s | 0.00 % |
+| all realistic | 7.74 % (6.62–8.68) |
+
+Non-Morse input, characters per minute (any output is false):
+
+| Input | Batch | Stream |
 |---|---|---|
-| Rayleigh, Doppler 0.1 Hz, 12 dB | 5.93 % (4.45–7.30) | 5.75 % (4.45–7.02) |
-| Rayleigh, Doppler 0.5 Hz, 12 dB | 14.79 % (8.37–19.20) | 14.79 % |
-| Rayleigh, Doppler 2 Hz, 12 dB | 54.54 % (46.18–66.03) | 54.54 % |
-| Rician K 6 dB, 1 Hz, 6 dB | 9.93 % (6.93–12.22) | 9.93 % |
-| CW filter 250 Hz / 500 Hz, 6 dB | 0.00 % / 0.06 % | 0.00 % / 0.06 % |
-| AGC pumping (500 Hz filter), 12 dB | 1.45 % (0.23–2.14) | 1.45 % |
-| bug key, 12 dB | 0.08 % | 0.08 % |
-| heavy weighting (+0.35 dit) | 0.00 % | 0.00 % |
-| light sending (dah 2.3 dits, −0.1 dit) | 5.00 % (0–16.7) | 0.00 % |
-| speed drift 10 %, 8 s | 0.00 % | 0.00 % |
-| all realistic | 8.34 % | 7.87 % |
+| 45-baud OOK | 139.6 | 37.4 |
+| fading carrier | 0.0 | 1.5 |
+| white noise, steady carrier, random telegraph, filtered noise (5 kinds) | 0.0 | 0.0 |
+| mean over the 9 kinds | 15.5 | 4.3 |
 
-Non-Morse input, characters per minute (batch / stream; any output is
-false):
+Check sets (never tuned on):
 
-| Input | Before | After |
+| Set | Command | Result |
 |---|---|---|
-| random telegraph | 0.0 / 83.2 | 0.0 / 0.0 |
-| fading carrier | 0.0 / 4.6 | 0.0 / 1.5 |
-| 45-baud OOK | 139.6 / 234.9 | 139.6 / 37.4 |
-| noise 400–900 Hz, −60 dB | 24.7 / 0.0 | 0.0 / 0.0 |
-| other kinds | 0 / 0 | 0 / 0 |
-| mean over the 9 kinds | 18.3 / 35.9 | 15.5 / 4.3 |
+| M1 audio, 108 cases | `morse-eval --decoder m2` / `m3-stream` | 27.00 % / 27.87 % |
+| M1, clean to 12 dB, no jitter (M2 acceptance) | as above | 0.00 % |
+| M1 video, 18 cases | `--filter kind=video` | 28.80 % (all failures below 1.5 frames per dit) |
+| M4, 120 cases | `morse-eval` on `out/m4` (batch / stream) | 13.14 % / 14.56 % |
+| M4, ≥ 6 dB without QSB (64 cases) | as above | 0.52 % |
+| M4, QSB cells / 0 dB cells | as above | 41.73 % / 30.20 % |
+| M5 taps, 96 cases | `morse-eval` on `out/m5` | 26.41 % |
+| M5 taps: clean / 20 dB / 12 dB / 6 dB | as above | 0.00 % / 0.54 % / 5.11 % / 100 % |
+| M6 video, 160 cases | `morse-eval` on `out/m6` | 0.17 % |
+| QSB 15 dB 0.5 Hz, 12 dB / 20 dB | `cargo test --release -p morse-decoder --test soft -- --nocapture` | 30.4 % / 0.00 % |
+| Stream latency after the letter gap (median / 95th percentile / worst) | `cargo test --release -p morse-decoder --test stream_latency -- --nocapture` | −70 ms / −10 ms / +10 ms |
 
-Check sets (tuning-free but looked at before): M1 batch 26.53 % before and
-after, stream 27.59 → 27.80 %; M4 batch 15.02 %, stream 15.08 → 15.10 %;
-M5 taps 28.20 % (12 dB 12.64 %) unchanged.
+The M5 12 dB cell (24 cases) depends strongly on the draw: a few cases
+where press and release clicks sound alike are read inverted and score
+50–85 %. On the committed matrix seed it is 5.11 %; the same cell built
+from 16 other matrix seeds gives 3.8–23.5 % (mean 10.0 %). The same matrix
+at 16 and 14 dB: 0.47 % and 1.42 %.
+
+M7 languages (`morse-langs`): with the alphabet locked, 0.00 % in every
+cell (14 packs, clean, 12 and 6 dB). With the built-in English pack also
+active: 0–3.0 %, alphabet ID 100 %. With every pack active: 0–3.7 % at
+clean and 12 dB, up to 2.2 % at 6 dB (similar Latin and Cyrillic tables
+swap words). Mixed traffic (Latin calls in Russian, Wabun with shifts)
+0.71 % / 0.00 %, segment sequence 100 %. American Morse 0.16 %.
+
+M11 code packs (`morse-codes`, seed 20261201, ham and contest traffic):
+≥ 3 dB CER 0.76 % without codes and 0.69 % with the `ham` codes (weight 2),
+call signs found 96.1 % either way; 0 dB 14.9 % / 14.5 %. They are off by
+default: on plain text in heavy noise they add errors (see
+[the M11 plan](plans/2026-12-01-m11-code-packs.md)).
+
+M10 session state (`morse-session`, 16 cases per SNR): with a snapshot of
+an earlier session the carrier and speed are right sooner (12 dB 0.20 s
+against 0.36 s cold; 0 dB 0.36 s against 0.40 s). Next to a station 3 dB
+stronger and 250 Hz away, batch CER is 121–147 % cold and, with the
+snapshot's priors, 0 % at 3–12 dB and 45 % at 0 dB. Wrong priors (speed
+×2 or ×0.5, carrier +300 Hz) are outvoted in 0.8–2.3 s; a 2 h old
+snapshot is ignored.
 
 Streaming speed, `examples/stream_speed`, 10 ms chunks, one core of an
-Apple M-series laptop, CPU time (load average 42–115 from other work; wall
-time agreed within 1 %):
+Apple M-series laptop, CPU time, 2 Dec 2026 with a load average of 52–100
+from other work (the stream_speed signals do not depend on `rand`):
 
-| Condition | Before | After |
+| Condition | CPU × real time | wall × real time |
 |---|---|---|
-| clean, 2 min | 199× | 271× |
-| 12 dB | 189× | 298× |
-| 3 dB | 293× | 293× |
-| QSB 15 dB 0.5 Hz, 12 dB | 66× | 272× |
-| Rayleigh 0.5 Hz, 12 dB | 64× | 268× |
-| QRM 150 Hz away, 6 dB | 292× | 266× |
-| clean, six 20 s clips | 137× | 143× |
-| QSB, six 20 s clips | 35× | 118× |
+| clean, 2 min | 168× | 152× |
+| 12 dB | 168× | 157× |
+| 3 dB | 176× | 171× |
+| QSB 15 dB 0.5 Hz, 12 dB | 151× | 126× |
+| Rayleigh 0.5 Hz, 12 dB | 168× | 154× |
+| QRM 150 Hz away, 6 dB | 162× | 151× |
+| clean, six 20 s clips | 87× | 79× |
+| QSB, six 20 s clips | 73× | 69× |
 
-Short clips are slower because the first 30 marks re-run a cold speed
-search every 50 ms. The 200–280× figure quoted before held for long clean
-clips only.
+The figure depends on the machine's load even as CPU time: a run on 1 Dec
+2026 (load average 42–115) gave 266–298× on the long clips and 118–143× on
+the 20 s clips with the same decoder. Short clips are slower because the
+first 30 marks re-run a cold speed search every 50 ms.
 
-Real recordings (`morse-real`, check only): RBN calls decoded in passband
-171 → 185 of 1734; unconfirmed call-shaped tokens 238 (7.4/min) → 260
-(8.1/min); confirmed that day 354 of 592 (59.8 %) → 366 of 626 (58.5 %),
-chance rate of that match 15.6 %.
+Real recordings (`morse-real`, check only; 32 WebSDR clips of 29 Nov
+2026, as in the README): 185 of the
+1734 RBN calls in the clips' passbands decoded; 260 call-shaped tokens
+(8.1/min) unconfirmed; 366 of 626 call-shaped tokens (58.5 %) confirmed
+that day, against a chance rate of 15.6 % for a one-character change.
 
-## Results by milestone
+## Targets
 
-Measured at the end of each milestone. Later milestones changed some of
-these numbers; the latest are in the README.
-
-| Milestone | Result | Target met? |
+| Area | Current result | Target met? |
 |---|---|---|
-| M1 generator | oracle 0 % CER, silent decoder 100 %; 63.5 min of signal generated in 6 s | yes |
-| M2 clean audio | 0.00 % clean to 12 dB, 5–60 WPM; 6 dB 0.85 % (0.00 % after M3); 0 dB 38 % | yes (clean); 0 dB no |
-| M3 streaming | median −40 ms, worst +10 ms after the letter gap; same accuracy as batch | yes |
-| M4 robust audio | ≥ 6 dB without QSB 0.66 %; jitter 15 % at ≥ 6 dB 0.00–0.67 %; M4 matrix batch 15.5 %, stream 15.1 %; QSB at 12 dB 24–30 %; 0 dB 32–34 % | partly (QSB, 0 dB not met) |
-| M5 keyboard taps | clean and 20 dB 0–0.3 %, 14 dB 1.2 %, 12 dB 12.6 %, 6 dB undecodable | no at 12 dB |
-| M6 video | m6 matrix 0.44 %; M1 video 27.6 % (31.5 % at 0.1.0; failures all below 1.5 frames per dit) | yes on m6 |
-| M7 languages | 0.00 % at clean and 12 dB for all 14 packs with the alphabet locked; alphabet ID 100 %; mixed traffic 0.4 % / 0 %; American Morse 0.16 % | yes |
-| M8 bindings | streaming latency ≤ 200 ms in C, Python, WASM and UniFFI (worst +10 ms) | yes (no on-device phone runs) |
+| M1 generator | oracle 0 % CER, silent decoder 100 % | yes |
+| M2 clean audio | 0.00 % clean to 12 dB, 5–60 WPM, no jitter | yes |
+| M3 streaming | letters shown median −70 ms, worst +10 ms after the letter gap (target 200 ms) | yes |
+| M4 robust audio | ≥ 6 dB without QSB 0.52 %; QSB 15 dB at 12 dB 30 %; 0 dB 24 % batch, 32 % stream | partly (QSB, 0 dB not met) |
+| M5 keyboard taps | clean and 20 dB 0–0.5 %, 14 dB 1.4 %, 12 dB 5.1 % (draw-sensitive, see above), 6 dB undecodable | no at 12 dB |
+| M6 video | m6 matrix 0.17 %; M1 video 28.8 % (failures all below 1.5 frames per dit) | yes on m6 |
+| M7 languages | 0.00 % for all 14 packs with the alphabet locked; alphabet ID 100 %; American Morse 0.16 % | yes |
+| M8 bindings | streaming latency ≤ 200 ms in C, Python, WASM and UniFFI | yes (no on-device phone runs) |
 | M9 live capture | ring bounded under 2 MB over a simulated hour; browser page tested headless with a fake mic and camera | yes (no real-hardware runs) |
-| M10 session state | carrier and speed right sooner (0 dB: 0.80 → 0.30 s); a weaker station next to a stronger one: batch CER 106–136 % → 0–23 %; wrong priors outvoted in 1.2–2 s | yes |
-| M11 code packs | ≥ 3 dB CER 0.68 → 0.61 %, call signs found 97.1 → 97.9 %; off by default (English at 0 dB +0.44 pp with them on) | yes |
-| M12 neural | held-out (old report seed, used in tuning) ≥ 3 dB 4.52 → 4.48 %, 0 dB 31.9 → 22.7 %; M1 28.1 → 26.5 %; adopted for batch | yes (adopted) |
+| M10 session state | with a snapshot, carrier and speed right sooner (12 dB 0.20 s, cold 0.36 s); next to a stronger station, batch CER 0 % at ≥ 3 dB with the snapshot's priors (121–147 % cold); wrong priors outvoted in 0.8–2.3 s | yes |
+| M11 code packs | ≥ 3 dB CER 0.69 % with codes, 0.76 % without; off by default | yes |
+| M12 neural | on by default in batch decoding; streaming does not use it | yes |
 
-Unmet targets are not hidden. They are listed with their causes in the
-"Problems and blockers" table of the
-[design doc](design/morse-decoder-architecture.html):
+Unmet targets are listed with their causes in the "Problems and blockers"
+table of the [design doc](design/morse-decoder-architecture.html):
 
 - under 5 % at 0 dB;
 - fading at 6–12 dB;
 - keyboard taps at 12 dB;
 - jitter 25 %;
 - fast Rayleigh fading (Doppler 0.5–2 Hz);
-- 45-baud OOK still decodes as text (stream 37 characters per minute);
+- 45-baud OOK decodes as text (batch 140, stream 37 characters per minute);
 - a fading carrier gives the stream 1.5 characters per minute;
 - a stream re-times a slower over only after 8 of its marks, so the first
   letters may still be read at the old speed;
