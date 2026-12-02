@@ -38,13 +38,13 @@ jobs:
         # beyond glibc; the `-capture` variant needs libasound.so.2 (ALSA) at
         # run time. macOS and Windows always include it (system audio APIs).
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: "", variant: "", what: cli c }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: "", variant: "", what: cli c jvm }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, features: capture, variant: capture, what: cli }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: "", variant: "", what: cli c }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: "", variant: "", what: cli c jvm }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, features: capture, variant: capture, what: cli }
-          - { os: macos-latest, target: aarch64-apple-darwin, features: capture, variant: "", what: cli c }
-          - { os: macos-latest, target: x86_64-apple-darwin, features: capture, variant: "", what: cli c }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, features: capture, variant: "", what: cli c }
+          - { os: macos-latest, target: aarch64-apple-darwin, features: capture, variant: "", what: cli c jvm }
+          - { os: macos-latest, target: x86_64-apple-darwin, features: capture, variant: "", what: cli c jvm }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, features: capture, variant: "", what: cli c jvm }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
