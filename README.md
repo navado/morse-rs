@@ -92,12 +92,12 @@ Every command below runs in order from a fresh clone.
 From source (Rust 1.88 or newer):
 
 ```sh
-git clone https://github.com/OWNER/morse-rs && cd morse-rs
+git clone https://github.com/navado/morse-rs && cd morse-rs
 cargo install --locked --path crates/morse-cli                     # the `morse` command
 cargo install --locked --path crates/morse-cli --features capture  # with microphone input (Linux: libasound2-dev)
 ```
 
-Or download a binary from the [releases page](https://github.com/OWNER/morse-rs/releases):
+Or download a binary from the [releases page](https://github.com/navado/morse-rs/releases):
 `morse-rs-<version>-<target>.tar.gz` (Linux and macOS, x86_64 and aarch64)
 or `.zip` (Windows). Check it against `SHA256SUMS`. The archive holds `morse`,
 this README and the licences. The Linux binaries have no microphone input

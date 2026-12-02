@@ -3,7 +3,7 @@
 ## Once: set the repository owner
 
 The URLs in `Cargo.toml`, `README.md`, `bindings/python/pyproject.toml` and
-`bindings/wasm/package.json` point at `https://github.com/OWNER/morse-rs`.
+`bindings/wasm/package.json` point at `https://github.com/navado/morse-rs`.
 Replace the placeholder with the GitHub user or organisation that hosts the
 repository, check the diff and commit it:
 

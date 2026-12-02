@@ -8,8 +8,8 @@ edition = "2021"
 license = "MIT"
 rust-version = "1.88"
 authors = ["morse-rs contributors"]
-repository = "https://github.com/OWNER/morse-rs"
-homepage = "https://github.com/OWNER/morse-rs"
+repository = "https://github.com/navado/morse-rs"
+homepage = "https://github.com/navado/morse-rs"
 
 [workspace.dependencies]
 morse-core = { path = "crates/morse-core" }

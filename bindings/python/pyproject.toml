@@ -21,9 +21,9 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://github.com/OWNER/morse-rs"
-Source = "https://github.com/OWNER/morse-rs"
-Issues = "https://github.com/OWNER/morse-rs/issues"
+Homepage = "https://github.com/navado/morse-rs"
+Source = "https://github.com/navado/morse-rs"
+Issues = "https://github.com/navado/morse-rs/issues"
 
 [project.optional-dependencies]
 numpy = ["numpy>=1.21"]

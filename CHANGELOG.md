@@ -96,5 +96,4 @@ First public release.
   `-capture` variants that need `libasound.so.2`.
 - The `morse` CLI binary is `MIT AND CC-BY-SA-4.0 AND Unicode-3.0`, since it
   bundles the packs. The wheel carries LICENSE and THIRD_PARTY.md.
-- The repository URLs keep an `OWNER` placeholder until
-  `scripts/set-owner.sh <github-user>` fills it in (RELEASING.md).
+- Repository URLs point at https://github.com/navado/morse-rs.
