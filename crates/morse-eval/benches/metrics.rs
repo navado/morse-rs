@@ -1,5 +1,6 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use morse_eval::cer;
+use std::hint::black_box;
 
 fn bench(c: &mut Criterion) {
     let r: String = "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG ".repeat(23).chars().take(1000).collect();

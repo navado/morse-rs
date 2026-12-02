@@ -1,6 +1,7 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use morse_core::{encode, timeline, EncodeOpts, TimingParams};
 use morse_synth::{render_audio, render_frames, ChannelParams, ToneParams, VideoParams};
+use std::hint::black_box;
 
 fn spans_60s() -> Vec<morse_core::KeySpan> {
     // 20 WPM, 20 x "PARIS " = 60 s
