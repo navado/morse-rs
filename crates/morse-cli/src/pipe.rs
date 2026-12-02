@@ -96,13 +96,13 @@ pub struct RawArgs {
     #[arg(long)]
     pub raw: bool,
     /// With --raw: sample rate, Hz.
-    #[arg(long, default_value_t = 8000)]
+    #[arg(long, requires = "raw", default_value_t = 8000)]
     pub rate: u32,
     /// With --raw: sample format.
-    #[arg(long, value_enum, default_value = "s16le")]
+    #[arg(long, requires = "raw", value_enum, default_value = "s16le")]
     pub format: SampleFormat,
     /// With --raw: interleaved channels (mixed to mono).
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, requires = "raw", default_value_t = 1)]
     pub raw_channels: u16,
 }
 

@@ -160,6 +160,23 @@ $ morse listen                          # the microphone (needs a `capture` buil
 $ morse packs list                      # language and code packs
 ```
 
+### Pipes
+
+`morse encode` writes Morse audio or video to stdout; `-` makes `decode` and
+`stream` read stdin (WAV, Y4M, or raw PCM with `--raw`):
+
+```console
+$ morse encode "CQ DE W1AW" | aplay                        # or: | play -t wav -, | ffplay -nodisp -
+$ morse encode "TEST DE W1AW" | morse decode -
+TEST DE W1AW
+$ morse encode --video "SOS" | ffmpeg -i - sos.mp4         # a flashing light, Y4M
+$ arecord -q -t raw -f S16_LE -r 8000 | morse stream --raw -
+$ ffmpeg -f v4l2 -i /dev/video0 -pix_fmt gray -f yuv4mpegpipe - | morse stream -
+```
+
+Device examples for ALSA, PulseAudio/PipeWire, macOS and WSL are in
+[docs/cli.md](docs/cli.md#pipes-and-devices).
+
 Every subcommand and option is listed in [docs/cli.md](docs/cli.md).
 
 ### From Kotlin or Java

@@ -56,10 +56,20 @@ First public release.
 
 ### Tools and bindings
 
-- `morse` CLI (`crates/morse-cli`): `decode`, `stream`, `listen` (microphone
-  with `--features capture`), `packs list`. `decode --freq HZ` pins a
-  channel, `decode --channels all|N` prints one line per channel, `stream
-  --freq HZ` locks on a given carrier.
+- `morse` CLI (`crates/morse-cli`): `decode`, `stream`, `encode`, `listen`
+  (microphone with `--features capture`), `packs list`. `decode --freq HZ`
+  pins a channel, `decode --channels all|N` prints one line per channel,
+  `stream --freq HZ` locks on a given carrier.
+- CLI pipes: `decode -` and `stream -` read stdin: WAV (also with the
+  unknown sizes a pipe writer puts in the header), Y4M video, or headerless
+  PCM with `--raw --rate N --format s16le|s32le|f32le|u8 --raw-channels N`.
+  `stream` reads in chunks with bounded memory, prints each event as it is
+  decoded, decodes Y4M through the live session, and finalises on end of
+  input or the first Ctrl-C. `--medium light` asks for video. `morse
+  encode` writes text as WAV, raw PCM or Y4M video of a flashing light to
+  stdout, word by word (`--wpm`, `--farnsworth`, `--freq`, `--volume`,
+  `--rate`, `--snr`, `--jitter`, `--table`, `--fps`, `--size`, `--pix`).
+  A closed stdout (`| head`) ends every command quietly with status 0.
 - Bindings:
   - C ABI (`libmorse`, `morse.h`), with `morse_pack_load`,
     `morse_pack_load_file` and `morse_abi_version`;
