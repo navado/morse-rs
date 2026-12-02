@@ -37,6 +37,7 @@ backends of the optional `capture` feature are included).
 | crate | version | licence | used at |
 |---|---|---|---|
 | aho-corasick | 1.1.5 | Unlicense OR MIT | dev/test |
+| alloca | 0.4.0 | MIT | dev/test |
 | alsa | 0.9.1 | Apache-2.0/MIT | runtime |
 | alsa-sys | 0.3.1 | MIT | runtime |
 | anes | 0.1.6 | MIT OR Apache-2.0 | dev/test |
@@ -61,6 +62,7 @@ backends of the optional `capture` feature are included).
 | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | runtime |
 | cargo_metadata | 0.23.1 | MIT | runtime |
 | cast | 0.3.0 | MIT OR Apache-2.0 | dev/test |
+| cc | 1.12.0 | MIT OR Apache-2.0 | dev/test |
 | cesu8 | 1.1.0 | Apache-2.0/MIT | runtime |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | runtime |
 | ciborium | 0.2.2 | Apache-2.0 | runtime |
@@ -75,8 +77,8 @@ backends of the optional `capture` feature are included).
 | combine | 4.6.9 | MIT | runtime |
 | coreaudio-rs | 0.13.0 | MIT/Apache-2.0 | runtime |
 | cpal | 0.16.0 | Apache-2.0 | runtime |
-| criterion | 0.5.1 | Apache-2.0 OR MIT | dev/test |
-| criterion-plot | 0.5.0 | MIT/Apache-2.0 | dev/test |
+| criterion | 0.8.2 | Apache-2.0 OR MIT | dev/test |
+| criterion-plot | 0.8.2 | Apache-2.0 OR MIT | dev/test |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | dev/test |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | dev/test |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | dev/test |
@@ -87,6 +89,7 @@ backends of the optional `capture` feature are included).
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | runtime |
 | errno | 0.3.15 | MIT OR Apache-2.0 | runtime |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | runtime |
+| find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | dev/test |
 | fs-err | 3.3.2 | MIT OR Apache-2.0 | runtime |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | runtime |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | runtime |
@@ -97,12 +100,10 @@ backends of the optional `capture` feature are included).
 | half | 2.7.1 | MIT OR Apache-2.0 | runtime |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | runtime |
 | heck | 0.5.0 | MIT OR Apache-2.0 | runtime |
-| hermit-abi | 0.5.3 | MIT OR Apache-2.0 | dev/test |
 | hound | 3.5.1 | Apache-2.0 | runtime |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | runtime |
-| is-terminal | 0.4.17 | MIT | dev/test |
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 | runtime |
-| itertools | 0.10.5 | MIT/Apache-2.0 | dev/test |
+| itertools | 0.13.0 | MIT OR Apache-2.0 | dev/test |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | runtime |
 | jni | 0.21.1 | MIT/Apache-2.0 | runtime |
 | jni-sys | 0.3.1 | MIT OR Apache-2.0 | runtime |
@@ -136,6 +137,7 @@ backends of the optional `capture` feature are included).
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | runtime |
 | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | runtime |
 | oorandom | 11.1.5 | MIT | dev/test |
+| page_size | 0.6.0 | MIT/Apache-2.0 | dev/test |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | runtime |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | runtime |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | build |
@@ -177,6 +179,7 @@ backends of the optional `capture` feature are included).
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | runtime |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | runtime |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | runtime |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | dev/test |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | runtime |
 | slab | 0.4.12 | MIT | runtime |
 | smawk | 0.3.3 | MIT | runtime |
@@ -221,7 +224,10 @@ backends of the optional `capture` feature are included).
 | wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | runtime |
 | web-sys | 0.3.107 | MIT OR Apache-2.0 | runtime |
 | weedle2 | 5.0.0 | MIT | runtime |
+| winapi | 0.3.9 | MIT/Apache-2.0 | dev/test |
+| winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | dev/test |
 | winapi-util | 0.1.11 | Unlicense OR MIT | runtime |
+| winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | dev/test |
 | windows | 0.54.0 | MIT OR Apache-2.0 | runtime |
 | windows-core | 0.54.0 | MIT OR Apache-2.0 | runtime |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | runtime |
