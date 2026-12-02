@@ -200,6 +200,46 @@ class MorseRsTest {
     }
 
     @Test
+    fun decodeChannelsAndTheChannelsKey() {
+        val f = Fixtures.get("paris_20wpm_clean")
+        val all = MorseRs.decodeChannels(f.samples, f.sr)
+        assertTrue(all.isNotEmpty())
+        val c = all.first()
+        assertEquals(0, c.id)
+        assertTrue(abs(c.freqHz - 700f) < 10f, "$c")
+        assertTrue(c.freqLoHz <= c.freqHiHz)
+        assertEquals(TEXT, c.result.text)
+        assertEquals(1, MorseRs.decodeChannels(f.samples, f.sr, """{"channels":"strongest"}""").size)
+        assertTrue(MorseRs.decodeChannels(FloatArray(0), 8000).isEmpty())
+        val e = assertThrows<MorseException> { MorseRs.decodePcm(f.samples, f.sr, """{"channels":"strongest"}""") }
+        assertEquals(ErrorKind.CONFIG, e.kind)
+        assertTrue(e.message!!.contains("MorseRs.decodeChannels"), e.message)
+        assertEquals(ErrorKind.CONFIG, assertThrows<MorseException> { MorseStream(f.sr, """{"channels":"strongest"}""") }.kind)
+        assertEquals(TEXT, MorseRs.decodePcm(f.samples, f.sr, """{"channels":"all"}""").text)
+        // decodeFile and decodeWav are the same call
+        assertEquals(MorseRs.decodeWav(f.wavPath), MorseRs.decodeFile(f.wavPath))
+    }
+
+    @Test
+    fun codeEventsAreTyped() {
+        val f = Fixtures.get("paris_20wpm_clean")
+        val evs = ArrayList<StreamEvent>()
+        MorseStream(f.sr, """{"codes":["ham"]}""").use { d ->
+            for (i in f.samples.indices step 800) evs += d.push(f.samples, i, minOf(800, f.samples.size - i))
+            evs += d.flush()
+        }
+        val codes = evs.filterIsInstance<StreamEvent.Code>().map { it.token }
+        assertTrue(evs.filterIsInstance<StreamEvent.Code>().all { it.kind == StreamEvent.Kind.CODE })
+        val call = codes.firstOrNull { it.text == "W1ABC" }
+        assertNotNull(call, "$codes")
+        assertEquals("callsign", call!!.kind)
+        assertEquals("United States", call.value)
+        assertTrue(call.endS > call.startS && call.pack.isNotEmpty() && call.meaning.isNotEmpty(), "$call")
+        assertTrue(codes.any { it.text == "CQ" }, "$codes")
+        assertTrue(evs.none { it is StreamEvent.Other }, "$evs")
+    }
+
+    @Test
     fun closedStreamRefusesCalls() {
         val d = MorseStream(8000)
         d.close()

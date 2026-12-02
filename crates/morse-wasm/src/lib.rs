@@ -473,6 +473,33 @@ pub unsafe extern "C" fn md_decode_priors(ptr: *const f32, n: usize, sr: u32, cf
     }
 }
 
+/// Multi-channel batch decode with a JSON config: every carrier its
+/// `channels` selects (default `"all"`), strongest first, as a JSON array
+/// of `{"id","freq_hz","snr_db","freq_range_hz","result"}`. Returns its
+/// length (> 0) in the global output, or minus the length of an error
+/// message there.
+/// # Safety
+/// `ptr` points to `n` readable f32; `cfg_ptr` is null or `cfg_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn md_decode_channels(ptr: *const f32, n: usize, sr: u32, cfg_ptr: *const u8, cfg_len: usize) -> isize {
+    let samples = if ptr.is_null() { vec![] } else { std::slice::from_raw_parts(ptr, n).to_vec() };
+    match cfg_str(cfg_ptr, cfg_len).and_then(|c| morse_bind::decode_channels(samples, sr, c)) {
+        Ok(r) => {
+            ok();
+            set_out(morse_bind::to_json(&r)) as isize
+        }
+        Err(e) => -(set_out(fail(e.clone(), e)) as isize),
+    }
+}
+
+/// Every loaded language pack, the built-in `en` first, as a JSON array of
+/// `{"id","name","lang","table"}` in the global output; returns its length.
+#[no_mangle]
+pub extern "C" fn md_loaded_packs() -> usize {
+    ok();
+    set_out(morse_bind::to_json(&morse_bind::loaded_packs()))
+}
+
 /// Band scanner: a carrier search with forgetting, polled for every station.
 pub struct Scanner {
     search: CarrierSearch,

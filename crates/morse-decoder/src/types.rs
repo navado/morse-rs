@@ -221,7 +221,9 @@ pub enum DecodeError {
     /// Not a WAV file, or a corrupt one.
     #[error("wav: {0}")]
     Wav(#[from] hound::Error),
-    /// Read, but not supported: sample rate, video format, frame size.
+    /// Not supported: a sample rate outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`,
+    /// a setting out of range (`try_decode_pcm`, `StreamDecoder::try_new`),
+    /// a video format or frame size.
     #[error("unsupported input: {0}")]
     Unsupported(String),
 }
@@ -238,6 +240,21 @@ pub fn check_sample_rate(sr: u32) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("sample rate {sr} Hz is out of range ({MIN_SAMPLE_RATE}..={MAX_SAMPLE_RATE} Hz)"))
+    }
+}
+
+/// `Err` unless `sr` is a supported rate and `cfg` passes `validate`
+/// (the checks of `try_decode_pcm`).
+pub(crate) fn check_input(sr: u32, cfg: &DecoderConfig) -> Result<(), DecodeError> {
+    check_sample_rate(sr).map_err(DecodeError::Unsupported)?;
+    cfg.validate().map_err(|e| DecodeError::Unsupported(format!("invalid config: {e}")))
+}
+
+impl DecodeResult {
+    /// The empty result of a decode that refused its input: `NoSignal`,
+    /// with the reason in `warnings`.
+    pub(crate) fn refused(e: &DecodeError) -> Self {
+        Self { warnings: vec![e.to_string()], ..Self::no_signal(None) }
     }
 }
 

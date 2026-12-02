@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import uniffi.morse_uniffi.decodeFile as ffiDecodeFile
 import uniffi.morse_uniffi.decodePcm as ffiDecodePcm
+import uniffi.morse_uniffi.decodePcmChannels as ffiDecodePcmChannels
 import uniffi.morse_uniffi.decodePcmWithPriors as ffiDecodePcmWithPriors
 import uniffi.morse_uniffi.defaultConfigJson as ffiDefaultConfigJson
 import uniffi.morse_uniffi.loadPack as ffiLoadPack
@@ -31,7 +32,9 @@ object MorseRs {
 
     /**
      * Batch-decode mono PCM (floats, nominally -1..1) at [sampleRate] Hz
-     * (1000..384000). NaN and infinite samples count as 0.
+     * (1000..384000). NaN and infinite samples count as 0. One carrier, the
+     * strongest keyed one: a `channels` setting other than the default
+     * `"all"` is a [ErrorKind.CONFIG] error (see [decodeChannels]).
      */
     @JvmStatic
     @JvmOverloads
@@ -41,8 +44,22 @@ object MorseRs {
     }
 
     /**
+     * Multi-channel batch decode: every carrier the config's `channels`
+     * selects (`"all"`, the default; `"strongest"`;
+     * `{"top_n":{"n":N,"min_snr_db":dB}}`), each decoded on its own,
+     * strongest first. Tone input only (no tap front end, no priors).
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun decodeChannels(samples: FloatArray, sampleRate: Int, configJson: String? = null): List<ChannelDecode> {
+        val sr = rate(sampleRate)
+        return ffi { ffiDecodePcmChannels(samples.asList(), sr, configJson).map { it.toFacade() } }
+    }
+
+    /**
      * Batch-decode mono PCM with manual priors (JSON object: `wpm`,
-     * `carrier_hz`, `alphabet`, `packs`, `polarity`, `front_end`, `weight`).
+     * `carrier_hz`, `alphabet`, `packs`, `codes`, `polarity`, `front_end`,
+     * `weight`).
      */
     @JvmStatic
     @JvmOverloads
@@ -51,16 +68,29 @@ object MorseRs {
         return ffi { ffiDecodePcmWithPriors(samples.asList(), sr, configJson, priorsJson).toFacade() }
     }
 
-    /** Batch-decode a WAV file (read by the native library). */
+    /**
+     * Batch-decode a file read by the native library: WAV audio, or a
+     * `.y4m` video through the video front end.
+     */
     @JvmStatic
     @JvmOverloads
-    fun decodeWav(path: Path, configJson: String? = null): DecodeResult =
+    fun decodeFile(path: Path, configJson: String? = null): DecodeResult =
         ffi { ffiDecodeFile(path.toString(), configJson).toFacade() }
 
-    /** Batch-decode a WAV file (read by the native library). */
+    /** Batch-decode a WAV or `.y4m` file (see the [Path] overload). */
     @JvmStatic
     @JvmOverloads
-    fun decodeWav(path: String, configJson: String? = null): DecodeResult = decodeWav(Paths.get(path), configJson)
+    fun decodeFile(path: String, configJson: String? = null): DecodeResult = decodeFile(Paths.get(path), configJson)
+
+    /** The same as [decodeFile]: WAV audio or a `.y4m` video (name kept for compatibility). */
+    @JvmStatic
+    @JvmOverloads
+    fun decodeWav(path: Path, configJson: String? = null): DecodeResult = decodeFile(path, configJson)
+
+    /** The same as [decodeFile]: WAV audio or a `.y4m` video (name kept for compatibility). */
+    @JvmStatic
+    @JvmOverloads
+    fun decodeWav(path: String, configJson: String? = null): DecodeResult = decodeFile(Paths.get(path), configJson)
 
     /**
      * Priors (JSON) that a [MorseStream.snapshot] gives [elapsedS] seconds
@@ -86,7 +116,7 @@ object MorseRs {
 
     /** Every loaded language pack, the built-in `en` first. */
     @JvmStatic
-    fun loadedPacks(): List<PackInfo> = ffiLoadedPacks().map { it.toFacade() }
+    fun loadedPacks(): List<PackInfo> = ffi { ffiLoadedPacks().map { it.toFacade() } }
 
     /**
      * Read a WAV file into mono floats, for streaming or [decodePcm]. PCM 8,

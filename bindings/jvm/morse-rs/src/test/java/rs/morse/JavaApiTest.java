@@ -24,6 +24,8 @@ class JavaApiTest {
         assertEquals("ok", r.getStatus());
         assertEquals(TEXT, MorseRs.decodePcm(f.getSamples(), f.getSr()).getText());
         assertEquals(TEXT, MorseRs.decodePcm(f.getSamples(), f.getSr(), "{\"beam\":16}").getText());
+        assertEquals(TEXT, MorseRs.decodeFile(f.getWavPath()).getText());
+        assertEquals(TEXT, MorseRs.decodeChannels(f.getSamples(), f.getSr()).get(0).getResult().getText());
 
         Wav wav = MorseRs.readWav(f.getWavPath());
         StringBuilder fin = new StringBuilder();

@@ -48,7 +48,9 @@ char *morse_default_config(void);
 // the result as JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit",
 // "status"}`, plus `"segments"` (alphabet per stretch, with several packs)
 // and `"tokens"` (recognised codes, with code packs) and `"warnings"` (e.g.
-// keying outside 5-60 WPM) when not empty; NULL on error.
+// keying outside 5-60 WPM) when not empty; NULL on error. Decodes one
+// carrier, the strongest keyed one: a `"channels"` value other than the
+// default `"all"` is an error (see `morse_decode_pcm_channels`).
 //
 // # Safety
 // `samples` points to `n` readable floats; `config_json` is NULL or a
@@ -58,8 +60,9 @@ char *morse_decode_pcm(const float *samples_ptr,
                        uint32_t sample_rate,
                        const char *config_json);
 
-// Batch-decode an audio file (WAV, any channel count). JSON as
-// `morse_decode_pcm`, or NULL on error.
+// Batch-decode a file: WAV audio (any channel count, mixed to mono), or a
+// `.y4m` video (YUV4MPEG2) through the video front end; the name is kept
+// for compatibility. JSON as `morse_decode_pcm`, or NULL on error.
 //
 // # Safety
 // `path` is a NUL-terminated string; `config_json` NULL or NUL-terminated.
@@ -68,7 +71,8 @@ char *morse_decode_file(const char *path, const char *config_json);
 // New streaming decoder for mono audio at `sample_rate` Hz (1000..=384000).
 // NULL on error. Besides the decoder settings, the config accepts `"pin_hz"`
 // (between 0 and the Nyquist frequency) to fix the decoder to one carrier.
-// Free with `morse_stream_free`.
+// A stream follows one carrier: a `"channels"` value other than the
+// default is an error. Free with `morse_stream_free`.
 //
 // # Safety
 // `config_json` is NULL or a NUL-terminated string.
@@ -180,6 +184,26 @@ char *morse_pack_load(const uint8_t *bytes, size_t len);
 // # Safety
 // `path` is a NUL-terminated string.
 char *morse_pack_load_file(const char *path);
+
+// Multi-channel batch decode of `n` mono samples at `sample_rate` Hz:
+// every carrier the config's `"channels"` selects (`"all"`, the default;
+// `"strongest"`; `{"top_n":{"n":N,"min_snr_db":dB}}`), each decoded on its
+// own. Returns a JSON array, strongest first, of
+// `{"id","freq_hz","snr_db","freq_range_hz":[lo,hi],"result"}` where
+// `result` is a result as from `morse_decode_pcm`; `[]` when no carrier
+// is found. Tone input only (no tap front end). NULL on error.
+//
+// # Safety
+// `samples` points to `n` readable floats; `config_json` is NULL or a
+// NUL-terminated string.
+char *morse_decode_pcm_channels(const float *samples_ptr,
+                                size_t n,
+                                uint32_t sample_rate,
+                                const char *config_json);
+
+// Every loaded language pack, the built-in `en` first, as a JSON array of
+// `{"id","name","lang","table"}`. NULL on error.
+char *morse_loaded_packs(void);
 
 #ifdef __cplusplus
 }  // extern "C"

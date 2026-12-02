@@ -168,3 +168,29 @@ def test_ranges():
         morse_uniffi.decode_pcm([0.0] * 10, 8000, '{"smooth_stages": 1000000000}')
     with pytest.raises(morse_uniffi.MorseError.Config, match="pin_hz"):
         morse_uniffi.StreamDecoder(8000, '{"pin_hz": 1e9}')
+
+
+def test_decode_pcm_channels(fixtures):
+    f = fixtures[0]
+    chans = morse_uniffi.decode_pcm_channels(f["samples"], f["sr"], None)
+    assert chans and abs(chans[0].freq_hz - 700) < 10 and chans[0].result.text == TEXT
+    assert chans[0].freq_lo_hz <= chans[0].freq_hi_hz
+    assert len(morse_uniffi.decode_pcm_channels(f["samples"], f["sr"], '{"channels": "strongest"}')) == 1
+    with pytest.raises(morse_uniffi.MorseError.Config, match="decodePcmChannels"):
+        morse_uniffi.decode_pcm(f["samples"], f["sr"], '{"channels": "strongest"}')
+    with pytest.raises(morse_uniffi.MorseError.Config, match="stream"):
+        morse_uniffi.StreamDecoder(f["sr"], '{"channels": "strongest"}')
+
+
+def test_code_events_are_typed(fixtures):
+    f = fixtures[0]
+    d = morse_uniffi.StreamDecoder(f["sr"], json.dumps({"codes": ["ham"]}))
+    x = f["samples"]
+    evs = []
+    for i in range(0, len(x), 800):
+        evs += d.push(x[i : i + 800])
+    evs += d.flush()
+    toks = {e.token.text: e.token for e in evs if e.is_code()}
+    assert toks["W1ABC"].kind == "callsign" and toks["W1ABC"].value == "United States", toks
+    assert toks["CQ"].pack and toks["CQ"].meaning and toks["CQ"].end_s > toks["CQ"].start_s
+    assert not any(e.is_other() for e in evs)

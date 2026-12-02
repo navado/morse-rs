@@ -15,10 +15,18 @@ Streaming::
     d.flush()
     print(d.text)
 
+Several stations at once::
+
+    for ch in morse_rs.decode_channels(samples, 8000):   # every carrier, strongest first
+        print(ch["freq_hz"], ch["result"]["text"])
+
 Keyword arguments are decoder settings (see ``default_config()``): flat
-decoder keys (``beam=16``, ``lm_weight=0.5``, ``channels="strongest"``),
-stream keys (``history_s=10``) or ``decoder={...}``. ``StreamDecoder`` also
-takes ``pin_hz`` to fix the decoder to one carrier. Unknown keys and
+decoder keys (``beam=16``, ``lm_weight=0.5``), stream keys
+(``history_s=10``) or ``decoder={...}``. ``StreamDecoder`` also takes
+``pin_hz`` to fix the decoder to one carrier. ``channels`` (``"all"``,
+``"strongest"``, ``{"top_n": {...}}``) applies to ``decode_channels`` only;
+``decode_pcm``, ``decode_file`` and ``StreamDecoder`` read one carrier and
+raise ``MorseError`` for any value other than the default ``"all"``. Unknown keys and
 out-of-range values raise ``MorseError`` (a ``ValueError``); unreadable
 files raise ``OSError``. Sample rates: 1000..384000 Hz.
 
@@ -39,6 +47,7 @@ from . import _native
 
 __all__ = [
     "__version__",
+    "decode_channels",
     "decode_file",
     "decode_pcm",
     "default_config",
@@ -157,10 +166,25 @@ def decode_pcm(samples: Samples, sr: int, priors: Optional[Dict[str, Any]] = Non
     "timing_misfit", "status"}`` plus ``segments`` (alphabet per stretch,
     with several packs), ``tokens`` (recognised codes, with code packs)
     and ``warnings`` when they are not empty; status is ``ok``,
-    ``no_signal`` or ``low_confidence``.
+    ``no_signal`` or ``low_confidence``. One carrier, the strongest keyed
+    one; see ``decode_channels`` for several.
     """
     b, dt = _samples(samples, dtype)
     return json.loads(_native.decode_pcm(b, _sr(sr), _config(config), _priors(priors), dt))
+
+
+def decode_channels(samples: Samples, sr: int, *, dtype: Optional[str] = None, **config: Any) -> List[Dict[str, Any]]:
+    """Multi-channel decode of mono PCM at ``sr`` Hz: every carrier that
+    ``channels`` selects (``"all"``, the default; ``"strongest"``;
+    ``{"top_n": {"n": 3, "min_snr_db": 6}}``), each decoded on its own.
+
+    Returns a list, strongest first, of ``{"id", "freq_hz", "snr_db",
+    "freq_range_hz", "result"}`` where ``result`` is as from
+    ``decode_pcm``; empty when no carrier is found. Tone input only (no
+    tap front end, no priors).
+    """
+    b, dt = _samples(samples, dtype)
+    return json.loads(_native.decode_channels(b, _sr(sr), _config(config), dt))
 
 
 def load_pack(pack: Union[bytes, bytearray, memoryview, str, "os.PathLike[str]"]) -> Dict[str, Any]:
@@ -188,8 +212,9 @@ def priors_from_snapshot(snapshot: Union[str, bytes, Dict[str, Any]], elapsed_s:
 
 
 def decode_file(path: Union[str, "os.PathLike[str]"], **config: Any) -> Dict[str, Any]:
-    """Decode an audio file (WAV, any channel count; a ``.y4m`` video goes
-    through the video front end). Same result as ``decode_pcm``."""
+    """Decode a file: WAV audio (any channel count), or a ``.y4m`` video
+    through the video front end (the name is kept for compatibility). Same
+    result as ``decode_pcm``."""
     return json.loads(_native.decode_file(os.fspath(path), _config(config)))
 
 

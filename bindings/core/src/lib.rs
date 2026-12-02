@@ -14,6 +14,13 @@
 //!
 //! Batch decoding accepts the same object and ignores the stream-only keys.
 //!
+//! `channels` (`"all"`, `"strongest"`, `{"top_n": ...}`) selects carriers
+//! for the multi-channel batch decode (`decode_channels`) only. The
+//! single-result calls (`decode_samples`, `decode_path`, the `_with_priors`
+//! variants) read one carrier and a stream follows one carrier, so they
+//! reject any value other than the default `"all"` with an error that
+//! points at the multi-channel call.
+//!
 //! Every numeric setting is range-checked (`StreamConfig::validate`), the
 //! sample rate must be within `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`
 //! (1000..=384000 Hz) and `pin_hz` / a prior `carrier_hz` must lie between
@@ -27,7 +34,10 @@
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 
-use morse_decoder::{check_carrier, check_sample_rate, decode_file, decode_pcm, decode_pcm_with_priors, now_unix_ms, DecodeError, Pack, Pcm, SnapshotOptions, DEFAULT_HALF_LIFE_S};
+use morse_decoder::{
+    check_carrier, check_sample_rate, decode_file, decode_pcm, decode_pcm_channels, decode_pcm_with_priors, now_unix_ms, ChannelMode, DecodeError, Pack, Pcm, SnapshotOptions,
+    DEFAULT_HALF_LIFE_S,
+};
 pub use morse_decoder::{DecodeResult, DecoderConfig, Priors, SessionState, StreamConfig, StreamDecoder, StreamEvent, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 use serde_json::{Map, Value};
 
@@ -83,7 +93,21 @@ fn parse_object(json: Option<&str>) -> Result<Map<String, Value>, Error> {
 }
 
 /// Parse a configuration object (see the crate docs) for a stream decoder.
+/// A `channels` value other than the default is an error: a stream
+/// follows one carrier.
 pub fn stream_options(json: Option<&str>) -> Result<StreamOptions, Error> {
+    let o = parse_options(json)?;
+    if o.cfg.decoder.channels != ChannelMode::default() {
+        return Err(format!(
+            "invalid config: `channels` = {} does not apply to stream decoders (a stream follows one carrier; `pin_hz` picks it); leave `channels` out, or use the multi-channel batch decode",
+            to_json(&o.cfg.decoder.channels)
+        ));
+    }
+    Ok(o)
+}
+
+/// `stream_options` without the `channels` check.
+fn parse_options(json: Option<&str>) -> Result<StreamOptions, Error> {
     let patch = parse_object(json)?;
     let mut stream = serde_json::to_value(StreamConfig::default()).map_err(|e| e.to_string())?;
     let mut pin_hz = None;
@@ -109,9 +133,60 @@ pub fn stream_options(json: Option<&str>) -> Result<StreamOptions, Error> {
     Ok(StreamOptions { cfg, pin_hz })
 }
 
-/// Decoder settings from a configuration object (stream-only keys ignored).
+/// Decoder settings for a single-result batch decode from a configuration
+/// object (stream-only keys ignored). A `channels` value other than the
+/// default is an error that points at the multi-channel decode.
 pub fn decoder_config(json: Option<&str>) -> Result<DecoderConfig, Error> {
-    Ok(stream_options(json)?.cfg.decoder)
+    let cfg = parse_options(json)?.cfg.decoder;
+    if cfg.channels != ChannelMode::default() {
+        return Err(format!(
+            "invalid config: `channels` = {} selects carriers for the multi-channel decode only (C `morse_decode_pcm_channels`, Python `decode_channels`, JavaScript `decodeChannels`, Swift/Kotlin `decodePcmChannels`, JVM `MorseRs.decodeChannels`); this call decodes one carrier, the strongest keyed one: leave `channels` out",
+            to_json(&cfg.channels)
+        ));
+    }
+    Ok(cfg)
+}
+
+/// Decoder settings for the multi-channel decode (`decode_channels`): as
+/// `decoder_config`, `channels` included.
+pub fn channels_config(json: Option<&str>) -> Result<DecoderConfig, Error> {
+    Ok(parse_options(json)?.cfg.decoder)
+}
+
+/// One carrier of a multi-channel decode (`decode_channels`), as the
+/// bindings return it: JSON `{"id","freq_hz","snr_db","freq_range_hz","result"}`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ChannelDecode {
+    /// Rank by strength, 0 = strongest.
+    pub id: usize,
+    /// Frequency where the long-term spectrum peaks, Hz.
+    pub freq_hz: f32,
+    /// Peak over the spectral floor, dB.
+    pub snr_db: f32,
+    /// Lowest and highest frequency of the drift track, Hz (both equal to
+    /// `freq_hz` for a steady carrier or with `track_drift` off).
+    pub freq_range_hz: [f32; 2],
+    /// What the carrier says.
+    pub result: DecodeResult,
+}
+
+/// Multi-channel batch decode of mono PCM: every carrier the config's
+/// `channels` selects (default `"all"`), each decoded on its own, strongest
+/// first (`morse_decoder::decode_pcm_channels`). Tone input only: no tap
+/// front end, no priors.
+pub fn decode_channels(samples: Vec<f32>, sr: u32, json: Option<&str>) -> Result<Vec<ChannelDecode>, Error> {
+    check_rate(sr)?;
+    let cfg = channels_config(json)?;
+    Ok(decode_pcm_channels(&Pcm { sr, samples }, &cfg)
+        .into_iter()
+        .map(|c| ChannelDecode {
+            id: c.channel.id,
+            freq_hz: c.channel.freq_hz,
+            snr_db: c.channel.snr_db,
+            freq_range_hz: [c.channel.freq_range_hz.0, c.channel.freq_range_hz.1],
+            result: c.result,
+        })
+        .collect())
 }
 
 /// Defaults as JSON: the stream settings with the decoder's nested under
@@ -190,7 +265,8 @@ impl std::fmt::Display for PathError {
     }
 }
 
-/// Batch-decode an audio file (WAV).
+/// Batch-decode a file: WAV audio, or a `.y4m` video through the video
+/// front end (the name is kept for compatibility).
 pub fn decode_path(path: &str, json: Option<&str>) -> Result<DecodeResult, Error> {
     decode_path_detailed(path, json).map_err(|e| e.to_string())
 }
@@ -372,7 +448,7 @@ mod tests {
         assert_eq!(o.cfg.decoder.lm_weight, 0.5);
         assert_eq!(o.cfg.history_s, 12.0);
         assert_eq!(o.pin_hz, Some(700.0));
-        let c = decoder_config(Some(r#"{"channels":"strongest","emit_low_confidence":true}"#)).unwrap();
+        let c = channels_config(Some(r#"{"channels":"strongest","emit_low_confidence":true}"#)).unwrap();
         assert!(c.emit_low_confidence);
         assert_eq!(serde_json::to_value(c.channels).unwrap(), serde_json::json!("strongest"));
     }
@@ -474,6 +550,50 @@ mod tests {
         let s = stream_options(Some(r#"{"decoder":{"codes":["ham"]}}"#)).unwrap();
         assert_eq!(s.cfg.decoder.codes.list().len(), 4);
         assert!(decoder_config(Some(r#"{"codes":["nope"]}"#)).unwrap_err().contains("nope"));
+    }
+
+    #[test]
+    fn channels_only_for_the_multi_channel_call() {
+        // the default passes everywhere
+        for cfg in [r#"{"channels":"all"}"#, r#"{"decoder":{"channels":"all"}}"#] {
+            assert!(decoder_config(Some(cfg)).is_ok() && stream_options(Some(cfg)).is_ok() && channels_config(Some(cfg)).is_ok(), "{cfg}");
+        }
+        for cfg in [r#"{"channels":"strongest"}"#, r#"{"decoder":{"channels":{"top_n":{"n":2,"min_snr_db":6}}}}"#] {
+            assert!(channels_config(Some(cfg)).is_ok(), "{cfg}");
+            let e = decoder_config(Some(cfg)).unwrap_err();
+            assert!(e.contains("multi-channel") && e.contains("decode_channels"), "{e}");
+            assert!(decode_samples(vec![0.0; 800], 8000, Some(cfg)).is_err());
+            assert!(decode_samples_with_priors(vec![0.0; 800], 8000, Some(cfg), None).is_err());
+            assert!(matches!(decode_path_detailed("/nonexistent.wav", Some(cfg)), Err(PathError::Config(_))));
+            let e = new_stream(8000, Some(cfg)).err().unwrap();
+            assert!(e.contains("stream"), "{e}");
+            assert!(new_stream_with_priors(8000, Some(cfg), None).is_err());
+        }
+    }
+
+    #[cfg(feature = "fixtures")]
+    #[test]
+    fn multi_channel_decode() {
+        use morse_decoder::Status;
+        // two stations: 700 Hz, and 1300 Hz at half the amplitude
+        let a = fixtures::render_text_at("CQ CQ DE W1ABC", "itu", 20.0, 8000, 700.0, 0.5).unwrap();
+        let b = fixtures::render_text_at("TEST DE K9XYZ", "itu", 24.0, 8000, 1300.0, 0.25).unwrap();
+        let x: Vec<f32> = (0..a.len().max(b.len())).map(|i| a.get(i).unwrap_or(&0.0) + b.get(i).unwrap_or(&0.0)).collect();
+        let all = decode_channels(x.clone(), 8000, None).unwrap();
+        let texts: Vec<(f32, &str)> = all.iter().map(|c| (c.freq_hz, c.result.text.as_str())).collect();
+        assert!(all.len() >= 2, "{texts:?}");
+        assert!((all[0].freq_hz - 700.0).abs() < 10.0 && all[0].result.text == "CQ CQ DE W1ABC" && all[0].result.status == Status::Ok, "{texts:?}");
+        assert!(all.iter().any(|c| (c.freq_hz - 1300.0).abs() < 10.0 && c.result.text == "TEST DE K9XYZ"), "{texts:?}");
+        let one = decode_channels(x.clone(), 8000, Some(r#"{"channels":"strongest"}"#)).unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].result.text, "CQ CQ DE W1ABC");
+        let j = to_json(&one);
+        assert!(j.starts_with(r#"[{"id":0,"freq_hz":"#) && j.contains(r#""freq_range_hz":["#) && j.contains(r#""result":{"text":"#), "{j}");
+        // the single-result call takes the strongest keyed carrier
+        assert_eq!(decode_samples(x, 8000, None).unwrap().text, "CQ CQ DE W1ABC");
+        assert!(decode_channels(vec![], 8000, None).unwrap().is_empty());
+        assert!(decode_channels(vec![0.0; 10], 100, None).is_err());
+        assert!(decode_channels(vec![0.0; 10], 8000, Some(r#"{"bema":1}"#)).is_err());
     }
 
     #[test]

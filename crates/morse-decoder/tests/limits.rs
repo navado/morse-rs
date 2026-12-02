@@ -63,3 +63,35 @@ fn validate_rejects_out_of_range_settings() {
     let e = StreamConfig { decoder: DecoderConfig { beam: 0, ..Default::default() }, ..Default::default() }.validate().unwrap_err();
     assert!(e.contains("`beam`"), "{e}");
 }
+
+#[test]
+fn checked_entry_points_refuse_bad_input() {
+    use morse_decoder::{decode_pcm_channels, decode_pcm_with_priors, try_decode_pcm, DecodeError, Priors, Status};
+    let tone: Vec<f32> = (0..8000).map(|i| (i as f32 * 0.55).sin() * 0.5).collect();
+    let bad_cfg = DecoderConfig { beam: 0, ..Default::default() };
+    for (sr, cfg) in [(0u32, DecoderConfig::default()), (999, DecoderConfig::default()), (384_001, DecoderConfig::default()), (u32::MAX, DecoderConfig::default()), (8000, bad_cfg)]
+    {
+        let pcm = Pcm { sr, samples: tone.clone() };
+        let e = try_decode_pcm(&pcm, &cfg).unwrap_err();
+        assert!(matches!(e, DecodeError::Unsupported(_)), "{sr}: {e}");
+        // the unchecked call gives an empty result with the reason
+        let r = decode_pcm(&pcm, &cfg);
+        assert_eq!((r.status, r.text.as_str()), (Status::NoSignal, ""), "{sr}");
+        assert_eq!(r.warnings, [e.to_string()]);
+        let p = decode_pcm_with_priors(&pcm, &cfg, &Priors { wpm: Some(20.0), ..Default::default() });
+        assert_eq!(p.warnings, [e.to_string()]);
+        assert!(decode_pcm_channels(&pcm, &cfg).is_empty());
+        // streams: try_new refuses, new decodes nothing
+        let scfg = StreamConfig { decoder: cfg, ..Default::default() };
+        assert!(matches!(StreamDecoder::try_new(sr, scfg), Err(DecodeError::Unsupported(_))));
+        let mut s = StreamDecoder::new(sr, scfg);
+        s.push(&tone);
+        assert!(s.poll().is_empty() && s.flush().is_empty() && s.text().is_empty());
+    }
+    assert!(try_decode_pcm(&Pcm { sr: 8000, samples: tone.clone() }, &DecoderConfig::default()).is_ok());
+    let e = StreamDecoder::try_new(8000, StreamConfig { analysis_hop_s: 0.0, ..Default::default() }).err().unwrap();
+    assert!(e.to_string().contains("analysis_hop_s"), "{e}");
+    assert!(StreamDecoder::try_new(8000, StreamConfig::default()).is_ok());
+    assert!(StreamDecoder::try_pinned(8000, StreamConfig::default(), 700.0).is_ok());
+    assert!(StreamDecoder::try_pinned(8000, StreamConfig::default(), 4000.0).is_err());
+}

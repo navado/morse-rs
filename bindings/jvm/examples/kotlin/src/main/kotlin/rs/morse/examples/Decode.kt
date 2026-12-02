@@ -20,7 +20,7 @@ fun main(args: Array<String>) {
     val config = args.getOrNull(1)
     println("morse ${MorseRs.version()}")
     try {
-        val r = MorseRs.decodeWav(path, config)
+        val r = MorseRs.decodeFile(path, config)
         println("batch: ${r.text} (wpm ${r.wpm}, carrier ${r.carrierHz} Hz, status ${r.status})")
 
         val wav = MorseRs.readWav(path)
@@ -46,6 +46,7 @@ private fun show(t: Double, e: StreamEvent) {
         is StreamEvent.Revise -> println("$at revise  #${e.seg} '${e.text}' ${e.raw}")
         is StreamEvent.Final -> println("$at final   #${e.seg} '${e.text}'")
         is StreamEvent.Meta -> println("$at meta     ${e.status} wpm ${e.wpm} carrier ${e.carrierHz} Hz snr ${e.snrDb} dB")
+        is StreamEvent.Code -> println("$at code     ${e.token.text}: ${e.token.meaning} (${e.token.pack})")
         is StreamEvent.Other -> println("$at other    ${e.json}")
     }
 }

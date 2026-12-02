@@ -6,6 +6,7 @@
 //   const s = md.stream(48000, { beam: 16 });
 //   s.push(chunk);  s.text;  s.flush();  s.close();
 //   md.loadPack(await (await fetch("packs/ru.mpk")).arrayBuffer());  // then { packs: ["en", "ru"] }
+//   md.decodeChannels(float32, 8000);                // every carrier: [{freq_hz, snr_db, result}]
 //
 // Talks to the C-style exports of crates/morse-wasm (md_*); no wasm-bindgen.
 // A WebAssembly trap (a bug in the decoder, or memory exhausted inside it)
@@ -172,6 +173,12 @@ export class MorseDecoder {
     return JSON.parse(this._global(r));
   }
 
+  /** Every loaded language pack, the built-in `en` first: `[{id, name, lang, table}]`. */
+  loadedPacks() {
+    this._need("md_loaded_packs");
+    return JSON.parse(this._global(this.w.md_loaded_packs()));
+  }
+
   /** Library version, e.g. "0.1.0". */
   get version() {
     return this._global(this.w.md_version());
@@ -183,7 +190,9 @@ export class MorseDecoder {
   }
 
   /**
-   * Batch-decode mono PCM.
+   * Batch-decode mono PCM: one carrier, the strongest keyed one. A
+   * `channels` setting other than the default `"all"` throws; use
+   * `decodeChannels`.
    * @param {Float32Array|number[]} samples
    * @param {number} sampleRate
    * @param {object} [config] decoder settings (flat or under `decoder`)
@@ -197,7 +206,26 @@ export class MorseDecoder {
   }
 
   /**
-   * Streaming decoder.
+   * Multi-channel batch decode: every carrier the config's `channels`
+   * selects (`"all"`, the default; `"strongest"`; `{top_n: {n, min_snr_db}}`),
+   * each decoded on its own. Returns `[{id, freq_hz, snr_db, freq_range_hz,
+   * result}]`, strongest first; `result` is as from `decodePcm`.
+   * @param {Float32Array|number[]} samples
+   * @param {number} sampleRate
+   * @param {object} [config]
+   */
+  decodeChannels(samples, sampleRate, config) {
+    this._need("md_decode_channels");
+    const [ptr, n] = this._put(samples);
+    const sr = this._rate(sampleRate);
+    const r = this._withConfig(config, (cp, cl) => this.w.md_decode_channels(ptr, n, sr, cp, cl));
+    if (r < 0) throw new MorseError(this._global(-r));
+    return JSON.parse(this._global(r));
+  }
+
+  /**
+   * Streaming decoder (one carrier: a `channels` setting other than the
+   * default throws).
    * @param {number} sampleRate
    * @param {object} [config] settings; `pin_hz` fixes the carrier
    */

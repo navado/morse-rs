@@ -227,6 +227,30 @@ test("loadPack: decode Russian after loading ru", () => {
   assert.throws(() => md.loadPack("ru.mpk"), MorseError);
 });
 
+test("loadedPacks lists the built-in en first, then loaded packs", () => {
+  md.loadPack(readFileSync(join(root, "packs", "ru.mpk")));
+  const packs = md.loadedPacks();
+  assert.equal(packs[0].id, "en");
+  assert.ok(packs.some((p) => p.id === "ru" && p.table === "cyrillic-ru"));
+});
+
+test("decodeChannels; channels elsewhere throws", () => {
+  const f = fx[0];
+  const x = samples(f);
+  const all = md.decodeChannels(x, f.sr);
+  assert.ok(all.length >= 1);
+  assert.ok(Math.abs(all[0].freq_hz - 700) < 10, JSON.stringify(all[0]));
+  assert.equal(all[0].id, 0);
+  assert.equal(all[0].freq_range_hz.length, 2);
+  assert.equal(all[0].result.text, TEXT);
+  assert.equal(md.decodeChannels(x, f.sr, { channels: "strongest" }).length, 1);
+  assert.deepEqual(md.decodeChannels(new Float32Array(0), 8000), []);
+  assert.throws(() => md.decodeChannels(x, 100), /sample rate/);
+  assert.throws(() => md.decodePcm(x, f.sr, { channels: "strongest" }), (e) => e instanceof MorseError && /decodeChannels/.test(e.message));
+  assert.throws(() => md.stream(f.sr, { channels: { top_n: { n: 2, min_snr_db: 6 } } }), /stream/);
+  assert.equal(md.decodePcm(x, f.sr, { channels: "all" }).text, TEXT);
+});
+
 test("ranges are checked before the native call", () => {
   for (const sr of [0, -1, 1, 999, 384001, 4e9, NaN, 44100.7]) {
     assert.throws(() => md.stream(sr), (e) => e instanceof MorseError && /sample rate/.test(e.message), String(sr));

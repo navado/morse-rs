@@ -41,6 +41,19 @@ export interface DecodeResult {
   warnings?: string[];
 }
 
+/** One carrier of `decodeChannels`. */
+export interface ChannelDecode {
+  /** Rank by strength, 0 = strongest. */
+  id: number;
+  /** Frequency where the long-term spectrum peaks, Hz. */
+  freq_hz: number;
+  /** Peak over the spectral floor, dB. */
+  snr_db: number;
+  /** Lowest and highest frequency of the drift track, Hz. */
+  freq_range_hz: [number, number];
+  result: DecodeResult;
+}
+
 /** A loaded language pack. */
 export interface PackInfo {
   id: string;
@@ -63,10 +76,11 @@ export type StreamEvent =
   | { kind: "code"; token: TokenInfo };
 
 /**
- * Decoder settings. Flat decoder keys (`beam`, `lm_weight`, `channels`, ...),
- * stream keys (`history_s`, `analysis_hop_s`, ...) or `decoder: {...}`;
- * `pin_hz` pins a stream to one carrier. Unknown keys throw. See
- * `MorseDecoder.defaultConfig()` for every key.
+ * Decoder settings. Flat decoder keys (`beam`, `lm_weight`, ...), stream
+ * keys (`history_s`, `analysis_hop_s`, ...) or `decoder: {...}`; `pin_hz`
+ * pins a stream to one carrier; `channels` applies to `decodeChannels`
+ * only (elsewhere a value other than `"all"` throws). Unknown keys throw.
+ * See `MorseDecoder.defaultConfig()` for every key.
  */
 export type MorseConfig = Record<string, unknown> & { pin_hz?: number; decoder?: Record<string, unknown> };
 
@@ -104,8 +118,12 @@ export class MorseDecoder {
   readonly raw: WebAssembly.Exports;
   /** Load a language pack (.mpk bytes); name its id in a config's `packs`. */
   loadPack(bytes: ArrayBuffer | ArrayBufferView): PackInfo;
+  /** Every loaded language pack, the built-in `en` first. */
+  loadedPacks(): PackInfo[];
   defaultConfig(): Record<string, unknown>;
   decodePcm(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig): DecodeResult;
+  /** Multi-channel batch decode: every carrier `config.channels` selects (default "all"), strongest first. */
+  decodeChannels(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig): ChannelDecode[];
   decodePcmWithPriors(samples: Float32Array | ArrayLike<number>, sampleRate: number, config?: MorseConfig, priors?: MorsePriors): DecodeResult;
   stream(sampleRate: number, config?: MorseConfig, priors?: MorsePriors): MorseStream;
   resume(sampleRate: number, snapshot: SessionState | string, options?: { config?: MorseConfig; elapsedS?: number; halfLifeS?: number }): MorseStream;

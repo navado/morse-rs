@@ -23,7 +23,7 @@ use crate::session::{
     DEFAULT_HALF_LIFE_S, SESSION_VERSION, TEXT_CONTEXT_CHARS,
 };
 use crate::timing::TimingEstimate;
-use crate::types::{DecoderConfig, Status};
+use crate::types::{check_carrier, check_sample_rate, DecodeError, DecoderConfig, Status};
 
 /// Hypotheses compared before a segment is final.
 /// Every this many full analyses a cold speed search checks the warm one.
@@ -286,14 +286,40 @@ pub struct StreamDecoder {
     clip: crate::sanitize::Clipper,
     /// Carrier and stream time of the last "not Morse" verdict.
     not_morse: Option<(f32, f64)>,
+    /// Built from input `try_new` refuses: count samples, decode nothing.
+    refused: bool,
 }
 
 impl StreamDecoder {
     /// A decoder for mono audio at `sr` Hz that searches for the carrier.
-    /// Neither `sr` nor `cfg` is checked here: pass a rate within
-    /// `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` and call `cfg.validate()` on
-    /// untrusted settings.
+    ///
+    /// Input it cannot decode safely is refused, never a panic: with a
+    /// sample rate outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` or a `cfg`
+    /// that fails `StreamConfig::validate`, the decoder only counts the
+    /// samples it is given and never emits an event (its text stays
+    /// empty). `try_new` returns that as an error instead.
     pub fn new(sr: u32, cfg: StreamConfig) -> Self {
+        Self::try_new(sr, cfg).unwrap_or_else(|_| Self { sr: sr.max(1), refused: true, ..Self::build(crate::types::MIN_SAMPLE_RATE, StreamConfig::default()) })
+    }
+
+    /// `new` that checks its input first: `Err(DecodeError::Unsupported)`
+    /// for a sample rate outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` or a
+    /// `cfg` that fails `StreamConfig::validate`.
+    pub fn try_new(sr: u32, cfg: StreamConfig) -> Result<Self, DecodeError> {
+        check_sample_rate(sr).map_err(DecodeError::Unsupported)?;
+        cfg.validate().map_err(|e| DecodeError::Unsupported(format!("invalid config: {e}")))?;
+        Ok(Self::build(sr, cfg))
+    }
+
+    /// `pinned` that checks its input first: as `try_new`, and `freq_hz`
+    /// must lie between 0 and the Nyquist frequency.
+    pub fn try_pinned(sr: u32, cfg: StreamConfig, freq_hz: f32) -> Result<Self, DecodeError> {
+        let d = Self::try_new(sr, cfg)?;
+        check_carrier("freq_hz", freq_hz, sr).map_err(DecodeError::Unsupported)?;
+        Ok(Self { pin: Some(freq_hz), ..d })
+    }
+
+    fn build(sr: u32, cfg: StreamConfig) -> Self {
         let sr = sr.max(1);
         Self {
             sr,
@@ -320,6 +346,7 @@ impl StreamDecoder {
             word_t: None,
             clip: crate::sanitize::Clipper::new(sr),
             not_morse: None,
+            refused: false,
         }
     }
 
@@ -446,6 +473,10 @@ impl StreamDecoder {
     /// samples count as 0 and single huge outliers are clipped
     /// (`Clipper`).
     pub fn push(&mut self, samples: &[f32]) {
+        if self.refused {
+            self.n += samples.len() as u64;
+            return;
+        }
         let clean = self.clip.apply(samples);
         let mut samples: &[f32] = &clean;
         while !samples.is_empty() {
@@ -466,6 +497,9 @@ impl StreamDecoder {
 
     /// End of input: finalise everything and reset (stream time continues).
     pub fn flush(&mut self) -> Vec<StreamEvent> {
+        if self.refused {
+            return self.poll();
+        }
         if self.locked.is_none() {
             self.try_lock(true);
         }

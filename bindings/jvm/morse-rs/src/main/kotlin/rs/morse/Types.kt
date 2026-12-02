@@ -8,7 +8,10 @@ enum class ErrorKind {
     /** A file could not be read or decoded. */
     IO,
 
-    /** A bug inside the native decoder (a caught Rust panic). */
+    /**
+     * A bug inside the native decoder (a caught Rust panic). A [MorseStream]
+     * that reported it is unusable: every later call fails with this kind.
+     */
     INTERNAL,
 }
 
@@ -34,6 +37,38 @@ data class DecodeResult(
     val json: String,
 )
 
+/** One carrier of [MorseRs.decodeChannels]. */
+data class ChannelDecode(
+    /** Rank by strength, 0 = strongest. */
+    val id: Int,
+    /** Frequency where the long-term spectrum peaks, Hz. */
+    val freqHz: Float,
+    /** Peak over the spectral floor, dB. */
+    val snrDb: Float,
+    /** Lowest frequency of the drift track, Hz. */
+    val freqLoHz: Float,
+    /** Highest frequency of the drift track, Hz. */
+    val freqHiHz: Float,
+    /** What the carrier says. */
+    val result: DecodeResult,
+)
+
+/** A code token recognised by the active code packs (`codes`). */
+data class TokenInfo(
+    /** The word as decoded. */
+    val text: String,
+    val startS: Double,
+    val endS: Double,
+    /** Code pack id, e.g. `"ham-q"`. */
+    val pack: String,
+    /** `q-code`, `abbreviation`, `procedure`, `callsign`, `number`, ... */
+    val kind: String,
+    /** Meaning in English. */
+    val meaning: String,
+    /** Normalised value, e.g. the digits of a cut number or a call sign's country. */
+    val value: String?,
+)
+
 /** A loaded language pack. */
 data class PackInfo(
     /** Id to name in a config's `packs`, e.g. `"ru"`. */
@@ -52,7 +87,7 @@ data class PackInfo(
  * (empty: removed), [Final] removes it and appends its text to the final text.
  */
 sealed class StreamEvent {
-    enum class Kind { PARTIAL, REVISE, FINAL, META, OTHER }
+    enum class Kind { PARTIAL, REVISE, FINAL, META, CODE, OTHER }
 
     abstract val kind: Kind
 
@@ -71,6 +106,11 @@ sealed class StreamEvent {
     /** Decoder state: `status`, and the carrier, speed and SNR once known. */
     data class Meta(val status: String, val carrierHz: Float?, val wpm: Float?, val snrDb: Float?) : StreamEvent() {
         override val kind get() = Kind.META
+    }
+
+    /** A final word recognised by the active code packs (`codes`), with its meaning. */
+    data class Code(val token: TokenInfo) : StreamEvent() {
+        override val kind get() = Kind.CODE
     }
 
     /** An event kind this binding does not know yet, as JSON. */

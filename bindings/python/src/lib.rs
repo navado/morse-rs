@@ -79,7 +79,17 @@ fn priors_from_snapshot(snapshot: &str, elapsed_s: Option<f64>, half_life_s: Opt
     caught(|| morse_bind::priors_from_snapshot(snapshot, elapsed_s, half_life_s)).map_err(morse_err)
 }
 
-/// Batch-decode an audio file (WAV); result as JSON.
+/// Multi-channel batch decode of little-endian `samples` at `sr` Hz:
+/// a JSON array of `{id, freq_hz, snr_db, freq_range_hz, result}`.
+#[pyfunction]
+#[pyo3(signature = (samples, sr, config=None, dtype="f32"))]
+fn decode_channels(py: Python<'_>, samples: &[u8], sr: u32, config: Option<&str>, dtype: &str) -> PyResult<String> {
+    let x = samples_from(samples, dtype)?;
+    let cfg = config.map(str::to_owned);
+    py.detach(move || caught(|| morse_bind::decode_channels(x, sr, cfg.as_deref()))).map(|r| morse_bind::to_json(&r)).map_err(morse_err)
+}
+
+/// Batch-decode a file (WAV audio, or a `.y4m` video); result as JSON.
 #[pyfunction]
 #[pyo3(signature = (path, config=None))]
 fn decode_file(py: Python<'_>, path: &str, config: Option<&str>) -> PyResult<String> {
@@ -188,6 +198,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(default_config, m)?)?;
     m.add_function(wrap_pyfunction!(decode_pcm, m)?)?;
     m.add_function(wrap_pyfunction!(decode_file, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_channels, m)?)?;
     m.add_function(wrap_pyfunction!(priors_from_snapshot, m)?)?;
     m.add_function(wrap_pyfunction!(load_pack, m)?)?;
     m.add_function(wrap_pyfunction!(loaded_packs, m)?)?;

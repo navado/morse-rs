@@ -46,8 +46,30 @@ def test_silence_and_config(fixtures):
     r = morse_rs.decode_pcm(np.zeros(8000, dtype=np.float32), 8000)
     assert r["status"] == "no_signal" and r["text"] == ""
     f = fixtures[0]
-    r = morse_rs.decode_pcm(load(f), f["sr"], beam=8, lm_weight=0.0, channels="strongest", decoder={"refine_passes": 2})
+    r = morse_rs.decode_pcm(load(f), f["sr"], beam=8, lm_weight=0.0, channels="all", decoder={"refine_passes": 2})
     assert r["text"] == TEXT
+
+
+def test_decode_channels(fixtures):
+    f = fixtures[0]
+    x = load(f)
+    chans = morse_rs.decode_channels(x, f["sr"])
+    assert len(chans) >= 1
+    c = chans[0]
+    assert c["id"] == 0 and abs(c["freq_hz"] - 700) < 10 and len(c["freq_range_hz"]) == 2
+    assert c["result"]["text"] == TEXT and c["result"]["status"] == "ok"
+    assert len(morse_rs.decode_channels(x, f["sr"], channels="strongest")) == 1
+    assert len(morse_rs.decode_channels(x, f["sr"], channels={"top_n": {"n": 1, "min_snr_db": 6}})) == 1
+    assert morse_rs.decode_channels(np.zeros(0, dtype=np.float32), 8000) == []
+    with pytest.raises(morse_rs.MorseError, match="sample rate"):
+        morse_rs.decode_channels(x, 100)
+    # single-result calls and streams point at decode_channels
+    with pytest.raises(morse_rs.MorseError, match="decode_channels"):
+        morse_rs.decode_pcm(x, f["sr"], channels="strongest")
+    with pytest.raises(morse_rs.MorseError, match="decode_channels"):
+        morse_rs.decode_file(f["wav_path"], channels="strongest")
+    with pytest.raises(morse_rs.MorseError, match="stream"):
+        morse_rs.StreamDecoder(f["sr"], channels="strongest")
 
 
 def test_errors(fixtures):

@@ -8,7 +8,12 @@ import uniffi.morse_uniffi.StreamDecoder
  *
  * Calls are serialised by the native side, so a stream may be shared
  * between threads, but feed it from one audio thread for meaningful stream
- * time. Close it (try-with-resources from Java, `use {}` from Kotlin) to
+ * time. A call that hits a bug in the native decoder (a caught panic)
+ * throws [MorseException] with [ErrorKind.INTERNAL] and poisons the stream:
+ * every later call throws the same kind; close it and open a new one.
+ * A stream follows one carrier: a `channels` setting other than the
+ * default is a [ErrorKind.CONFIG] error.
+ * Close it (try-with-resources from Java, `use {}` from Kotlin) to
  * free the native decoder at once; an unclosed stream is freed when it is
  * garbage collected. Any call after [close] throws [IllegalStateException].
  */

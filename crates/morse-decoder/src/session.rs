@@ -591,8 +591,12 @@ pub fn resolve_alphabet(name: &str) -> Result<Vec<String>, String> {
 }
 
 /// Batch decode with priors: the front end, carrier choice, speed and packs
-/// follow them. With empty priors this is `decode_pcm`.
+/// follow them. With empty priors this is `decode_pcm`. Input `decode_pcm`
+/// refuses (sample rate, settings) gives the same empty `NoSignal` result.
 pub fn decode_pcm_with_priors(pcm: &Pcm, cfg: &DecoderConfig, priors: &Priors) -> DecodeResult {
+    if let Err(e) = crate::types::check_input(pcm.sr, cfg) {
+        return DecodeResult::refused(&e);
+    }
     if priors.is_empty() {
         return crate::pipeline::decode_pcm(pcm, cfg);
     }

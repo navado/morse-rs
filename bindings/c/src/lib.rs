@@ -160,7 +160,9 @@ pub extern "C" fn morse_default_config() -> *mut c_char {
 /// the result as JSON `{"text","raw","carrier_hz","wpm","snr_db","timing_misfit",
 /// "status"}`, plus `"segments"` (alphabet per stretch, with several packs)
 /// and `"tokens"` (recognised codes, with code packs) and `"warnings"` (e.g.
-/// keying outside 5-60 WPM) when not empty; NULL on error.
+/// keying outside 5-60 WPM) when not empty; NULL on error. Decodes one
+/// carrier, the strongest keyed one: a `"channels"` value other than the
+/// default `"all"` is an error (see `morse_decode_pcm_channels`).
 ///
 /// # Safety
 /// `samples` points to `n` readable floats; `config_json` is NULL or a
@@ -175,8 +177,9 @@ pub unsafe extern "C" fn morse_decode_pcm(samples_ptr: *const f32, n: usize, sam
     .map_or(std::ptr::null_mut(), out)
 }
 
-/// Batch-decode an audio file (WAV, any channel count). JSON as
-/// `morse_decode_pcm`, or NULL on error.
+/// Batch-decode a file: WAV audio (any channel count, mixed to mono), or a
+/// `.y4m` video (YUV4MPEG2) through the video front end; the name is kept
+/// for compatibility. JSON as `morse_decode_pcm`, or NULL on error.
 ///
 /// # Safety
 /// `path` is a NUL-terminated string; `config_json` NULL or NUL-terminated.
@@ -193,7 +196,8 @@ pub unsafe extern "C" fn morse_decode_file(path: *const c_char, config_json: *co
 /// New streaming decoder for mono audio at `sample_rate` Hz (1000..=384000).
 /// NULL on error. Besides the decoder settings, the config accepts `"pin_hz"`
 /// (between 0 and the Nyquist frequency) to fix the decoder to one carrier.
-/// Free with `morse_stream_free`.
+/// A stream follows one carrier: a `"channels"` value other than the
+/// default is an error. Free with `morse_stream_free`.
 ///
 /// # Safety
 /// `config_json` is NULL or a NUL-terminated string.
@@ -381,6 +385,34 @@ pub unsafe extern "C" fn morse_pack_load_file(path: *const c_char) -> *mut c_cha
     .map_or(std::ptr::null_mut(), out)
 }
 
+/// Multi-channel batch decode of `n` mono samples at `sample_rate` Hz:
+/// every carrier the config's `"channels"` selects (`"all"`, the default;
+/// `"strongest"`; `{"top_n":{"n":N,"min_snr_db":dB}}`), each decoded on its
+/// own. Returns a JSON array, strongest first, of
+/// `{"id","freq_hz","snr_db","freq_range_hz":[lo,hi],"result"}` where
+/// `result` is a result as from `morse_decode_pcm`; `[]` when no carrier
+/// is found. Tone input only (no tap front end). NULL on error.
+///
+/// # Safety
+/// `samples` points to `n` readable floats; `config_json` is NULL or a
+/// NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn morse_decode_pcm_channels(samples_ptr: *const f32, n: usize, sample_rate: u32, config_json: *const c_char) -> *mut c_char {
+    guard(|| {
+        let x = samples(samples_ptr, n)?.to_vec();
+        let cfg = opt_str(config_json, "config")?;
+        morse_bind::decode_channels(x, sample_rate, cfg).map(|r| morse_bind::to_json(&r))
+    })
+    .map_or(std::ptr::null_mut(), out)
+}
+
+/// Every loaded language pack, the built-in `en` first, as a JSON array of
+/// `{"id","name","lang","table"}`. NULL on error.
+#[no_mangle]
+pub extern "C" fn morse_loaded_packs() -> *mut c_char {
+    guard(|| Ok(morse_bind::to_json(&morse_bind::loaded_packs()))).map_or(std::ptr::null_mut(), out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +500,30 @@ mod tests {
             let x = morse_bind::fixtures::render_text(morse_bind::fixtures::RU_TEXT, "cyrillic-ru", 20.0, 8000).unwrap();
             let r = take(morse_decode_pcm(x.as_ptr(), x.len(), 8000, c"{\"packs\":[\"ru\"]}".as_ptr()));
             assert!(r.contains(&format!("\"text\":\"{}\"", morse_bind::fixtures::RU_TEXT)), "{r}");
+        }
+    }
+
+    #[test]
+    fn multi_channel_and_channels_key() {
+        unsafe {
+            let x = morse_bind::fixtures::render_text("CQ DE W1ABC", "itu", 20.0, 8000).unwrap();
+            let all = take(morse_decode_pcm_channels(x.as_ptr(), x.len(), 8000, std::ptr::null()));
+            assert!(all.starts_with(r#"[{"id":0,"freq_hz":"#) && all.contains(r#""text":"CQ DE W1ABC""#), "{all}");
+            let strongest = c"{\"channels\":\"strongest\"}";
+            let one = take(morse_decode_pcm_channels(x.as_ptr(), x.len(), 8000, strongest.as_ptr()));
+            assert_eq!(one.matches(r#""freq_range_hz""#).count(), 1, "{one}");
+            assert_eq!(take(morse_decode_pcm_channels(std::ptr::null(), 0, 8000, std::ptr::null())), "[]");
+            assert!(morse_decode_pcm_channels(x.as_ptr(), x.len(), 100, std::ptr::null()).is_null());
+            // single-result calls and streams point at the multi-channel call
+            assert!(morse_decode_pcm(x.as_ptr(), x.len(), 8000, strongest.as_ptr()).is_null());
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("morse_decode_pcm_channels"));
+            assert!(morse_stream_new(8000, strongest.as_ptr()).is_null());
+            assert!(CStr::from_ptr(morse_last_error()).to_str().unwrap().contains("stream"));
+            let s = morse_stream_new(8000, c"{\"channels\":\"all\"}".as_ptr());
+            assert!(!s.is_null());
+            morse_stream_free(s);
+            let packs = take(morse_loaded_packs());
+            assert!(packs.starts_with(r#"[{"id":"en""#), "{packs}");
         }
     }
 

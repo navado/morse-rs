@@ -50,6 +50,13 @@ class DecodeResult(_DecodeResultBase, total=False):
     tokens: List[TokenInfo]
     warnings: List[str]
 
+class ChannelDecode(TypedDict):
+    id: int
+    freq_hz: float
+    snr_db: float
+    freq_range_hz: List[float]
+    result: DecodeResult
+
 class PackInfo(TypedDict):
     id: str
     name: str
@@ -111,6 +118,7 @@ def load_pack(pack: Union[bytes, bytearray, memoryview, str, os.PathLike[str]]) 
 def loaded_packs() -> List[PackInfo]: ...
 def priors_from_snapshot(snapshot: Snapshot, elapsed_s: Optional[float] = None, half_life_s: Optional[float] = None) -> dict[str, Any]: ...
 def decode_file(path: Union[str, os.PathLike[str]], **config: Any) -> DecodeResult: ...
+def decode_channels(samples: Samples, sr: int, *, dtype: Optional[DType] = None, **config: Any) -> List[ChannelDecode]: ...
 
 class StreamDecoder:
     sr: int

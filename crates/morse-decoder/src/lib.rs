@@ -84,8 +84,8 @@ mod lookup;
 mod pipeline;
 pub use lookup::{elements_to_text, tokens, Token, UNKNOWN};
 pub use pipeline::{
-    analyse, decode_at, decode_carrier, decode_file, decode_pcm, decode_tone, evidence_for, fading, non_morse, non_morse_verdict, read_hyp, read_tokens, segments, Analysis,
-    DetectorParams,
+    analyse, decode_at, decode_carrier, decode_file, decode_pcm, decode_tone, evidence_for, fading, non_morse, non_morse_verdict, read_hyp, read_tokens, segments, try_decode_pcm,
+    Analysis, DetectorParams,
 };
 
 pub mod neural;

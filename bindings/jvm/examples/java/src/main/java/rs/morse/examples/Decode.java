@@ -23,7 +23,7 @@ public final class Decode {
         String config = args.length > 1 ? args[1] : null;
         System.out.println("morse " + MorseRs.version());
         try {
-            DecodeResult r = MorseRs.decodeWav(path, config);
+            DecodeResult r = MorseRs.decodeFile(path, config);
             System.out.printf("batch: %s (wpm %s, carrier %s Hz, status %s)%n", r.getText(), r.getWpm(), r.getCarrierHz(), r.getStatus());
 
             Wav wav = MorseRs.readWav(path);
@@ -55,6 +55,8 @@ public final class Decode {
                 System.out.println(at + " final   #" + f.getSeg() + " '" + f.getText() + "'");
             } else if (e instanceof StreamEvent.Meta m) {
                 System.out.println(at + " meta     " + m.getStatus() + " wpm " + m.getWpm() + " carrier " + m.getCarrierHz() + " Hz snr " + m.getSnrDb() + " dB");
+            } else if (e instanceof StreamEvent.Code c) {
+                System.out.println(at + " code     " + c.getToken().getText() + ": " + c.getToken().getMeaning() + " (" + c.getToken().getPack() + ")");
             } else if (e instanceof StreamEvent.Other o) {
                 System.out.println(at + " other    " + o.getJson());
             }

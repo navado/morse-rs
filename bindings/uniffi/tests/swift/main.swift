@@ -19,12 +19,12 @@ var finals = ""
 var step = 0
 while step < samples.count {
     let end = min(step + Int(sr) / 50, samples.count)
-    for e in d.push(samples: Array(samples[step..<end])) {
+    for e in try d.push(samples: Array(samples[step..<end])) {
         if case let .final(_, text, _) = e { finals += text }
     }
     step = end
 }
-for e in d.flush() {
+for e in try d.flush() {
     if case let .final(_, text, _) = e { finals += text }
 }
 print("stream: \(finals)")
@@ -36,4 +36,9 @@ do {
 } catch MorseError.Config(let msg) {
     print("config error: \(msg)")
 }
-exit(r.text == finals && finals == d.text() ? 0 : 1)
+let chans = try decodePcmChannels(samples: samples, sampleRate: sr, configJson: nil)
+print("channels: \(chans.map { "\($0.freqHz) Hz: \($0.result.text)" })")
+let packs = try loadedPacks()
+let shown = try d.text()
+let ok = r.text == finals && finals == shown && chans.first?.result.text == r.text && packs.first?.id == "en"
+exit(ok ? 0 : 1)

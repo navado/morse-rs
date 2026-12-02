@@ -57,7 +57,8 @@ pub fn find_channels(pcm: &Pcm, mode: ChannelMode, min_peak_db: f32) -> Vec<Carr
     }
 }
 
-/// Decode each selected channel separately, strongest first.
+/// Decode each selected channel separately, strongest first (none for
+/// input `decode_pcm_channels` refuses).
 pub fn decode_channels(pcm: &Pcm, cfg: &DecoderConfig, mode: ChannelMode) -> Vec<(Carrier, DecodeResult)> {
     let cfg = DecoderConfig { channels: mode, ..*cfg };
     decode_all(pcm, &cfg).into_iter().map(|(c, r)| (c, r.result)).collect()
@@ -84,12 +85,17 @@ fn same_carrier(a: (f32, &FreqTrack), b: (f32, &FreqTrack)) -> bool {
 /// through its own narrow filter and, with `cfg.track_drift`, mixed down
 /// along its own frequency track. A drifting carrier smears its long-term
 /// spectrum over several peaks; channels whose tracks converge on the same
-/// carrier are decoded once (the strongest peak is kept).
+/// carrier are decoded once (the strongest peak is kept). A sample rate
+/// outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` or a `cfg` that fails
+/// `DecoderConfig::validate` gives no channels.
 pub fn decode_pcm_channels(pcm: &Pcm, cfg: &DecoderConfig) -> Vec<ChannelResult> {
     decode_all(pcm, cfg).into_iter().map(|(_, r)| r).collect()
 }
 
 fn decode_all(pcm: &Pcm, cfg: &DecoderConfig) -> Vec<(Carrier, ChannelResult)> {
+    if crate::types::check_input(pcm.sr, cfg).is_err() {
+        return vec![];
+    }
     let pcm = &*crate::sanitize::tone_pcm(pcm);
     let carriers = find_channels(pcm, cfg.channels, cfg.min_peak_db);
     let mut kept: Vec<(Carrier, Option<FreqTrack>, crate::frontend::Baseband)> = Vec::new();

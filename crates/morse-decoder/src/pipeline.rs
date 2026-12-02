@@ -278,8 +278,21 @@ pub fn segments(h: &Hyp, packs: &ActivePacks) -> (String, Vec<Segment>) {
 
 /// Decode a recording, routing it to the tone or the tap front end by
 /// `classify_medium` (see `decode_pcm_as` to force one).
+///
+/// Input it cannot decode safely is refused, never a panic: a sample rate
+/// outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` or a `cfg` that fails
+/// `DecoderConfig::validate` gives an empty `NoSignal` result with the
+/// reason in `warnings`. `try_decode_pcm` returns that as an error instead.
 pub fn decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> DecodeResult {
-    crate::taps::decode_pcm_as(pcm, cfg, crate::taps::MediumMode::Auto).1
+    try_decode_pcm(pcm, cfg).unwrap_or_else(|e| DecodeResult::refused(&e))
+}
+
+/// `decode_pcm` that checks its input first: `Err(DecodeError::Unsupported)`
+/// for a sample rate outside `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE` or a `cfg`
+/// that fails `DecoderConfig::validate`.
+pub fn try_decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> Result<DecodeResult, DecodeError> {
+    crate::types::check_input(pcm.sr, cfg)?;
+    Ok(crate::taps::decode_pcm_as(pcm, cfg, crate::taps::MediumMode::Auto).1)
 }
 
 /// The tone path (S1a carrier search and baseband) without medium routing.
