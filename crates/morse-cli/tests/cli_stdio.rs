@@ -126,6 +126,27 @@ fn stdin_text_streams_a_wav_of_unknown_length() {
     assert_eq!(String::from_utf8_lossy(&d.stdout).trim(), TEXT);
 }
 
+/// A WAV saved from a pipe keeps the placeholder sizes; `decode FILE` and
+/// `stream FILE` read it to the end of the file, as they do on stdin.
+#[test]
+fn wav_file_with_placeholder_sizes_decodes() {
+    let mut e = spawn(&["encode"], Stdio::piped());
+    e.stdin.take().unwrap().write_all(b"TEST DE W1AW\n").unwrap();
+    let o = e.wait_with_output().unwrap();
+    assert_eq!(&o.stdout[40..44], &[0xff; 4]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("piped.wav");
+    std::fs::write(&path, &o.stdout).unwrap();
+    for args in [&["decode"][..], &["decode", "--channels", "1"][..]] {
+        let d = morse().args(args).arg(&path).output().unwrap();
+        assert!(d.status.success(), "{args:?}: {}", String::from_utf8_lossy(&d.stderr));
+        assert!(String::from_utf8_lossy(&d.stdout).contains(TEXT), "{args:?}: {}", String::from_utf8_lossy(&d.stdout));
+    }
+    let s = morse().arg("stream").arg(&path).output().unwrap();
+    assert!(s.status.success());
+    assert_eq!(stream_text(&String::from_utf8_lossy(&s.stderr)), TEXT);
+}
+
 /// Redirected to a file (`> out.wav`), the header is fixed at the end so
 /// any WAV reader opens it.
 #[test]

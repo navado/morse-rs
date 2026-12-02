@@ -23,6 +23,10 @@ All notable changes to this project are recorded here. The format follows
   LSB clips and negative (WebSDR CW) filters map tones to RF below the
   dial.
 - `docs/evaluation.md`: new section "Real radio: WebSDR and KiwiSDR".
+- `morse decode FILE.wav` reads WAV files with the stream reader, so a WAV
+  saved from a pipe (placeholder sizes) decodes as a file.
+- `morse decode --channels` text output lists only carriers that decoded
+  to text; `--json` still lists every carrier found.
 
 ## [0.1.0] - 2026-12-02
 

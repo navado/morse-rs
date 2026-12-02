@@ -381,9 +381,11 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Decode { file, input, raw, json, medium, packs, american, explain, freq, channels } => {
             let file = input_path(file, input)?;
             let cfg = packs.config()?;
-            // stdin or --raw: read the stream once, by its header
+            // stdin, --raw or a .wav file: read the stream once, by its header
+            // (the stream reader also takes WAVs written to a pipe, whose
+            // header carries placeholder sizes)
             let (mut piped_pcm, mut piped_video) = (None, None);
-            if pipe::is_stdin(&file) || raw.raw {
+            if pipe::is_stdin(&file) || raw.raw || media::is_wav(&file) {
                 match pipe::open(&file, &raw)? {
                     pipe::Input::Pcm(s) => {
                         anyhow::ensure!(medium != InputMedium::Light, "--medium light needs video input; this is audio");
@@ -432,7 +434,9 @@ fn run(cli: Cli) -> Result<()> {
                 if json {
                     writeln!(stdout, "{}", serde_json::to_string_pretty(&chans)?)?;
                 } else {
-                    for c in &chans {
+                    // carriers that decoded to nothing are left out of the
+                    // text listing (they stay in --json)
+                    for c in chans.iter().filter(|c| !c.result.text.trim().is_empty()) {
                         writeln!(stdout, "{:>8.1} Hz {:>6.1} dB  {}", c.channel.freq_hz, c.channel.snr_db, c.result.text)?;
                     }
                 }

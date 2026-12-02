@@ -360,7 +360,8 @@ Options:
 - WAV, recognised by its `RIFF`/`RF64` header: 8/16/24/32-bit integer or
   32/64-bit float, any channel count (mixed to mono). A data chunk whose
   size is 0, 0xFFFFFFFF or near the maximum (a WAV written to a pipe) is
-  read to the end of input.
+  read to the end of input. `.wav` files go through the same reader, so a
+  WAV saved from a pipe decodes as a file too.
 - Y4M video, recognised by `YUV4MPEG2`: 4:2:0, 4:2:2, 4:4:4, 4:1:1 or mono,
   8-bit (only the luma plane is used).
 - Headerless PCM with `--raw`: `--rate N` (default 8000), `--format

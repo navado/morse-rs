@@ -292,8 +292,9 @@ and `users_max`. The bundled libsamplerate in kiwiclient does not load on
 arm64 macOS, and kiwirecorder then stops at import. The wrapper hides that
 module, because native-rate output needs no resampling. By hand, delete
 kiwiclient's `samplerate/` directory or build it as its README describes.
-A streamed WAV file keeps the placeholder sizes from its header. `morse
-decode FILE` rejects such a file, while `morse decode - < FILE` reads it.
+A WAV saved straight from the stream keeps the placeholder sizes in its
+header; `morse decode` and `morse stream` read such a file to its end, and
+`--record` writes the real sizes for other tools.
 
 ## Building packs and models
 
