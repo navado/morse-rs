@@ -12,15 +12,20 @@
 #                                    (release build), morse.js, morse.d.ts,
 #                                    package.json, README-wasm.md, licences
 #   morse_rs-<ver>-cp39-abi3-*.whl   Python wheel (abi3, CPython >= 3.9)
+#   morse-rs-jvm-<ver>-<target>.jar  JVM library (Kotlin/Java) with the native
+#                                    library for <target>; needs JNA and the
+#                                    Kotlin standard library on the class path
 #   SHA256SUMS                       checksums of everything above
 #
-#   scripts/build-release.sh [cli] [c] [wasm] [python]   (default: all four)
+#   scripts/build-release.sh [cli] [c] [wasm] [python] [jvm]   (default: all;
+#                                    jvm is skipped when no JDK is found)
 #
 # Environment:
 #   CARGO        cargo to use (default `cargo`)
 #   WASM_CARGO   cargo whose toolchain has wasm32-unknown-unknown (default $CARGO);
 #                set RUSTUP_HOME / CARGO_HOME as that toolchain needs
 #   PYTHON       Python with maturin (default python3)
+#   JAVA_HOME    JDK 17 or newer for jvm (else java on PATH)
 #   TARGET       Rust target triple for cli and c (default: the host)
 #   FEATURES     extra cargo features for the CLI, e.g. `capture` (microphone;
 #                on Linux the binary then needs libasound.so.2 at run time)
@@ -36,7 +41,7 @@ TARGET=${TARGET:-$HOST}
 VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 DIST=$ROOT/dist
 WHAT="$*"
-[ -n "$WHAT" ] || WHAT="cli c wasm python"
+[ -n "$WHAT" ] || WHAT="cli c wasm python jvm"
 mkdir -p "$DIST"
 
 TFLAG=""
@@ -109,6 +114,20 @@ build_wasm() {
   cp bindings/wasm/README.md "$S/README-wasm.md"
   notices "$S"
   tar -C "$S/.." -czf "$DIST/$N.tar.gz" "$N"
+}
+
+build_jvm() {
+  echo "== JVM library ($TARGET)"
+  # (macOS has a /usr/bin/java stub that fails when no JDK is installed)
+  if [ -z "$JAVA_HOME" ] && ! java -version >/dev/null 2>&1; then
+    echo "no JDK found (set JAVA_HOME): JVM jar skipped"
+    return 0
+  fi
+  T=""
+  [ "$TARGET" != "$HOST" ] && T="-Pmorse.target=$TARGET"
+  # shellcheck disable=SC2086
+  bindings/jvm/gradlew -p bindings/jvm --console=plain --no-daemon -Pmorse.cargo="$CARGO" $T :morse-rs:jar
+  cp "bindings/jvm/morse-rs/build/libs/morse-rs-$VER.jar" "$DIST/morse-rs-jvm-$VER-$TARGET.jar"
 }
 
 build_python() {
