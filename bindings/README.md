@@ -27,7 +27,12 @@ scripts/build-bindings.sh --test            # or: ... --test c python wasm uniff
 `default_config()` (every binding has one) returns the defaults. Pass any
 key back, flat (`{"beam": 16}`) or nested (`{"decoder": {"beam": 16}}`);
 stream decoders also take `pin_hz`. Unknown keys and out-of-range values
-are errors. Every key with its type, default and range:
+are errors. `channels` (`"all"`, `"strongest"`, `{"top_n": ...}`) applies
+to the multi-channel decode only (C `morse_decode_pcm_channels`, Python
+`decode_channels`, JS `decodeChannels`, UniFFI `decodePcmChannels`, JVM
+`MorseRs.decodeChannels`), which returns one result per carrier; the
+single-result calls and streams read one carrier and reject any value
+other than the default `"all"`. Every key with its type, default and range:
 [docs/api/json.md](../docs/api/json.md#configuration).
 
 ## Language packs
@@ -39,7 +44,9 @@ and `morse.wasm` small, hosts load the `.mpk` files they need (from
 `morse_pack_load_file`, Python `morse_rs.load_pack(bytes | path)`, UniFFI
 `loadPack(bytes)`, JVM `MorseRs.loadPack(bytes | path)`, JS
 `md.loadPack(bytes)`. Then name the id in `packs` (`{"packs": ["en",
-"ru"]}`). Loading the same pack again is free.
+"ru"]}`). Loading the same pack again is free. `loaded_packs` (C
+`morse_loaded_packs`, JS `md.loadedPacks()`, UniFFI `loadedPacks()`, JVM
+`MorseRs.loadedPacks()`) lists what is loaded.
 
 ## Argument order
 
@@ -53,10 +60,10 @@ snapshot)`, Python `StreamDecoder.resume(sr, snapshot)`, JS
 ## Panics
 
 The C, Python and UniFFI layers (and the JVM one over UniFFI) catch panics
-and report them as errors (a C or Python stream that panicked is
-poisoned). Generated Swift calls non-throwing functions (`push`,
-`flush`, ...) with `try!`, so a panic there still stops a Swift app; see
-[docs/api/swift.md](../docs/api/swift.md#errors). That needs unwinding: build
+and report them as internal errors; a stream whose call panicked is
+poisoned (every later call fails). Every UniFFI function that runs
+decoder code throws, so a panic never stops a Swift or Kotlin app. That
+needs unwinding: build
 native libraries with `release` or `mobile`, never `lite` (WebAssembly
 only, panics abort). In WebAssembly a panic is a trap; `morse.js` then
 marks the instance dead and throws on every later call.

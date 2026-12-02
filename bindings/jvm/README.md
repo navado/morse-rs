@@ -46,7 +46,7 @@ import rs.morse.MorseRs
 import rs.morse.MorseStream
 import rs.morse.StreamEvent
 
-val r = MorseRs.decodeWav("clip.wav")                  // or decodePcm(floats, sampleRate, configJson)
+val r = MorseRs.decodeFile("clip.wav")                 // WAV or .y4m; or decodePcm(floats, sampleRate, configJson)
 println("${r.text} ${r.wpm} ${r.status}")
 
 val wav = MorseRs.readWav("clip.wav")                  // mono floats + sample rate
@@ -63,6 +63,7 @@ MorseStream(wav.sampleRate, """{"beam":16}""").use { s ->
 
 MorseRs.loadPack(java.nio.file.Paths.get("packs/ru.mpk"))
 MorseRs.decodePcm(samples, 8000, """{"packs":["en","ru"]}""")
+MorseRs.decodeChannels(samples, 8000).forEach { println("${it.freqHz} Hz: ${it.result.text}") }  // every station
 ```
 
 ## Java
@@ -70,7 +71,7 @@ MorseRs.decodePcm(samples, 8000, """{"packs":["en","ru"]}""")
 ```java
 import rs.morse.*;
 
-DecodeResult r = MorseRs.decodeWav("clip.wav");
+DecodeResult r = MorseRs.decodeFile("clip.wav");
 System.out.println(r.getText() + " " + r.getWpm() + " " + r.getStatus());
 
 Wav wav = MorseRs.readWav("clip.wav");
@@ -99,7 +100,7 @@ cd bindings/jvm
 ```
 
 Both decode the file in batch, then stream it in 20 ms chunks and print
-each `partial` / `revise` / `final` / `meta` event with its stream time,
+each `partial` / `revise` / `final` / `meta` / `code` event with its stream time,
 then the stream text (the same steps as `bindings/c/examples/decode.c`).
 Relative paths are taken from the directory `gradlew` was started in.
 `./gradlew :examples:java:installDist` writes a start script to

@@ -117,7 +117,7 @@ code { font-family: var(--f-mono); font-size: .92em; background: var(--code-bg);
         </div>
         <p class="play-err" id="pErr" hidden></p>
       </div>
-      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter usually appears just before its letter gap closes. Text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
+      <div class="callout"><p>What to expect: the decoder needs about half a second of audio and a few characters to lock carrier and speed, then decodes the warm-up retroactively. Plain text is final; <span class="partial">underlined</span> text may still be revised. A letter usually appears just before its letter gap closes. Nothing is final until the decoder has heard about 30 to 40 marks at a steady speed; after that, text becomes final one word later, or when you press <b>End of message</b>. After 5 s of silence it finalises and relearns, so a new speed is picked up fresh.</p></div>
     </section>
 </main>
 <script src="tryit.js"></script>

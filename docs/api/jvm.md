@@ -35,7 +35,8 @@ JNA extracts the native library from the jar on first use; no
 ## Typical call sequence
 
 1. Optional, once per process: `MorseRs.loadPack(Path.of("packs/ru.mpk"))`.
-2. Batch: `MorseRs.decodeWav(path)` or `MorseRs.decodePcm(samples, sampleRate)`.
+2. Batch: `MorseRs.decodeFile(path)` or `MorseRs.decodePcm(samples, sampleRate)`;
+   several stations in one recording: `MorseRs.decodeChannels(samples, sampleRate)`.
 3. Stream: `new MorseStream(sampleRate)` in try-with-resources (`use {}`
    in Kotlin); `push(chunk)` returns that chunk's events; `flush()` at
    the end; `text()` is what to show.
@@ -61,7 +62,7 @@ public final class ApiDoc {
         String path = args[0];                                   // a WAV file
         try {
             // 1. batch
-            DecodeResult r = MorseRs.decodeWav(path, "{\"beam\":16}");
+            DecodeResult r = MorseRs.decodeFile(path, "{\"beam\":16}");
             System.out.println("batch: " + r.getText() + " " + r.getWpm() + " WPM " + r.getStatus());
 
             // 2. streaming, 20 ms chunks
@@ -130,7 +131,7 @@ import rs.morse.StreamEvent
 
 fun apiDoc(path: String, packPath: String) {
     // 1. batch
-    val r = MorseRs.decodeWav(path, """{"beam":16}""")
+    val r = MorseRs.decodeFile(path, """{"beam":16}""")
     println("batch: ${r.text} ${r.wpm} WPM ${r.status}")
 
     // 2. streaming: 20 ms chunks; keep final text + provisional segments
@@ -144,7 +145,8 @@ fun apiDoc(path: String, packPath: String) {
             is StreamEvent.Revise -> if (e.text.isEmpty()) provisional.remove(e.seg) else provisional[e.seg] = e.text
             is StreamEvent.Final -> { provisional.remove(e.seg); finalText.append(e.text) }
             is StreamEvent.Meta -> println("meta ${e.status} ${e.wpm} WPM ${e.carrierHz} Hz")
-            is StreamEvent.Other -> {}                          // e.g. "code" events, as JSON
+            is StreamEvent.Code -> println("code ${e.token.text}: ${e.token.meaning}")  // with "codes"
+            is StreamEvent.Other -> {}                          // event kinds added later, as JSON
         }
     }
     val snapshot = MorseStream(sr).use { s ->
@@ -199,9 +201,11 @@ Configurations and priors are JSON object strings
 |---|---|
 | `String version()` | Library version, e.g. `"0.1.0"`. |
 | `String defaultConfigJson()` | The default configuration. |
-| `DecodeResult decodePcm(float[] samples, int sampleRate[, String configJson])` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000). NaN and infinite samples count as 0. |
-| `DecodeResult decodePcmWithPriors(float[] samples, int sampleRate[, String configJson[, String priorsJson]])` | Batch decode with priors (e.g. from `priorsFromSnapshot`). |
-| `DecodeResult decodeWav(String path \| Path path[, String configJson])` | Batch-decodes a file read by the native library: WAV (integer or float, any channel count), or a `.y4m` video. |
+| `DecodeResult decodePcm(float[] samples, int sampleRate[, String configJson])` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000): one carrier, the strongest keyed one. NaN and infinite samples count as 0. A `channels` setting other than `"all"` is a `CONFIG` error (use `decodeChannels`). |
+| `List<ChannelDecode> decodeChannels(float[] samples, int sampleRate[, String configJson])` | Multi-channel batch decode: every carrier `channels` selects (`"all"` by default, `"strongest"`, `{"top_n":{"n":N,"min_snr_db":dB}}`), strongest first; empty when none is found. Tone input only, no priors. |
+| `DecodeResult decodePcmWithPriors(float[] samples, int sampleRate[, String configJson[, String priorsJson]])` | Batch decode with [priors](json.md#priors) (`wpm`, `carrier_hz`, `alphabet`, `packs`, `codes`, `polarity`, `front_end`, `weight`; e.g. from `priorsFromSnapshot`). |
+| `DecodeResult decodeFile(String path \| Path path[, String configJson])` | Batch-decodes a file read by the native library: WAV (integer or float, any channel count), or a `.y4m` video through the video front end. |
+| `DecodeResult decodeWav(String path \| Path path[, String configJson])` | The same call as `decodeFile` (WAV or `.y4m`), under its older name. |
 | `String priorsFromSnapshot(String snapshotJson[, Double elapsedS[, Double halfLifeS]])` | Priors (JSON) a snapshot gives `elapsedS` seconds after it was taken (`null`: by the wall clock), half-life `halfLifeS` (`null`: 600 s). |
 | `PackInfo loadPack(byte[] bytes)`, `PackInfo loadPack(Path path)` | Loads a language pack (`.mpk`); name its id in `packs`. Loading the same pack again is free; packs stay loaded for the life of the process. |
 | `List<PackInfo> loadedPacks()` | Every loaded pack, the built-in `en` first. |
@@ -211,7 +215,7 @@ Configurations and priors are JSON object strings
 
 | Member | Description |
 |---|---|
-| `new MorseStream(int sampleRate[, String configJson])` | New decoder at `sampleRate` Hz. `configJson` may include `pin_hz` to fix the carrier. |
+| `new MorseStream(int sampleRate[, String configJson])` | New decoder at `sampleRate` Hz. `configJson` may include `pin_hz` to fix the carrier. A stream follows one carrier: a `channels` setting other than `"all"` is a `CONFIG` error. |
 | `static MorseStream withPriors(int sampleRate[, String configJson[, String priorsJson]])` | Starts from priors. |
 | `static MorseStream resume(int sampleRate, String configJson, String snapshotJson[, Double halfLifeS])` | Continues a snapshot; beliefs fade with the time since it was taken (half-life `halfLifeS`, `null`: 600 s). |
 | `List<StreamEvent> push(float[] samples)` | Feeds samples; returns the events since the last call. |
@@ -226,6 +230,11 @@ Thread safety: calls on one stream are serialised by the native side, so
 a stream may be shared between threads, but feed it from one audio thread
 so that stream time is meaningful. `MorseRs` methods are thread-safe.
 
+A call that hits a panic inside the native decoder throws
+`MorseException` with kind `INTERNAL` and poisons the stream: every later
+call on it throws `INTERNAL` too ("stream is unusable after an internal
+error (panic); create a new one"). Close it and open a new one.
+
 ## Types
 
 - `DecodeResult`: `getText()`, `getRaw()` (`List<String>`),
@@ -234,14 +243,21 @@ so that stream time is meaningful. `MorseRs` methods are thread-safe.
   `"low_confidence"`), `getJson()` (the full [result](json.md#decode-result)
   as JSON, with `segments`, `tokens` and `warnings`).
 - `StreamEvent` (sealed class) with `getKind()` (`Kind.PARTIAL`, `REVISE`,
-  `FINAL`, `META`, `OTHER`) for `switch`:
+  `FINAL`, `META`, `CODE`, `OTHER`) for `switch`:
   `Partial(long seg, String text, String raw, double startS, double endS)`,
   `Revise(long seg, String text, String raw)`,
   `Final(long seg, String text, String raw)`,
-  `Meta(String status, Float carrierHz, Float wpm, Float snrDb)`, and
-  `Other(String json)` for other kinds, such as `code` events (code
-  packs): parse `getJson()` for `{"kind":"code","token":{...}}`. Host
-  contract as in [json.md](json.md#host-contract-and-guarantees).
+  `Meta(String status, Float carrierHz, Float wpm, Float snrDb)`,
+  `Code(TokenInfo token)` (a final word recognised by the code packs,
+  with `codes`), and `Other(String json)` for event kinds added later.
+  Host contract as in [json.md](json.md#host-contract-and-guarantees).
+- `TokenInfo`: `getText()`, `getStartS()`, `getEndS()`, `getPack()`,
+  `getKind()` (e.g. `"callsign"`), `getMeaning()`, `getValue()` (`null`
+  when there is none).
+- `ChannelDecode`: `getId()` (0 = strongest), `getFreqHz()`, `getSnrDb()`,
+  `getFreqLoHz()`, `getFreqHiHz()` (the drift track's range),
+  `getResult()` (a `DecodeResult`); see
+  [multi-channel result](json.md#multi-channel-result).
 - `PackInfo`: `getId()`, `getName()`, `getLang()`, `getTable()`.
 - `Wav`: `getSamples()` (`float[]`), `getSampleRate()`, `getDurationS()`.
 
@@ -251,7 +267,8 @@ so that stream time is meaningful. `MorseRs` methods are thread-safe.
   - `CONFIG`: invalid configuration, priors, snapshot, pack, or a sample
     rate outside 1000..384000 Hz;
   - `IO`: a file could not be read or is not a supported file;
-  - `INTERNAL`: a panic inside the native decoder, caught.
+  - `INTERNAL`: a panic inside the native decoder, caught; a stream
+    that reported it is unusable.
 - `IllegalArgumentException`: a negative sample rate.
 - `IllegalStateException`: a call on a closed stream.
 
@@ -259,6 +276,6 @@ so that stream time is meaningful. `MorseRs` methods are thread-safe.
 
 The generated UniFFI Kotlin is also on the class path, package
 `uniffi.morse_uniffi`, with unsigned types (`UInt` sample rates, `ULong`
-segment ids) and `MorseException.Config` / `.Io`; it is the API described
+segment ids) and `MorseException.Config` / `.Io` / `.Internal`; it is the API described
 in [swift.md](swift.md#kotlin-on-android). Java cannot call methods that
 take unsigned types; use the facade.

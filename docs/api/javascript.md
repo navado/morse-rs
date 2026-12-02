@@ -29,7 +29,8 @@ const md = await MorseDecoder.load();   // fetches ./morse.wasm next to morse.js
 
 1. `MorseDecoder.load()` once (per page, worker or Node process).
 2. Optional: `md.loadPack(bytes)` for each extra alphabet.
-3. Batch: `md.decodePcm(float32, sampleRate, config)`.
+3. Batch: `md.decodePcm(float32, sampleRate, config)`; several stations
+   in one recording: `md.decodeChannels(float32, sampleRate)`.
 4. Stream: `const s = md.stream(sampleRate, config)`; for each chunk
    `s.push(chunk)` returns that chunk's events; `s.text` is what to show;
    `s.flush()` at the end; `s.close()` (or `using s = ...`).
@@ -118,11 +119,13 @@ packs) belongs to that instance.
 | `static load(source?) -> Promise<MorseDecoder>` | Loads and instantiates `morse.wasm`. `source`: URL or path (`string`, `URL`; relative to the page in a browser), `ArrayBuffer` or typed array of the bytes, a `Response`, or a compiled `WebAssembly.Module`. Default: `morse.wasm` next to `morse.js` (in Node read from disk for `file:` URLs). Rejects when the file cannot be fetched or is from an incompatible build. |
 | `version: string` | Library version, e.g. `"0.1.0"`. |
 | `defaultConfig() -> object` | The default [configuration](json.md#configuration). |
-| `decodePcm(samples, sampleRate, config?) -> DecodeResult` | Batch-decodes mono samples. `samples`: `Float32Array` (copied) or an array-like of numbers, at most 2^28 per call. `sampleRate`: whole Hz, 1000..384000. `config`: configuration object (flat or under `decoder`). Returns the [decode result](json.md#decode-result). Throws `MorseError` for invalid input. Synchronous: a long clip blocks the thread, so decode in a worker on a page. |
+| `decodePcm(samples, sampleRate, config?) -> DecodeResult` | Batch-decodes mono samples. `samples`: `Float32Array` (copied) or an array-like of numbers, at most 2^28 per call. `sampleRate`: whole Hz, 1000..384000. `config`: configuration object (flat or under `decoder`). Returns the [decode result](json.md#decode-result) of one carrier, the strongest keyed one; a `channels` setting other than `"all"` throws (use `decodeChannels`). Throws `MorseError` for invalid input. Synchronous: a long clip blocks the thread, so decode in a worker on a page. |
+| `decodeChannels(samples, sampleRate, config?) -> ChannelDecode[]` | Multi-channel batch decode: every carrier `config.channels` selects (`"all"` by default, `"strongest"`, `{top_n: {n, min_snr_db}}`), strongest first, as `[{id, freq_hz, snr_db, freq_range_hz, result}]` ([multi-channel result](json.md#multi-channel-result)); `[]` when none is found. Tone input only, no priors. |
 | `decodePcmWithPriors(samples, sampleRate, config?, priors?) -> DecodeResult` | Batch decode with [priors](json.md#priors) (`{wpm, carrier_hz, alphabet, packs, codes, polarity, front_end, weight}`). |
-| `stream(sampleRate, config?, priors?) -> MorseStream` | New streaming decoder. `config.pin_hz` (0 < f < sampleRate / 2) fixes the carrier. |
+| `stream(sampleRate, config?, priors?) -> MorseStream` | New streaming decoder. `config.pin_hz` (0 < f < sampleRate / 2) fixes the carrier. A stream follows one carrier: a `channels` setting other than `"all"` throws. |
 | `resume(sampleRate, snapshot, { config, elapsedS, halfLifeS }?) -> MorseStream` | New stream continuing a snapshot (object or JSON string). WebAssembly has no clock: unless `elapsedS` is given, the time since the snapshot comes from its `created_unix_ms` and `Date.now()`. `halfLifeS` (default 600 s) sets how fast the beliefs fade. A snapshot from a newer library throws `MorseError`. |
 | `loadPack(bytes) -> PackInfo` | Loads a language pack (`.mpk` bytes: `ArrayBuffer`, `Uint8Array` or any typed array). Returns `{id, name, lang, table}`; name the id in `packs`. Loading the same pack again is free. Packs stay loaded for the life of the instance. |
+| `loadedPacks() -> PackInfo[]` | Every pack loaded in this instance, the built-in `en` first. |
 | `dead: string \| null` | `null` while usable; after a WebAssembly trap, why it died. |
 | `raw`, `w` | The raw `md_*` exports, and the same wrapped so that a trap marks the instance dead (see below). |
 
@@ -179,8 +182,8 @@ written to an output buffer (`md_out_ptr(handle)` or `md_global_ptr()`).
 Main groups: stream handles (`md_new`, `md_new_cfg`, `md_new_pinned`,
 `md_new_priors`, `md_resume`, `md_push`, `md_poll`, `md_flush`,
 `md_text`, `md_snapshot`, `md_drop`), batch (`md_decode`,
-`md_decode_cfg`, `md_decode_priors`), packs (`md_load_pack`,
-`md_pack_load`, `md_set_packs`), a band scanner (`md_scan_new`,
+`md_decode_cfg`, `md_decode_priors`, `md_decode_channels`), packs
+(`md_load_pack`, `md_pack_load`, `md_set_packs`, `md_loaded_packs`), a band scanner (`md_scan_new`,
 `md_scan_push`, `md_scan_peaks`, `md_scan_drop`), and tools
 (`md_keying`, `md_redecode`, `md_video_find`). Errors: constructors
 return 0, length-returning calls return a negative length or a result

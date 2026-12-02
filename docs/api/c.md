@@ -32,7 +32,8 @@ Build details: [bindings/c/README.md](../../bindings/c/README.md).
    library is loaded at run time.
 2. Optional, once per process: `morse_pack_load_file("packs/ru.mpk")`.
 3. Batch: `morse_decode_pcm` / `morse_decode_file` returns JSON; free it
-   with `morse_string_free`.
+   with `morse_string_free`. Several stations in one recording:
+   `morse_decode_pcm_channels`.
 4. Stream: `morse_stream_new`, then for each chunk `morse_stream_push` +
    `morse_stream_poll` (free each returned string), then
    `morse_stream_flush`, then `morse_stream_free`.
@@ -213,16 +214,27 @@ char *morse_decode_pcm(const float *samples, size_t n, uint32_t sample_rate, con
 char *morse_decode_file(const char *path, const char *config_json);
 char *morse_decode_pcm_with_priors(const float *samples, size_t n, uint32_t sample_rate,
                                    const char *config_json, const char *priors_json);
+char *morse_decode_pcm_channels(const float *samples, size_t n, uint32_t sample_rate, const char *config_json);
 ```
 
 - `samples`, `n`: mono float samples. `sample_rate`: Hz, 1000..=384000.
 - `config_json`: configuration object or `NULL`
   ([json.md](json.md#configuration)); stream-only keys are ignored.
 - `path`: a WAV file (integer or float, any channel count, mixed to
-  mono), or a `.y4m` video (decoded through the video front end).
+  mono), or a `.y4m` video (decoded through the video front end). The
+  name `morse_decode_file` covers both.
+- The single-result calls read one carrier, the strongest keyed one; a
+  `"channels"` value other than the default `"all"` is an error that
+  points at `morse_decode_pcm_channels`.
 - `priors_json`: priors object or `NULL` ([json.md](json.md#priors)).
 - Returns the [decode result](json.md#decode-result) JSON (free it), or
   `NULL` on error. No signal is not an error: `"status":"no_signal"`.
+- `morse_decode_pcm_channels` decodes every carrier that `"channels"`
+  selects (`"all"` by default, `"strongest"`,
+  `{"top_n":{"n":N,"min_snr_db":dB}}`) and returns a JSON array, strongest
+  first, of `{"id","freq_hz","snr_db","freq_range_hz","result"}`
+  ([multi-channel result](json.md#multi-channel-result)); `[]` when no
+  carrier is found. Tone input only, no priors.
 - Blocking; the time grows with the clip length.
 
 ### Streaming
@@ -242,7 +254,7 @@ char        *morse_stream_snapshot(const MorseStream *s, int32_t include_text);
 
 | Function | Description |
 |---|---|
-| `morse_stream_new` | New decoder for mono audio at `sample_rate` Hz (1000..=384000). `config_json` may hold stream and decoder settings and `"pin_hz"` (0 < f < sample_rate / 2) to fix the carrier. `NULL` on error. Free with `morse_stream_free`. |
+| `morse_stream_new` | New decoder for mono audio at `sample_rate` Hz (1000..=384000). `config_json` may hold stream and decoder settings and `"pin_hz"` (0 < f < sample_rate / 2) to fix the carrier. A stream follows one carrier: a `"channels"` value other than `"all"` is an error. `NULL` on error. Free with `morse_stream_free`. |
 | `morse_stream_new_with_priors` | As `morse_stream_new`, starting from priors (`NULL`: none). |
 | `morse_stream_resume` | New decoder continuing a snapshot from `morse_stream_snapshot` (any supported version). Beliefs fade with the wall-clock time since the snapshot, half-life `half_life_s` seconds (<= 0: 600 s). A snapshot from a newer library is an error. |
 | `morse_stream_free` | Releases the decoder (a poisoned one too). `NULL` is ignored. Do not use `s` afterwards. |
@@ -272,6 +284,7 @@ from the wall clock and the snapshot's `created_unix_ms`), half-life
 ```c
 char *morse_pack_load(const uint8_t *bytes, size_t len);
 char *morse_pack_load_file(const char *path);
+char *morse_loaded_packs(void);
 ```
 
 Loads a language pack (`.mpk`, the repository's `packs/`; only `en` is
@@ -280,3 +293,5 @@ built in) into the process-wide registry. Returns
 an unreadable file or a full registry (1024 packs). The bytes are copied.
 Loading the same pack again is free. Then name the id in a configuration:
 `{"packs":["en","ru"]}`. Packs stay loaded until the process exits.
+`morse_loaded_packs` returns every loaded pack as a JSON array of the
+same objects, the built-in `en` first (free it).

@@ -6,6 +6,49 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Bindings
+
+- Multi-channel batch decode in every binding, on `decode_pcm_channels`:
+  C `morse_decode_pcm_channels`, WASM `md_decode_channels`, JS
+  `decodeChannels`, Python `decode_channels`, UniFFI `decode_pcm_channels`
+  (Swift/Kotlin `decodePcmChannels`), JVM `MorseRs.decodeChannels`. Result:
+  an array of `{id, freq_hz, snr_db, freq_range_hz, result}`, strongest
+  first (docs/api/json.md).
+- `channels` other than the default `"all"` is a configuration error in
+  the single-result calls (`decode_pcm`, `decode_file`, `_with_priors`)
+  and in stream constructors; it was accepted and ignored before. The
+  message names the multi-channel call. `"all"` keeps working.
+- UniFFI: every function and method that runs decoder code throws
+  (`push`, `flush`, `text`, `snapshot`, `sampleRate`, `loadedPacks`, ...);
+  a panic is `MorseError.Internal` instead of a `try!` crash in Swift.
+- UniFFI and JVM streams are poisoned after a caught panic, as in C and
+  Python: every later call fails with `Internal` / `INTERNAL`.
+- Typed `code` stream events: UniFFI `StreamEvent.code(token:)` with a
+  `TokenInfo` record, JVM `StreamEvent.Code` with `TokenInfo` and
+  `Kind.CODE` (they arrived as `Other` JSON).
+- `loadedPacks` for JS (`md.loadedPacks()`, WASM `md_loaded_packs`) and C
+  (`morse_loaded_packs`).
+- JVM `MorseRs.decodeFile` (WAV or `.y4m`); `decodeWav` stays as the same
+  call. Every binding's file decode documents that it reads `.y4m` video
+  too.
+- `codes` listed among the priors keys in the JVM `decodePcmWithPriors`
+  and UniFFI docs.
+
+### Decoder
+
+- `try_decode_pcm`, `StreamDecoder::try_new` and `StreamDecoder::try_pinned`
+  check the sample rate and the configuration and return
+  `DecodeError::Unsupported`. `decode_pcm`, `decode_pcm_with_priors` and
+  `decode_pcm_channels` give an empty `no_signal` result (reason in
+  `warnings`) or no channels for such input; `StreamDecoder::new` gives a
+  decoder that emits nothing. No panics or unbounded work on bad input.
+
+### Docs
+
+- Stream docs and the playground say when text becomes final: not before
+  the decoder trusts its lock (about 30 to 40 marks at a stable speed),
+  then one word later.
+
 ### Tools
 
 - `scripts/websdr-capture.mjs`: records clips from a public WebSDR from the

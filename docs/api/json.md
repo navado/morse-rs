@@ -1,14 +1,15 @@
 # JSON schemas (shared by every binding)
 
 The C, Python, WebAssembly, UniFFI (Swift, Kotlin) and JVM bindings all go
-through one Rust layer, `bindings/core` (crate `morse-bind`). It moves four
-kinds of JSON across the boundary:
+through one Rust layer, `bindings/core` (crate `morse-bind`). It moves
+these kinds of JSON across the boundary:
 
 | JSON | Direction | Where it is used |
 |---|---|---|
 | [Configuration](#configuration) | host to decoder | every decode call and stream constructor |
 | [Priors](#priors) | host to decoder | `*_with_priors` calls, stream constructors |
 | [Decode result](#decode-result) | decoder to host | batch decode |
+| [Multi-channel result](#multi-channel-result) | decoder to host | multi-channel batch decode |
 | [Stream events](#stream-events) | decoder to host | `push` / `poll` / `flush` of a stream |
 | [Session snapshot](#session-snapshot) | both ways | `snapshot` and `resume` |
 | [Pack info](#pack-info) | decoder to host | `load_pack`, `loaded_packs` |
@@ -88,6 +89,10 @@ the full default object:
   infinity included) is an error, never a hang or a huge allocation.
 - Batch decoding accepts the same object and ignores the stream-only keys
   and `pin_hz`.
+- `channels` applies to the multi-channel decode only. The single-result
+  calls (`decode_pcm`, `decode_file`, the `_with_priors` variants) and
+  stream constructors reject a value other than the default `"all"` with
+  a configuration error that names the multi-channel call.
 
 ### Stream settings
 
@@ -132,7 +137,7 @@ Top level or under `decoder`.
 | `soft_flips` | boolean | true | | Feed the soft detector's per-event evidence into the beam search, which may then read a weak short event as its opposite. |
 | `flip_base` | number, nats | -3 | -100 to 100 | Base cost of such a flip, added to the event's evidence against it. |
 | `non_morse_gate` | boolean | true | | Return no text for clean keying that is not Morse. |
-| `channels` | string or object | `"all"` | `"all"`, `"strongest"`, `{"top_n": {"n": N, "min_snr_db": dB}}` | Carriers that the Rust multi-channel decode (`decode_pcm_channels`, the CLI's `--channels`) decodes. The binding decode calls read one carrier and ignore this key. |
+| `channels` | string or object | `"all"` | `"all"`, `"strongest"`, `{"top_n": {"n": N, "min_snr_db": dB}}` | Multi-channel decode only (C `morse_decode_pcm_channels`, Python `decode_channels`, JS `decodeChannels`, Swift/Kotlin `decodePcmChannels`, JVM `MorseRs.decodeChannels`, Rust `decode_pcm_channels`, the CLI's `--channels`): which carriers to decode. Every carrier found, the strongest only, or up to `n` carriers at least `min_snr_db` over the floor. Single-result calls read the strongest keyed carrier and streams one carrier; both reject a value other than `"all"`. |
 | `packs` | array of strings | `[]` | at most 16 ids, each loaded | Language packs to read with. Empty: the built-in `en` (ITU Latin with an English + amateur-radio prior). With several, each stretch of words takes the best-scoring alphabet. See [packs](#language-packs). |
 | `switch_penalty` | number, nats | 3 | 0 to 100 | Cost of switching alphabet at a word gap (with several packs). |
 | `codes` | array of strings | `[]` | at most 12 ids | Code packs: complete tokens (Q codes, abbreviations, call signs, contest exchanges) score higher in the beam search and are listed in the result's `tokens` and as `code` events. See [code packs](#code-packs). |
@@ -249,6 +254,30 @@ Token (in `tokens` and in `code` events):
 | `kind` | string | `q-code`, `q-question`, `abbreviation`, `procedure`, `prosign`, `callsign`, `number`, `report`, `exchange`, `distress`, `z-code`, ... |
 | `meaning` | string | Meaning in English. |
 | `value` | string, optional | Normalised value: the digits of a cut number (`A4` gives `14`), the country of a call sign. |
+
+## Multi-channel result
+
+The multi-channel decode returns an array, strongest carrier first, with
+one object per carrier that `channels` selects; `[]` when none is found.
+Tone input only (no tap front end, no priors).
+
+```json
+[{"id": 0, "freq_hz": 700.0, "snr_db": 96.1, "freq_range_hz": [699.8, 700.1],
+  "result": {"text": "CQ CQ DE W1ABC", "raw": ["-.-.", "--.-", " ", "..."], "carrier_hz": 700.0, "wpm": 20.0, "snr_db": 96.1, "timing_misfit": 0.001, "status": "ok"}},
+ {"id": 1, "freq_hz": 1300.0, "snr_db": 90.2, "freq_range_hz": [1300.0, 1300.0],
+  "result": {"text": "TEST DE K9XYZ", "...": "..."}}]
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | Rank by strength, 0 = strongest. |
+| `freq_hz` | number, Hz | Where the long-term spectrum peaks. |
+| `snr_db` | number, dB | Peak over the spectral floor. |
+| `freq_range_hz` | `[lo, hi]`, Hz | Lowest and highest frequency of the drift track (both `freq_hz` for a steady carrier or with `track_drift` off). |
+| `result` | object | What the carrier says: a [decode result](#decode-result). |
+
+UniFFI and the JVM facade return typed records with `freqLoHz` /
+`freqHiHz` in place of `freq_range_hz`.
 
 ## Stream events
 
@@ -379,11 +408,12 @@ built-in `en` first):
 
 Errors are plain messages; each binding raises them its own way (C:
 `NULL` plus `morse_last_error`; Python: `MorseError`; JS: `MorseError`;
-UniFFI: `MorseError.Config` / `.Io`; JVM: `MorseException`). Typical
-messages:
+UniFFI: `MorseError.Config` / `.Io` / `.Internal`; JVM: `MorseException`).
+Typical messages:
 
 - `unknown config key `bema``, `unknown config key `decoder.nope``
 - `invalid config: `beam` = 0 is out of range (1..=1024)`
+- `invalid config: `channels` = "strongest" selects carriers for the multi-channel decode only (...)`
 - `sample rate 100 Hz is out of range (1000..=384000 Hz)`
 - `` `pin_hz` = 5000 Hz must be above 0 and below the Nyquist frequency (4000 Hz at 8000 Hz) ``
 - `unknown priors key `wmp``, `invalid priors: `wpm` = 1e30 is out of range (1..=300)`

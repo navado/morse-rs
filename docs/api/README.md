@@ -30,7 +30,10 @@ the result carries a warning and `low_confidence`).
 **Batch or stream.** A *batch* decode takes a whole recording and returns
 one result (`text`, `wpm`, `carrier_hz`, `snr_db`, `status`, ...). It is
 the most accurate mode: it sees the whole clip, uses a small neural
-detector and also handles key clicks. A *stream* decoder takes audio in
+detector and also handles key clicks. It reads one carrier, the strongest
+keyed one; the *multi-channel* batch decode (`decode_channels` and its
+equivalents) returns one result per carrier for a recording with several
+stations. A *stream* decoder takes audio in
 chunks of any size as it arrives and returns events. Work happens inside
 `push` on a fixed grid of stream time (50 ms by default), so results do not depend on
 chunk sizes or on when you poll.
@@ -50,10 +53,12 @@ Segment ids are unique and increase over the life of a stream. A host
 keeps the final text and a map `seg -> text` of provisional segments, and
 shows the final text followed by the provisional texts in id order; each
 binding's `text` call returns exactly that. Characters appear as `partial`
-within about 200 ms of their letter gap once the decoder has locked. They
-become final one word later, once the decoder has heard enough keying
-(about 40 marks) to trust its lock; `flush` makes everything final. When
-exactly: [json.md](json.md#host-contract-and-guarantees).
+within about 200 ms of their letter gap once the decoder has locked.
+Nothing becomes final until the decoder trusts its lock: a stable speed
+and, for the Morse check, about 30 to 40 marks of keying. After that a
+character is final one complete word after it was keyed; `flush` makes
+everything final. When exactly:
+[json.md](json.md#host-contract-and-guarantees).
 
 **Configuration.** A JSON object (a dict in Python, an object in JS, a
 JSON string elsewhere) merged over the defaults: flat (`{"beam": 16}`) or
@@ -80,8 +85,8 @@ for a batch decode.
 **Errors.** Invalid input (configuration, priors, snapshot, pack, sample
 rate) is reported as an error value or exception, never a crash. Panics
 inside the decoder are caught by the C, Python, UniFFI and JVM layers and
-reported as errors; a C or Python stream whose call panicked is unusable
-afterwards (free it and create a new one). In WebAssembly a panic traps
+reported as internal errors; a stream whose call panicked is unusable
+afterwards (every later call fails: free it and create a new one). In WebAssembly a panic traps
 and the instance must be reloaded. Details per binding on each page.
 
 **Threads.** One stream decoder must not be used from two threads at

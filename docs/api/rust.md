@@ -80,9 +80,10 @@ Order of calls:
 
 1. Optional, once per process: load language packs (`Pack::from_bytes`
    + `try_register_pack`), then put their ids in `DecoderConfig::packs`.
-2. Batch: `decode_pcm` / `decode_file` / `decode_pcm_with_priors`, any
-   number of times, from any thread.
-3. Stream: `StreamDecoder::new` (or `with_priors`, `resume`, `pinned`),
+2. Batch: `decode_pcm` (or `try_decode_pcm`) / `decode_file` /
+   `decode_pcm_with_priors`, any number of times, from any thread.
+3. Stream: `StreamDecoder::new` or `try_new` (or `with_priors`, `resume`,
+   `pinned`, `try_pinned`),
    then `push` + `poll` per chunk, `flush` at the end of input. Display
    with the host contract (below) or `text()`.
 4. Session: `snapshot()` at any time; serialise with `to_json` /
@@ -99,12 +100,22 @@ impl Pcm { pub fn duration_s(&self) -> f64 }
 ```
 
 Mono samples, nominally -1..1, at `sr` Hz. Supported rates:
-`MIN_SAMPLE_RATE` (1000) to `MAX_SAMPLE_RATE` (384000). The Rust API does
-not reject other rates by itself: call `check_sample_rate(sr)` (returns
-`Err(String)` outside the range) before decoding untrusted input, and
-`check_carrier(name, hz, sr)` for a carrier you pass in (0 < hz <
-sr / 2). NaN and infinite samples count as 0; single huge outliers are
-clipped.
+`MIN_SAMPLE_RATE` (1000) to `MAX_SAMPLE_RATE` (384000). The entry points
+check the rate and the configuration (`DecoderConfig::validate`,
+`StreamConfig::validate`) and never panic on them:
+
+- `try_decode_pcm` and `StreamDecoder::try_new` / `try_pinned` return
+  `Err(DecodeError::Unsupported(msg))`;
+- `decode_pcm` and `decode_pcm_with_priors` return an empty
+  `Status::NoSignal` result with the reason in `warnings`;
+  `decode_pcm_channels` returns no channels;
+- `StreamDecoder::new` (and `pinned`, `with_priors`, `resume`) builds a
+  decoder that only counts the samples it is given and never emits an
+  event; its text stays empty.
+
+`check_sample_rate(sr)` and `check_carrier(name, hz, sr)` (0 < hz <
+sr / 2) do the same checks by hand. NaN and infinite samples count as 0;
+single huge outliers are clipped.
 
 ### `read_wav(path: &Path) -> Result<Pcm, DecodeError>`
 
@@ -116,8 +127,8 @@ rate outside 1000..=384000 Hz is `DecodeError::Unsupported`.
 ### `DecodeError`
 
 `Io(std::io::Error)` (missing file, permissions), `Wav(hound::Error)`
-(not a WAV file, corrupt), `Unsupported(String)` (sample rate, video
-format, frame size).
+(not a WAV file, corrupt), `Unsupported(String)` (sample rate, a setting
+out of range, video format, frame size).
 
 ## Batch decoding
 
@@ -126,14 +137,22 @@ format, frame size).
 Decodes a whole recording. Classifies the medium first: a tone goes
 through the carrier search and the tone pipeline, broadband key clicks
 (a straight key or keyboard recorded by a microphone) through the tap
-front end. Never fails: no signal is `Status::NoSignal`. Pure function,
-safe to call from several threads at once. Cost grows roughly linearly
-with the clip length.
+front end. Never fails: no signal is `Status::NoSignal`, and a sample
+rate or setting out of range gives an empty `NoSignal` result with the
+reason in `warnings`. Pure function, safe to call from several threads at
+once. Cost grows roughly linearly with the clip length.
+
+### `try_decode_pcm(pcm: &Pcm, cfg: &DecoderConfig) -> Result<DecodeResult, DecodeError>`
+
+`decode_pcm` that checks its input first: `Err(DecodeError::Unsupported)`
+for a sample rate outside 1000..=384000 Hz or a `cfg` that fails
+`validate`.
 
 ### `decode_file(path: &Path, cfg: &DecoderConfig) -> Result<DecodeResult, DecodeError>`
 
 `read_wav` + `decode_pcm`; a file whose extension is `.y4m` is decoded as
-video (see [Video](#video)) and its `DecodeResult` returned.
+video (see [Video](#video)) and its `DecodeResult` returned. The name
+covers both, here and in every binding.
 
 ### `decode_pcm_with_priors(pcm, cfg, priors: &Priors) -> DecodeResult`
 
@@ -178,8 +197,9 @@ let cfg = DecoderConfig { codes: ActiveCodes::from_ids(&["ham"])?, ..Default::de
 ```
 
 `validate(&self) -> Result<(), String>` checks every numeric field against
-its range (the bindings call it on every configuration; call it yourself
-on untrusted values). `lattice_config()` gives the beam-search settings.
+its range. The decode entry points call it (see
+[Input and validation](#input-and-validation)); call it yourself to get
+the message before decoding. `lattice_config()` gives the beam-search settings.
 
 ## Streaming
 
@@ -187,8 +207,10 @@ on untrusted values). `lattice_config()` gives the beam-search settings.
 
 | Method | Description |
 |---|---|
-| `new(sr: u32, cfg: StreamConfig) -> Self` | Decoder for mono audio at `sr` Hz. Searches for the carrier, locks after `min_acquire_s`. |
+| `new(sr: u32, cfg: StreamConfig) -> Self` | Decoder for mono audio at `sr` Hz. Searches for the carrier, locks after `min_acquire_s`. A rate or setting out of range gives a decoder that emits nothing. |
+| `try_new(sr, cfg) -> Result<Self, DecodeError>` | `new` that returns `Err(DecodeError::Unsupported)` for a rate outside 1000..=384000 Hz or a `cfg` that fails `StreamConfig::validate`. |
 | `pinned(sr, cfg, freq_hz: f32) -> Self` | Fixed to one carrier (no search); for a band view with one decoder per station. `freq_hz` must be 0 < f < sr / 2. |
+| `try_pinned(sr, cfg, freq_hz) -> Result<Self, DecodeError>` | `pinned` with the checks of `try_new`, and `freq_hz` checked too. |
 | `with_priors(sr, cfg, priors: &Priors) -> Self` | Starts from priors: a carrier prior with weight >= 0.5 locks at once, a speed prior joins the timing fit, alphabet priors set the packs when `cfg` has none (packs not loaded are skipped). Empty priors: as `new`. |
 | `pinned_with_priors(sr, cfg, freq_hz, priors) -> Self` | Both; the pinned carrier wins over a carrier prior. |
 | `resume(sr, cfg, state: &SessionState) -> Self` | Continue a session: the snapshot's beliefs weakened by the wall-clock time since it was taken (half-life `DEFAULT_HALF_LIFE_S` = 600 s). Stream time and text start afresh. |
@@ -203,9 +225,9 @@ on untrusted values). `lattice_config()` gives the beam-search settings.
 | `sample_rate(&self) -> u32` | Hz. |
 | `stats(&self) -> StreamStats` | Buffer sizes: `raw_len`, `baseband_len` (samples), `shown` (provisional segments). |
 
-The constructors do not validate: pass a rate in 1000..=384000 Hz and call
-`cfg.validate()` on untrusted settings (an `analysis_hop_s` of 1e-12 would
-analyse on every sample). `StreamDecoder` is `Send`; its methods take
+The constructors check the rate and `cfg` (see
+[Input and validation](#input-and-validation)); use `try_new` /
+`try_pinned` to get the error. `StreamDecoder` is `Send`; its methods take
 `&mut self`, so one thread at a time. Memory is bounded by `history_s` (30 s of baseband plus
 10 s of raw audio).
 
@@ -317,7 +339,10 @@ min_snr_db }`), each through its own narrow filter and, with
 `MIN_CHANNEL_SPACING_HZ` (40 Hz) apart. `ChannelResult { channel:
 Channel { id, freq_hz, snr_db, freq_range_hz }, result: DecodeResult }`,
 strongest first. `find_channels(pcm, mode, min_peak_db)` lists the
-carriers without decoding.
+carriers without decoding. The bindings expose this call as
+`decode_channels` / `decodeChannels` / `decodePcmChannels` /
+`morse_decode_pcm_channels` ([multi-channel result](json.md#multi-channel-result));
+their single-result calls reject a `channels` value other than `All`.
 
 ## Key clicks (taps)
 

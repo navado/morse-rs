@@ -31,17 +31,22 @@ cargo run --release -p morse-uniffi --features cli --bin uniffi-bindgen -- \
 
 Use the `mobile` profile (`--profile mobile`) for smaller libraries. Not
 `lite`: that profile aborts on panic (it is meant for WebAssembly), so a
-decoder bug would kill the app instead of raising an error.
+decoder bug would kill the app instead of raising an error. With
+unwinding, a panic is thrown as `MorseError.Internal` and the stream that
+hit it is poisoned (create a new one).
 
 ## Swift
 
 ```swift
 let r = try decodePcm(samples: pcm, sampleRate: 16000, configJson: nil)
 let d = try StreamDecoder(sampleRate: 48000, configJson: "{\"beam\":16}")
-let snap = d.snapshot(textContext: false)          // store, then later:
+let snap = try d.snapshot(textContext: false)      // store, then later:
 let d2 = try StreamDecoder.resume(sampleRate: 48000, configJson: nil, snapshotJson: snap, halfLifeS: nil)
-for e in d.push(samples: chunk) {
+for e in try d.push(samples: chunk) {                // every call that runs the decoder throws
     if case let .final(_, text, _) = e { label.text! += text }
+}
+for ch in try decodePcmChannels(samples: pcm, sampleRate: 16000, configJson: nil) {
+    print(ch.freqHz, ch.result.text)                 // every station in the recording
 }
 ```
 

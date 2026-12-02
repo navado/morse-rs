@@ -56,8 +56,10 @@ The library crates do not depend on clap, cpal or ffmpeg. Those belong to
 
 `StreamDecoder` keeps a bounded 30 s baseband history and re-analyses it
 every 50 ms of audio. Re-reading is tail-only, from a cached envelope.
-Characters are emitted as `partial`. A character becomes `final` one word
-later, and only when the top beam hypotheses agree. Alphabet changes are
+Characters are emitted as `partial`. Nothing becomes `final` until the
+decoder trusts its lock: a stable speed and a "this is Morse" verdict,
+about 30 to 40 marks of keying. After that a character becomes `final`
+one word later, and only when the top beam hypotheses agree. Alphabet changes are
 sent as `revise` with a segment id. A long silence or a carrier change
 resets the timing model, so a new operator is learned fresh; a new over at
 another speed after a pause is re-timed once it has 8 marks, after the text

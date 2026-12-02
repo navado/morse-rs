@@ -31,10 +31,14 @@ interface version; check they match when loading the library at run time.
 ```c
 #include "morse.h"
 
-/* batch */
+/* batch: a WAV or .y4m file */
 char *json = morse_decode_file("clip.wav", "{\"beam\":16}");
 if (!json) fprintf(stderr, "%s\n", morse_last_error());
 else { puts(json); morse_string_free(json); }
+
+/* every station in the recording: [{"freq_hz", "snr_db", "result", ...}] */
+char *chans = morse_decode_pcm_channels(samples, n, 8000, NULL);
+if (chans) { puts(chans); morse_string_free(chans); }
 
 /* streaming */
 MorseStream *s = morse_stream_new(48000, NULL);          /* NULL: defaults */

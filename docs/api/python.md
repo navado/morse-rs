@@ -25,7 +25,8 @@ Build and test details: [bindings/python/README.md](../../bindings/python/README
 ## Typical call sequence
 
 1. Optional, once per process: `morse_rs.load_pack("packs/ru.mpk")`.
-2. Batch: `decode_file(path)` or `decode_pcm(samples, sr)`.
+2. Batch: `decode_file(path)` or `decode_pcm(samples, sr)`; several
+   stations in one recording: `decode_channels(samples, sr)`.
 3. Stream: `d = StreamDecoder(sr)`, then `d.push(chunk)` for each chunk
    (returns that chunk's events), `d.flush()` at the end; `d.text` is what
    to show.
@@ -139,6 +140,9 @@ flat decoder keys (`beam=16`, `lm_weight=0.5`, `packs=["en","ru"]`,
 `codes=["ham"]`), stream keys (`history_s=10`), `decoder={...}`, and
 `pin_hz=700` for a stream. They are serialised to JSON; NaN or infinity
 raise `MorseError`. `default_config()` returns every key with its default.
+`channels=` applies to `decode_channels` only; `decode_pcm`, `decode_file`
+and `StreamDecoder` raise `MorseError` for any value other than the
+default `"all"`.
 
 ## Functions
 
@@ -152,14 +156,30 @@ Batch-decodes mono samples at `sr` Hz.
 - `dtype`: `"f32"` or `"i16"` for raw bytes.
 - Returns the [decode result](json.md#decode-result): `text`, `raw`,
   `carrier_hz`, `wpm`, `snr_db`, `timing_misfit`, `status`, plus
-  `segments`, `tokens`, `warnings` when not empty.
+  `segments`, `tokens`, `warnings` when not empty. One carrier, the
+  strongest keyed one.
 - Raises `MorseError` for invalid arguments, configuration or priors.
 - Releases the GIL while decoding.
+
+### `decode_channels(samples, sr, *, dtype=None, **config) -> list[dict]`
+
+Multi-channel batch decode: every carrier that `channels` selects
+(`"all"` by default, `"strongest"`, `{"top_n": {"n": 3, "min_snr_db": 6}}`),
+each decoded on its own. Returns a list, strongest first, of `{"id",
+"freq_hz", "snr_db", "freq_range_hz", "result"}`
+([multi-channel result](json.md#multi-channel-result)), where `result` is
+as from `decode_pcm`; `[]` when no carrier is found. Tone input only, no
+priors. Releases the GIL.
+
+```python
+for ch in morse_rs.decode_channels(samples, 8000, channels={"top_n": {"n": 3, "min_snr_db": 6}}):
+    print(f'{ch["freq_hz"]:.0f} Hz: {ch["result"]["text"]}')
+```
 
 ### `decode_file(path, **config) -> dict`
 
 Batch-decodes a WAV file (integer or float, any channel count, mixed to
-mono) or a `.y4m` video. `path`: `str` or `os.PathLike`. Same result as
+mono) or a `.y4m` video (the name covers both). `path`: `str` or `os.PathLike`. Same result as
 `decode_pcm`. Raises `OSError` when the file cannot be read and
 `MorseError` when it is not a supported file or the configuration is
 invalid. Releases the GIL.
@@ -199,7 +219,7 @@ not `None`. A plain dict works as well. Keys and ranges:
 
 | Member | Description |
 |---|---|
-| `StreamDecoder(sr, priors=None, **config)` | New decoder for mono audio at `sr` Hz. `priors`: start from priors. `pin_hz=` fixes the carrier. |
+| `StreamDecoder(sr, priors=None, **config)` | New decoder for mono audio at `sr` Hz. `priors`: start from priors. `pin_hz=` fixes the carrier. A stream follows one carrier: `channels=` other than `"all"` raises `MorseError`. |
 | `StreamDecoder.resume(sr, snapshot, half_life_s=None, **config)` (classmethod) | New decoder continuing a snapshot (dict, JSON `str` or `bytes`). Beliefs fade with the time since it was taken, half-life `half_life_s` seconds (`None`: 600). The sample rate comes first; passing the snapshot first raises `TypeError`. A snapshot from a newer library raises `MorseError`. |
 | `push(samples, *, dtype=None) -> list[dict]` | Feeds samples (any chunk size) and returns the [events](json.md#stream-events) produced since the last call: `partial`, `revise`, `final`, `meta`, `code`. Releases the GIL while decoding. |
 | `flush() -> list[dict]` | End of input: everything becomes final; returns the remaining events. The model resets; stream time continues and the decoder can be fed again. |

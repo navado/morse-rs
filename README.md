@@ -18,7 +18,7 @@ the camera is a synthetic canvas). More in [docs/web.md](docs/web.md).*
 | Area | What it does |
 |---|---|
 | Tone audio (M2–M4) | Finds the carrier, mixes it to baseband and detects marks with a hysteresis or soft (probabilistic) detector. A per-clip duration model and a beam search with a character prior read the elements. It handles fading, nearby interference, drift, impulse noise and hand-keyed jitter. |
-| Multi-channel (M4) | Decodes every station in the passband, only the strongest, or the top N (`decode_pcm_channels`). Each channel has its own drift tracking. Stations 125 Hz apart decode cleanly. |
+| Multi-channel (M4) | Decodes every station in the passband, only the strongest, or the top N (`decode_pcm_channels`; in the bindings `decode_channels`, `decodeChannels`, `decodePcmChannels`, `morse_decode_pcm_channels`). Each channel has its own drift tracking. Stations 125 Hz apart decode cleanly. |
 | Streaming (M3, M4) | Push PCM in chunks of any size and get `partial` / `revise` / `final` / `meta` events. A letter shows within about 10 ms of its letter gap closing (target 200 ms). One core of an Apple M-series laptop decodes minute-long clips at about 150–300× real time, fading included, and 20 s clips at 70–140× (CPU time, `examples/stream_speed`; the lower ends are with the machine heavily loaded by other work). |
 | Keyboard taps (M5) | Decodes Morse keyed as key clicks, such as a laptop keyboard recorded by a microphone. A classifier routes each clip to the tone or the tap front end. |
 | Video and light (M6) | Y4M input, or mp4/mov/mkv through `ffmpeg`. Finds the blinking light by its keying pattern, follows it, and corrects auto-exposure. Both polarities work. The picture and the soundtrack are decoded separately and the better result wins. |
@@ -258,7 +258,7 @@ el.textContent = s.text;
 ```java
 import rs.morse.*;
 
-DecodeResult r = MorseRs.decodeWav("clip.wav");
+DecodeResult r = MorseRs.decodeFile("clip.wav");
 System.out.println(r.getText() + " " + r.getWpm());
 
 try (MorseStream s = new MorseStream(48000)) {

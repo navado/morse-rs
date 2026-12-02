@@ -27,6 +27,8 @@ print(r["text"], r["wpm"], r["status"])          # 'PARIS CQ', 20.1, 'ok'
 
 r = morse_rs.decode_pcm(samples, 8000, beam=16)  # float or int16 numpy array, list
 r = morse_rs.decode_pcm(raw, 8000, dtype="i16")  # raw bytes need dtype ("f32" or "i16")
+for ch in morse_rs.decode_channels(samples, 8000):  # every station: freq_hz, snr_db, result
+    print(ch["freq_hz"], ch["result"]["text"])
 
 d = morse_rs.StreamDecoder(48000)
 for chunk in chunks:

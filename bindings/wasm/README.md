@@ -31,6 +31,7 @@ const md = await MorseDecoder.load();                 // ./morse.wasm next to mo
 
 const r = md.decodePcm(float32Samples, 8000, { beam: 16 });
 console.log(r.text, r.wpm);
+for (const ch of md.decodeChannels(float32Samples, 8000)) console.log(ch.freq_hz, ch.result.text);  // every station
 
 const s = md.stream(48000);                           // { pin_hz: 700 } fixes the carrier
 for (const ev of s.push(chunk)) { /* partial / revise / final / meta / code */ }
@@ -39,6 +40,7 @@ s.flush();
 s.close();
 
 md.loadPack(await (await fetch("packs/ru.mpk")).arrayBuffer());  // {id: "ru", ...}
+md.loadedPacks();                                     // [{id: "en", ...}, {id: "ru", ...}]
 md.decodePcm(x, 8000, { packs: ["en", "ru"] });
 ```
 

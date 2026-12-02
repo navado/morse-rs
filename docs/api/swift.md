@@ -35,11 +35,12 @@ Build details: [bindings/uniffi/README.md](../../bindings/uniffi/README.md).
 ## Typical call sequence
 
 1. Optional, once per process: `try loadPack(bytes: data)`.
-2. Batch: `try decodePcm(samples:sampleRate:configJson:)`.
+2. Batch: `try decodePcm(samples:sampleRate:configJson:)`; several
+   stations in one recording: `try decodePcmChannels(...)`.
 3. Stream: `let d = try StreamDecoder(sampleRate:configJson:)`; for each
-   chunk `d.push(samples:)` returns that chunk's events; `d.flush()` at
-   the end; `d.text()` is what to show.
-4. Session: `d.snapshot(textContext:)` (JSON string), store it, later
+   chunk `try d.push(samples:)` returns that chunk's events; `try
+   d.flush()` at the end; `try d.text()` is what to show.
+4. Session: `try d.snapshot(textContext:)` (JSON string), store it, later
    `try StreamDecoder.resume(sampleRate:configJson:snapshotJson:halfLifeS:)`,
    or `try priorsFromSnapshot(...)` for `decodePcmWithPriors`.
 
@@ -71,28 +72,29 @@ func apply(_ events: [StreamEvent]) {
         case let .revise(seg, text, _): provisional[seg] = text.isEmpty ? nil : text
         case let .final(seg, text, _): provisional[seg] = nil; finalText += text
         case let .meta(status, carrierHz, wpm, _): print("meta \(status) \(wpm ?? 0) WPM \(carrierHz ?? 0) Hz")
-        case .other: break  // e.g. "code" events, as JSON
+        case let .code(token): print("code \(token.text): \(token.meaning)")  // with "codes"
+        case .other: break  // event kinds added later, as JSON
         }
     }
 }
 let step = Int(sr) / 50
 for i in stride(from: 0, to: samples.count, by: step) {
-    apply(d.push(samples: Array(samples[i..<min(i + step, samples.count)])))
+    apply(try d.push(samples: Array(samples[i..<min(i + step, samples.count)])))
 }
-apply(d.flush())
-print("stream: \(finalText) | text: \(d.text())")
+apply(try d.flush())
+print("stream: \(finalText) | text: \(try d.text())")
 
 // 3. session
-let snap = d.snapshot(textContext: false)
+let snap = try d.snapshot(textContext: false)
 let d2 = try StreamDecoder.resume(sampleRate: sr, configJson: nil, snapshotJson: snap, halfLifeS: nil)
-_ = d2.push(samples: samples)
-_ = d2.flush()
-print("resumed: \(d2.text())")
+_ = try d2.push(samples: samples)
+_ = try d2.flush()
+print("resumed: \(try d2.text())")
 let priors = try priorsFromSnapshot(snapshotJson: snap, elapsedS: nil, halfLifeS: nil)
 print("with priors: \(try decodePcmWithPriors(samples: samples, sampleRate: sr, configJson: nil, priorsJson: priors).text)")
 
 let pack = try loadPack(bytes: try Data(contentsOf: URL(fileURLWithPath: args[3])))
-print("pack \(pack.id) \(pack.table), loaded: \(loadedPacks().map { $0.id })")
+print("pack \(pack.id) \(pack.table), loaded: \(try loadedPacks().map { $0.id })")
 
 do {
     _ = try StreamDecoder(sampleRate: sr, configJson: "{\"bema\":8}")
@@ -125,25 +127,30 @@ format's `sampleRate`), and call `push` off the main thread.
 |---|---|
 | `version() -> String` | Library version, e.g. `"0.1.0"`. |
 | `defaultConfigJson() -> String` | The default [configuration](json.md#configuration). |
-| `decodePcm(samples: [Float], sampleRate: UInt32, configJson: String?) throws -> DecodeResult` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000). |
+| `decodePcm(samples: [Float], sampleRate: UInt32, configJson: String?) throws -> DecodeResult` | Batch-decodes mono samples (nominally -1..1) at `sampleRate` Hz (1000..384000): one carrier, the strongest keyed one. A `channels` setting other than `"all"` throws `Config` (use `decodePcmChannels`). |
+| `decodePcmChannels(samples: [Float], sampleRate: UInt32, configJson: String?) throws -> [ChannelDecode]` | Multi-channel batch decode: every carrier `channels` selects (`"all"` by default, `"strongest"`, `{"top_n":{"n":N,"min_snr_db":dB}}`), strongest first; `[]` when none is found. Tone input only, no priors. |
 | `decodePcmWithPriors(samples: [Float], sampleRate: UInt32, configJson: String?, priorsJson: String?) throws -> DecodeResult` | Batch decode with [priors](json.md#priors). |
-| `decodeFile(path: String, configJson: String?) throws -> DecodeResult` | Batch-decodes a WAV file (or a `.y4m` video) read by the library. |
+| `decodeFile(path: String, configJson: String?) throws -> DecodeResult` | Batch-decodes a file read by the library: WAV audio, or a `.y4m` video through the video front end. |
 | `priorsFromSnapshot(snapshotJson: String, elapsedS: Double?, halfLifeS: Double?) throws -> String` | Priors (JSON) a snapshot gives `elapsedS` seconds after it was taken (`nil`: by the wall clock), half-life `halfLifeS` (`nil`: 600 s). |
 | `loadPack(bytes: Data) throws -> PackInfo` | Loads a language pack (`.mpk`); name its id in `packs`. Loading the same pack again is free; packs stay loaded for the life of the process. |
-| `loadedPacks() -> [PackInfo]` | Every loaded pack, the built-in `en` first. |
+| `loadedPacks() throws -> [PackInfo]` | Every loaded pack, the built-in `en` first. |
+
+Every function except `version()` and `defaultConfigJson()` throws.
 
 ## `class StreamDecoder`
 
 | Swift | Description |
 |---|---|
-| `init(sampleRate: UInt32, configJson: String?) throws` | New decoder. `configJson` may include `pin_hz` to fix the carrier. |
+| `init(sampleRate: UInt32, configJson: String?) throws` | New decoder. `configJson` may include `pin_hz` to fix the carrier. A stream follows one carrier: a `channels` setting other than `"all"` throws `Config`. |
 | `static func withPriors(sampleRate: UInt32, configJson: String?, priorsJson: String?) throws -> StreamDecoder` | Starts from priors. |
 | `static func resume(sampleRate: UInt32, configJson: String?, snapshotJson: String, halfLifeS: Double?) throws -> StreamDecoder` | Continues a snapshot; beliefs fade with the time since it was taken (half-life `halfLifeS`, `nil`: 600 s). A snapshot from a newer library throws. |
-| `push(samples: [Float]) -> [StreamEvent]` | Feeds samples (any chunk size); returns the events since the last call. |
-| `flush() -> [StreamEvent]` | End of input: everything becomes final; the remaining events. Stream time continues. |
-| `text() -> String` | Final text followed by the provisional segments. |
-| `snapshot(textContext: Bool) -> String` | [Snapshot](json.md#session-snapshot) JSON; `false` leaves the decoded characters out. |
-| `sampleRate() -> UInt32` | Hz. |
+| `push(samples: [Float]) throws -> [StreamEvent]` | Feeds samples (any chunk size); returns the events since the last call. |
+| `flush() throws -> [StreamEvent]` | End of input: everything becomes final; the remaining events. Stream time continues. |
+| `text() throws -> String` | Final text followed by the provisional segments. |
+| `snapshot(textContext: Bool) throws -> String` | [Snapshot](json.md#session-snapshot) JSON; `false` leaves the decoded characters out. |
+| `sampleRate() throws -> UInt32` | Hz. |
+
+The methods throw only `MorseError.Internal` (see [Errors](#errors)).
 
 The object is freed when its last reference goes away. It is thread-safe
 (calls lock a mutex and run one at a time); feed it from one audio thread
@@ -159,9 +166,15 @@ so that stream time is meaningful.
 - `enum StreamEvent`: `.partial(seg: UInt64, text: String, raw: String,
   startS: Double, endS: Double)`, `.revise(seg:text:raw:)`,
   `.final(seg:text:raw:)`, `.meta(status: String, carrierHz: Float?, wpm:
-  Float?, snrDb: Float?)`, and `.other(json: String)` for other kinds,
-  such as `code` events (code packs). Host contract as in
+  Float?, snrDb: Float?)`, `.code(token: TokenInfo)` (a final word
+  recognised by the code packs, with `codes`), and `.other(json: String)`
+  for event kinds added later. Host contract as in
   [json.md](json.md#host-contract-and-guarantees).
+- `struct TokenInfo`: `text`, `startS`, `endS`, `pack`, `kind`,
+  `meaning`, `value: String?` ([token](json.md#decode-result)).
+- `struct ChannelDecode`: `id: UInt32` (0 = strongest), `freqHz`,
+  `snrDb`, `freqLoHz`, `freqHiHz` (the drift track's range), `result:
+  DecodeResult` ([multi-channel result](json.md#multi-channel-result)).
 - `struct PackInfo`: `id`, `name`, `lang`, `table`.
 
 ## Errors
@@ -170,15 +183,11 @@ so that stream time is meaningful.
   pack, or a sample rate outside 1000..384000 Hz.
 - `MorseError.Io(msg:)`: `decodeFile` could not read the file, or it is
   not a supported file.
-- A panic inside the decoder is caught on the Rust side. In a `throws`
-  function (`decodePcm`, `decodePcmWithPriors`, `decodeFile`,
-  `priorsFromSnapshot`, `loadPack`, the `StreamDecoder` constructors) it
-  is thrown as `UniffiInternalError.rustPanic(message)`. The generated
-  Swift calls the non-throwing functions (`push`, `flush`, `text`,
-  `snapshot`, `sampleRate`, `loadedPacks`, `version`,
-  `defaultConfigJson`) with `try!`, so a panic there stops the app with a
-  Swift runtime error. A stream whose call panicked keeps answering (its
-  lock is recovered) but its state may be inconsistent: create a new one.
+- `MorseError.Internal(msg:)`: a panic inside the decoder, caught on
+  the Rust side (`internal error (panic): ...`); it never aborts the app.
+  A stream whose call panicked is poisoned: every later call on it throws
+  `Internal` ("stream is unusable after an internal error (panic); create
+  a new one").
 
 ## Kotlin on Android
 
@@ -191,11 +200,12 @@ Android AAR (`net.java.dev.jna:jna:<version>@aar`) and put
 | Kotlin | Notes |
 |---|---|
 | `decodePcm(samples: List<Float>, sampleRate: UInt, configJson: String?): DecodeResult` | Sample rates are `UInt` (`8000u`). |
+| `decodePcmChannels(samples, sampleRate, configJson): List<ChannelDecode>` | As in Swift. |
 | `decodePcmWithPriors(samples, sampleRate, configJson, priorsJson)`, `decodeFile(path, configJson)`, `priorsFromSnapshot(snapshotJson, elapsedS, halfLifeS)`, `loadPack(bytes: ByteArray)`, `loadedPacks()`, `version()`, `defaultConfigJson()` | As in Swift. |
 | `StreamDecoder(sampleRate: UInt, configJson: String?)`, `StreamDecoder.withPriors(...)`, `StreamDecoder.resume(...)` | Constructors. The object is `AutoCloseable`: `use { }` or `close()` frees it at once. |
 | `push(samples: List<Float>): List<StreamEvent>`, `flush()`, `text()`, `snapshot(textContext)`, `sampleRate()` | As in Swift. |
-| `sealed class StreamEvent`: `Partial(seg: ULong, text, raw, startS, endS)`, `Revise`, `Final`, `Meta`, `Other(json)` | |
-| `MorseException.Config(msg)`, `MorseException.Io(msg)` | Thrown for invalid input. A panic is thrown as `InternalException` from any function (Kotlin has no checked exceptions, so `push` and the other non-throwing functions throw it too). |
+| `sealed class StreamEvent`: `Partial(seg: ULong, text, raw, startS, endS)`, `Revise`, `Final`, `Meta`, `Code(token: TokenInfo)`, `Other(json)` | |
+| `MorseException.Config(msg)`, `MorseException.Io(msg)`, `MorseException.Internal(msg)` | `Config` and `Io` for invalid input; `Internal` for a caught panic (the stream is then poisoned, as in Swift). The functions are annotated `@Throws(MorseException::class)`. |
 
 ```kotlin
 import uniffi.morse_uniffi.*
