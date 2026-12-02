@@ -6,6 +6,8 @@ its speed, and returns the text with timings. It runs as a library, a
 command line tool, a WebAssembly module for the browser, and Python, C,
 Swift, Kotlin and Java bindings. Everything runs offline.
 
+**Coding agents:** read [AGENTS.md](AGENTS.md) first; it lists the docs to read for integrating morse-rs (per language) and for changing its implementation.
+
 ![The light-link camera page decoding a blinking phone torch](docs/media/light-camera.gif)
 
 *The camera page decoding a blinking lamp in the browser (headless capture:
