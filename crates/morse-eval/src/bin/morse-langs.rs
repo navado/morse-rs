@@ -18,7 +18,7 @@ use clap::Parser;
 use morse_decoder::{decode_american, decode_pcm, find_pack, pack, ActivePacks, DecodeResult, DecoderConfig, Pack};
 use morse_eval::{cer, lang_cases, load_packs, pick_words, split_corpus, usable_words, LangCase, HELDOUT_EN, LANG_SEED, LANG_SNRS, LANG_WPMS};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 #[derive(Parser)]
 struct Args {
@@ -135,7 +135,7 @@ fn main() -> Result<()> {
             let mut r = StdRng::seed_from_u64(LANG_SEED ^ 0xda7a ^ l.len() as u64);
             let texts: Vec<String> = (0..12)
                 .map(|_| {
-                    let n = r.gen_range(8..=12);
+                    let n = r.random_range(8..=12);
                     pick_words(&words, &mut r, n)
                 })
                 .collect();
@@ -160,28 +160,28 @@ fn main() -> Result<()> {
                 if has("ru") {
                     let held = corpus("ru")?;
                     let w = usable_words(packs.iter().find(|p| p.id == "ru").expect("ru"), split_corpus(&held).1);
-                    let (n1, n2) = (rng.gen_range(3..=6), rng.gen_range(3..=6));
+                    let (n1, n2) = (rng.random_range(3..=6), rng.random_range(3..=6));
                     let parts = vec![
                         ("ru".into(), pick_words(&w, &mut rng, n1)),
-                        ("en".into(), format!("DE {}", calls[rng.gen_range(0..calls.len())])),
+                        ("en".into(), format!("DE {}", calls[rng.random_range(0..calls.len())])),
                         ("ru".into(), pick_words(&w, &mut rng, n2)),
                     ];
-                    mixed.push(LangCase { lang: "mix-ru".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.gen(), american: false });
+                    mixed.push(LangCase { lang: "mix-ru".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.random(), american: false });
                 }
                 if has("ja") {
                     let held = corpus("ja")?;
                     let w = usable_words(packs.iter().find(|p| p.id == "ja").expect("ja"), split_corpus(&held).1);
-                    let n = rng.gen_range(4..=8);
-                    let call = calls[rng.gen_range(0..calls.len())];
+                    let n = rng.random_range(4..=8);
+                    let call = calls[rng.random_range(0..calls.len())];
                     let parts =
                         vec![("en".into(), format!("CQ DE {call}")), ("ja".into(), format!("<DO> {} <SN>", pick_words(&w, &mut rng, n))), ("en".into(), format!("{call} K"))];
-                    mixed.push(LangCase { lang: "mix-ja".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.gen(), american: false });
+                    mixed.push(LangCase { lang: "mix-ja".into(), snr_db, jitter: 0.0, wpm, parts, seed: rng.random(), american: false });
                 }
                 // American Morse, English held-out text
                 let ew: Vec<String> = HELDOUT_EN.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_string()).filter(|w| !w.is_empty()).collect();
-                let n = rng.gen_range(6..=10);
+                let n = rng.random_range(6..=10);
                 let jitter = [0.0, 0.1][mixed.len() % 2];
-                mixed.push(LangCase { lang: "american".into(), snr_db, jitter, wpm, parts: vec![("en".into(), pick_words(&ew, &mut rng, n))], seed: rng.gen(), american: true });
+                mixed.push(LangCase { lang: "american".into(), snr_db, jitter, wpm, parts: vec![("en".into(), pick_words(&ew, &mut rng, n))], seed: rng.random(), american: true });
             }
         }
     }

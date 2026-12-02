@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use morse_core::{american_code, american_timeline, encode, encode_with, itu_code, timeline, CodeTable, EncodeOpts, KeySpan, TimingParams};
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::{frames_per_dit, render_audio, render_frames, render_taps, write_wav, write_y4m, ChannelParams, SynthError, TapParams, ToneParams, VideoParams};
@@ -176,10 +176,10 @@ fn corpus_words(corpus: &str, table: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-fn pick_text(words: &[String], range: (usize, usize), rng: &mut impl Rng) -> String {
+fn pick_text(words: &[String], range: (usize, usize), rng: &mut impl RngExt) -> String {
     let (lo, hi) = (range.0.max(1), range.1.max(range.0.max(1)));
-    let n = rng.gen_range(lo..=hi).min(words.len());
-    let start = rng.gen_range(0..=words.len() - n);
+    let n = rng.random_range(lo..=hi).min(words.len());
+    let start = rng.random_range(0..=words.len() - n);
     words[start..start + n].join(" ")
 }
 
@@ -221,7 +221,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
             for &snr in &m.snr_db {
                 for &jit in &m.jitter {
                     if let Some(tp) = &m.taps {
-                        let seed: u64 = rng.gen();
+                        let seed: u64 = rng.random();
                         out.push(taps_case(m, tp, wpm, snr, jit, r, seed, pick_text(&words, m.words_per_case, &mut rng)));
                     }
                     if !m.audio {
@@ -231,7 +231,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                     let base_id = format!("a-w{}-s{}-j{}", fmt_num(wpm), snr.map(fmt_num).unwrap_or("clean".into()), fmt_num(jit));
                     let tags = vec!["kind=audio".into(), format!("wpm={wpm}"), format!("snr={snr_tag}"), format!("jitter={jit}")];
                     if m.conditions.is_empty() {
-                        let seed: u64 = rng.gen();
+                        let seed: u64 = rng.random();
                         out.push(CaseSpec {
                             table: None,
                             id: format!("{base_id}-r{r}"),
@@ -247,7 +247,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                         });
                     }
                     for c in &m.conditions {
-                        let seed: u64 = rng.gen();
+                        let seed: u64 = rng.random();
                         let mut tags = tags.clone();
                         tags.push(format!("cond={}", c.name));
                         out.push(CaseSpec {
@@ -268,7 +268,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
             }
             for &fps in &m.video_fps {
                 for c in &m.video_conditions {
-                    let seed: u64 = rng.gen();
+                    let seed: u64 = rng.random();
                     let v = c.apply(&m.video)?;
                     out.push(CaseSpec {
                         table: None,
@@ -287,7 +287,7 @@ pub fn expand_matrix(m: &Matrix, corpus: &str) -> Result<Vec<CaseSpec>, SynthErr
                 if !m.video_conditions.is_empty() {
                     continue;
                 }
-                let seed: u64 = rng.gen();
+                let seed: u64 = rng.random();
                 out.push(CaseSpec {
                     table: None,
                     id: format!("v-w{}-f{}-r{r}", fmt_num(wpm), fmt_num(fps)),

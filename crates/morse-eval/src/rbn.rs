@@ -135,7 +135,7 @@ pub fn unreadable_call_tokens(text: &str) -> Vec<String> {
 /// that are themselves spotted that day. `trials` substitutions per call,
 /// deterministic for a given `seed`.
 pub fn chance_match_rate(calls: &[String], day: &std::collections::HashSet<&str>, trials: usize, seed: u64) -> f64 {
-    use rand::{Rng, SeedableRng};
+    use rand::{RngExt, SeedableRng};
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
     let (mut hit, mut tot) = (0usize, 0usize);
     for c in calls {
@@ -145,10 +145,10 @@ pub fn chance_match_rate(calls: &[String], day: &std::collections::HashSet<&str>
         }
         for _ in 0..trials {
             let mut b = c.clone().into_bytes();
-            let i = pos[rng.gen_range(0..pos.len())];
+            let i = pos[rng.random_range(0..pos.len())];
             let old = b[i];
             // a different character of the same kind
-            b[i] = if old.is_ascii_digit() { b'0' + (old - b'0' + rng.gen_range(1..10)) % 10 } else { b'A' + (old - b'A' + rng.gen_range(1..26)) % 26 };
+            b[i] = if old.is_ascii_digit() { b'0' + (old - b'0' + rng.random_range(1..10)) % 10 } else { b'A' + (old - b'A' + rng.random_range(1..26)) % 26 };
             tot += 1;
             hit += day.contains(std::str::from_utf8(&b).expect("ascii")) as usize;
         }

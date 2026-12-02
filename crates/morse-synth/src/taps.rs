@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 
 use morse_core::KeySpan;
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_distr::{Distribution, Normal};
 use serde::{Deserialize, Serialize};
 
@@ -60,12 +60,12 @@ struct Colour {
 fn colour(rng: &mut StdRng, p: &TapParams, sr: u32) -> Colour {
     let (lo, hi) = (300f64.ln(), (0.42 * sr as f64).ln());
     let (d0, d1) = (p.decay_ms.0.min(p.decay_ms.1) as f64 * 1e-3, p.decay_ms.0.max(p.decay_ms.1) as f64 * 1e-3);
-    let n = rng.gen_range(2..=4);
+    let n = rng.random_range(2..=4);
     Colour {
-        modes: (0..n).map(|_| (rng.gen_range(lo..hi).exp(), rng.gen_range(d0..=d1), rng.gen_range(0.3..1.0))).collect(),
-        burst_decay_s: rng.gen_range(0.2e-3..0.8e-3),
-        burst_gain: rng.gen_range(0.3..1.0),
-        burst_lp: rng.gen_range(0.0..0.7),
+        modes: (0..n).map(|_| (rng.random_range(lo..hi).exp(), rng.random_range(d0..=d1), rng.random_range(0.3..1.0))).collect(),
+        burst_decay_s: rng.random_range(0.2e-3..0.8e-3),
+        burst_gain: rng.random_range(0.3..1.0),
+        burst_lp: rng.random_range(0.0..0.7),
     }
 }
 
@@ -74,7 +74,7 @@ fn click(c: &Colour, var: f64, sr: u32, rng: &mut StdRng) -> Vec<f32> {
     let srf = sr as f64;
     let nrm = Normal::new(0.0, var.max(0.0)).expect("finite");
     let vary = |x: f64, rng: &mut StdRng| x * (1.0 + nrm.sample(rng)).clamp(0.5, 1.5);
-    let modes: Vec<(f64, f64, f64, f64)> = c.modes.iter().map(|&(f, d, g)| (vary(f, rng).min(0.45 * srf), vary(d, rng), vary(g, rng), rng.gen_range(0.0..2.0 * PI))).collect();
+    let modes: Vec<(f64, f64, f64, f64)> = c.modes.iter().map(|&(f, d, g)| (vary(f, rng).min(0.45 * srf), vary(d, rng), vary(g, rng), rng.random_range(0.0..2.0 * PI))).collect();
     let bd = vary(c.burst_decay_s, rng);
     let bg = vary(c.burst_gain, rng);
     let longest = modes.iter().map(|m| m.1).fold(bd, f64::max);
@@ -84,7 +84,7 @@ fn click(c: &Colour, var: f64, sr: u32, rng: &mut StdRng) -> Vec<f32> {
         .map(|i| {
             let t = i as f64 / srf;
             let mut v: f64 = modes.iter().map(|&(f, d, g, ph)| g * (-t / d).exp() * (2.0 * PI * f * t + ph).sin()).sum();
-            lp = c.burst_lp * lp + (1.0 - c.burst_lp) * rng.gen_range(-1.0..1.0);
+            lp = c.burst_lp * lp + (1.0 - c.burst_lp) * rng.random_range(-1.0..1.0);
             v += bg * (-t / bd).exp() * lp;
             v as f32
         })
@@ -143,13 +143,13 @@ pub fn render_taps(spans: &[KeySpan], p: &TapParams, ch: &ChannelParams, sr: u32
     for (t, is_press) in tap_events(spans) {
         let at = ((lead + t) * srf).round() as usize;
         let (c, g) = if is_press { (&press, p.amplitude) } else { (&release, p.amplitude * rel_gain) };
-        let level = g * 10f32.powf(rng.gen_range(-1.0..1.0) * p.event_var * 6.0 / 20.0);
+        let level = g * 10f32.powf(rng.random_range(-1.0..1.0) * p.event_var * 6.0 / 20.0);
         let w = click(c, p.event_var as f64, sr, &mut rng);
         add_at(&mut x, at, &w, level);
-        if rng.gen::<f32>() < p.bounce_prob {
-            let d = (rng.gen_range(1e-3..4e-3) * srf) as usize;
+        if rng.random::<f32>() < p.bounce_prob {
+            let d = (rng.random_range(1e-3..4e-3) * srf) as usize;
             let w2 = click(c, p.event_var as f64, sr, &mut rng);
-            add_at(&mut x, at + d, &w2, level * rng.gen_range(0.2..0.5));
+            add_at(&mut x, at + d, &w2, level * rng.random_range(0.2..0.5));
         }
         if rt > 0.0 {
             // diffuse tail: low-passed noise decaying 60 dB over rt60, with
@@ -162,7 +162,7 @@ pub fn render_taps(spans: &[KeySpan], p: &TapParams, ch: &ChannelParams, sr: u32
             let mut lp = 0.0f64;
             let start = at + (1e-3 * srf) as usize;
             for (i, v) in x.iter_mut().skip(start).take(len).enumerate() {
-                lp = 0.6 * lp + 0.4 * rng.gen_range(-1.0..1.0);
+                lp = 0.6 * lp + 0.4 * rng.random_range(-1.0..1.0);
                 *v += (a0 * (-k * i as f64).exp() * lp * 2.0) as f32;
             }
         }

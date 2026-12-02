@@ -19,7 +19,7 @@ use morse_core::{encode, timeline, EncodeOpts, KeySpan, TimingParams};
 use morse_decoder::Pcm;
 use morse_synth::{apply_fist, render_audio, Agc, ChannelParams, Fist, FlatFading, ToneParams};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 /// English sentences for the held-out set (written for it; not from any corpus).
 pub const HELDOUT_EN: &str = "Grandmother kept her violin in a wooden box under the kitchen window. \
@@ -217,10 +217,10 @@ pub fn realistic_cases(seed: u64, texts: TextSet) -> Vec<HeldoutCase> {
             let cell = (ci * HELDOUT_KINDS.len() + ki) as u64 + 1;
             let mut rng = StdRng::seed_from_u64(seed ^ texts.salt() ^ 0x0ea1_1571_c000_0000 ^ cell.wrapping_mul(0x9e37_79b9_7f4a_7c15));
             for wpm in REALISTIC_WPMS {
-                let n = rng.gen_range(8..=12);
+                let n = rng.random_range(8..=12);
                 let text = pick_text(kind, texts, &mut rng, n);
                 let (snr_db, jitter) = realistic_snr_jitter(cond);
-                out.push(HeldoutCase { cond, kind, snr_db, jitter, wpm, text, seed: rng.gen() });
+                out.push(HeldoutCase { cond, kind, snr_db, jitter, wpm, text, seed: rng.random() });
             }
         }
     }
@@ -238,10 +238,10 @@ fn words(corpus: &str) -> Vec<String> {
 fn pick_text(kind: &str, texts: TextSet, rng: &mut StdRng, n: usize) -> String {
     if kind == "rand" {
         let ch = |k: u8| if k < 26 { (b'A' + k) as char } else { (b'0' + k - 26) as char };
-        return (0..n).map(|_| (0..5).map(|_| ch(rng.gen_range(0..36u8))).collect::<String>()).collect::<Vec<_>>().join(" ");
+        return (0..n).map(|_| (0..5).map(|_| ch(rng.random_range(0..36u8))).collect::<String>()).collect::<Vec<_>>().join(" ");
     }
     let w = words(texts.corpus(kind));
-    let s = rng.gen_range(0..w.len());
+    let s = rng.random_range(0..w.len());
     (0..n).map(|i| w[(s + i) % w.len()].clone()).collect::<Vec<_>>().join(" ")
 }
 
@@ -265,9 +265,9 @@ pub fn heldout_cases_with(seed: u64, texts: TextSet) -> Vec<HeldoutCase> {
                 let mut rng = StdRng::seed_from_u64(seed ^ texts.salt() ^ (out.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
                 for wpm in HELDOUT_WPMS {
                     for _ in 0..HELDOUT_REPEATS {
-                        let n = rng.gen_range(8..=12);
+                        let n = rng.random_range(8..=12);
                         let text = pick_text(kind, texts, &mut rng, n);
-                        out.push(HeldoutCase { cond: "", kind, snr_db, jitter, wpm, text, seed: rng.gen() });
+                        out.push(HeldoutCase { cond: "", kind, snr_db, jitter, wpm, text, seed: rng.random() });
                     }
                 }
             }
@@ -313,8 +313,8 @@ fn rescale(x: &mut [f32], sd: f64) {
 }
 
 fn gauss(rng: &mut StdRng) -> f32 {
-    let u1: f32 = rng.gen::<f32>().max(1e-9);
-    let u2: f32 = rng.gen();
+    let u1: f32 = rng.random::<f32>().max(1e-9);
+    let u2: f32 = rng.random();
     (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos()
 }
 
@@ -345,7 +345,7 @@ pub fn noise_pcm(kind: &str, seed: u64, secs: f64) -> Pcm {
             for (i, v) in x.iter_mut().enumerate() {
                 if left == 0 {
                     on = !on;
-                    left = (-(rng.gen::<f32>().max(1e-6)).ln() * 0.06 * sr as f32) as usize + 80;
+                    left = (-(rng.random::<f32>().max(1e-6)).ln() * 0.06 * sr as f32) as usize + 80;
                 }
                 left -= 1;
                 if on {
@@ -358,7 +358,7 @@ pub fn noise_pcm(kind: &str, seed: u64, secs: f64) -> Pcm {
             let mut on = false;
             for (i, v) in x.iter_mut().enumerate() {
                 if i % bit == 0 {
-                    on = rng.gen();
+                    on = rng.random();
                 }
                 if on {
                     *v += a * tone(i);

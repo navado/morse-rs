@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
 use morse_core::{encode, timeline, EncodeOpts, TimingParams};
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use rand_distr::{Distribution, Normal};
 use serde::{Deserialize, Serialize};
 
@@ -89,7 +89,7 @@ fn flat_gain(f: &FlatFading, n: usize, sr: u32, seed: u64) -> Vec<(f32, f32)> {
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed ^ 0xfade_5eed);
     let sd = (f.doppler_hz as f64 / 2.0).max(1e-6);
     let dop = Normal::new(0.0, sd).expect("finite spread");
-    let ph: Vec<(f64, f64)> = (0..PHASORS).map(|_| (2.0 * PI * dop.sample(&mut rng), rng.gen::<f64>() * 2.0 * PI)).collect();
+    let ph: Vec<(f64, f64)> = (0..PHASORS).map(|_| (2.0 * PI * dop.sample(&mut rng), rng.random::<f64>() * 2.0 * PI)).collect();
     let (los, sc) = match f.k_db {
         Some(k) => {
             let k = 10f64.powf(k as f64 / 10.0);
@@ -97,7 +97,7 @@ fn flat_gain(f: &FlatFading, n: usize, sr: u32, seed: u64) -> Vec<(f32, f32)> {
         }
         None => (0.0, 1.0),
     };
-    let los_ph = rng.gen::<f64>() * 2.0 * PI;
+    let los_ph = rng.random::<f64>() * 2.0 * PI;
     let norm = sc / (PHASORS as f64).sqrt();
     (0..n)
         .map(|i| {
@@ -165,7 +165,7 @@ pub(crate) fn apply_channel(x: &mut [f32], quad: &[f32], tone: &ToneParams, ch: 
         return Err(SynthError::InvalidParam("fading_depth must be 0..=1, fading_hz >= 0".into()));
     }
     if ch.fading_depth > 0.0 {
-        let ph = rng.gen::<f64>() * 2.0 * PI;
+        let ph = rng.random::<f64>() * 2.0 * PI;
         for (i, v) in x.iter_mut().enumerate() {
             let s = (2.0 * PI * ch.fading_hz as f64 * i as f64 / srf + ph).sin();
             *v *= (1.0 - ch.fading_depth as f64 * (0.5 + 0.5 * s)) as f32;
@@ -191,11 +191,11 @@ pub(crate) fn apply_channel(x: &mut [f32], quad: &[f32], tone: &ToneParams, ch: 
         let decay = (-1.0 / (0.002 * srf)).exp();
         let mut level = 0.0f64;
         for v in x.iter_mut() {
-            if rng.gen::<f64>() < p {
-                level = rng.gen_range(0.3..1.0);
+            if rng.random::<f64>() < p {
+                level = rng.random_range(0.3..1.0);
             }
             if level > 1e-4 {
-                *v += (level * rng.gen_range(-1.0..1.0)) as f32;
+                *v += (level * rng.random_range(-1.0..1.0)) as f32;
                 level *= decay;
             }
         }

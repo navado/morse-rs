@@ -64,6 +64,7 @@ backends of the optional `capture` feature are included).
 | cast | 0.3.0 | MIT OR Apache-2.0 | dev/test |
 | cc | 1.12.0 | MIT OR Apache-2.0 | dev/test |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | runtime |
+| chacha20 | 0.10.2 | MIT OR Apache-2.0 | runtime |
 | ciborium | 0.2.2 | Apache-2.0 | runtime |
 | ciborium-io | 0.2.2 | Apache-2.0 | runtime |
 | ciborium-ll | 0.2.2 | Apache-2.0 | runtime |
@@ -76,6 +77,7 @@ backends of the optional `capture` feature are included).
 | combine | 4.6.9 | MIT | runtime |
 | coreaudio-rs | 0.14.2 | MIT/Apache-2.0 | runtime |
 | cpal | 0.18.2 | Apache-2.0 | runtime |
+| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | runtime |
 | criterion | 0.8.2 | Apache-2.0 OR MIT | dev/test |
 | criterion-plot | 0.8.2 | Apache-2.0 OR MIT | dev/test |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | dev/test |
@@ -147,7 +149,6 @@ backends of the optional `capture` feature are included).
 | plotters-backend | 0.3.7 | MIT | dev/test |
 | plotters-svg | 0.3.7 | MIT | dev/test |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | runtime |
-| ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | runtime |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | runtime |
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | runtime |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | runtime |
@@ -158,10 +159,9 @@ backends of the optional `capture` feature are included).
 | pyo3-macros-backend | 0.30.1 | MIT OR Apache-2.0 | runtime |
 | quote | 1.0.47 | MIT OR Apache-2.0 | runtime |
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | runtime |
-| rand | 0.8.8 | MIT OR Apache-2.0 | runtime |
-| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | runtime |
-| rand_core | 0.6.4 | MIT OR Apache-2.0 | runtime |
-| rand_distr | 0.4.3 | MIT OR Apache-2.0 | runtime |
+| rand | 0.10.4 | MIT OR Apache-2.0 | runtime |
+| rand_core | 0.10.1 | MIT OR Apache-2.0 | runtime |
+| rand_distr | 0.6.0 | MIT OR Apache-2.0 | runtime |
 | rayon | 1.12.0 | MIT OR Apache-2.0 | dev/test |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 | dev/test |
 | regex | 1.13.2 | MIT OR Apache-2.0 | dev/test |

@@ -7,7 +7,7 @@ use morse_core::{american_timeline, encode_with, timeline, CodeTable, TableKind,
 use morse_decoder::{Pack, Pcm};
 use morse_synth::{render_audio, ChannelParams, ToneParams};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 /// A pack to build: id, language tag, table id, display name.
 #[derive(Debug, Clone, Copy)]
@@ -151,7 +151,7 @@ pub const LANG_SEED: u64 = 20_261_207;
 
 /// `n` consecutive words from a random place of the held-out words.
 pub fn pick_words(words: &[String], rng: &mut StdRng, n: usize) -> String {
-    let s = rng.gen_range(0..words.len().max(1));
+    let s = rng.random_range(0..words.len().max(1));
     (0..n).map(|i| words[(s + i) % words.len()].clone()).collect::<Vec<_>>().join(" ")
 }
 
@@ -198,9 +198,9 @@ pub fn lang_cases(lang: &str, words: &[String], repeats: usize) -> Vec<LangCase>
         for jitter in [0.0, 0.1] {
             for wpm in LANG_WPMS {
                 for _ in 0..repeats {
-                    let n = rng.gen_range(8..=12);
+                    let n = rng.random_range(8..=12);
                     let text = pick_words(words, &mut rng, n);
-                    out.push(LangCase { lang: lang.into(), snr_db, jitter, wpm, parts: vec![(lang.into(), text)], seed: rng.gen(), american: false });
+                    out.push(LangCase { lang: lang.into(), snr_db, jitter, wpm, parts: vec![(lang.into(), text)], seed: rng.random(), american: false });
                 }
             }
         }

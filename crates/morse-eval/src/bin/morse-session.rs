@@ -20,7 +20,7 @@ use morse_decoder::{Pcm, Priors, SessionState, StreamConfig, StreamDecoder, Stre
 use morse_eval::{cer, ham_corpus, normalize};
 use morse_synth::{render_audio, ChannelParams, QrmTone, ToneParams};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 const SR: u32 = 8000;
 const LEAD_S: f64 = 0.5;
@@ -44,7 +44,8 @@ struct Station {
     jitter: f32,
 }
 
-/// Words of ham traffic that key within `max_s` at `st`'s speed.
+/// Words of ham traffic that key within `max_s` at `st`'s speed. A first
+/// word that alone is too long is skipped, so the text is never empty.
 fn message(words: &[&str], start: usize, st: &Station, max_s: f64) -> String {
     let mut text = String::new();
     for w in words.iter().cycle().skip(start) {
@@ -52,6 +53,9 @@ fn message(words: &[&str], start: usize, st: &Station, max_s: f64) -> String {
         let t = TimingParams { wpm: st.wpm, jitter: 0.0, ..Default::default() };
         let spans = timeline(&encode(&cand, EncodeOpts::default()).unwrap(), &t).unwrap();
         if spans.last().map_or(0.0, |s| s.start_s + s.dur_s) > max_s {
+            if text.is_empty() {
+                continue;
+            }
             break;
         }
         text = cand;
@@ -165,21 +169,21 @@ fn main() -> Result<()> {
     let mut batch: Vec<[Vec<[f64; 3]>; 2]> = vec![[vec![], vec![]]; SNRS.len()];
     for (si, &snr) in SNRS.iter().enumerate() {
         for _ in 0..a.cases {
-            let st = Station { wpm: rng.gen_range(16.0..30.0f32).round(), freq: rng.gen_range(550.0..900.0f32).round(), jitter: 0.1 };
+            let st = Station { wpm: rng.random_range(16.0..30.0f32).round(), freq: rng.random_range(550.0..900.0f32).round(), jitter: 0.1 };
             // an earlier session with the same station: another message, 20 s
-            let before = message(&words, rng.gen_range(0..words.len()), &st, 18.0);
-            let pcm0 = render(&before, &st, snr, rng.gen(), 20.0, vec![]);
+            let before = message(&words, rng.random_range(0..words.len()), &st, 18.0);
+            let pcm0 = render(&before, &st, snr, rng.random(), 20.0, vec![]);
             let mut d0 = StreamDecoder::new(SR, cfg);
             d0.push(&pcm0.samples);
             d0.flush();
             let snap = d0.snapshot();
             let snap = SessionState::from_json(&snap.to_json()).expect("round trip");
             // this session: a 10 s window
-            let text = message(&words, rng.gen_range(0..words.len()), &st, WINDOW_S - LEAD_S - 1.5);
-            let seed: u64 = rng.gen();
+            let text = message(&words, rng.random_range(0..words.len()), &st, WINDOW_S - LEAD_S - 1.5);
+            let seed: u64 = rng.random();
             let pcm = render(&text, &st, snr, seed, WINDOW_S, vec![]);
             // the same with a 3 dB stronger station 250 Hz away
-            let other = message(&words, rng.gen_range(0..words.len()), &Station { wpm: 25.0, ..st }, WINDOW_S);
+            let other = message(&words, rng.random_range(0..words.len()), &Station { wpm: 25.0, ..st }, WINDOW_S);
             let qrm = vec![QrmTone { freq_hz: st.freq + 250.0, rel_db: 3.0, wpm: 25.0, text: other }];
             let pcm_qrm = render(&text, &st, snr, seed, WINDOW_S, qrm);
             let manual = Priors { wpm: Some(st.wpm), carrier_hz: Some(st.freq), ..Default::default() };

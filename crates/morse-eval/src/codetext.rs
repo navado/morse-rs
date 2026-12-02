@@ -9,7 +9,7 @@
 
 use morse_decoder::{code_pack, find_code_pack, ActiveCodes, CodeSet};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 use crate::heldout::{HeldoutCase, HELDOUT_HAM};
 
@@ -63,16 +63,16 @@ fn prefixes() -> Vec<String> {
 /// A call sign: a prefix from the table, a digit unless the prefix ends
 /// in one, then 1-3 letters; sometimes /P or /QRP.
 pub fn table_call(r: &mut StdRng, pfx: &[String]) -> String {
-    let p = &pfx[r.gen_range(0..pfx.len())];
+    let p = &pfx[r.random_range(0..pfx.len())];
     let mut s = p.clone();
     if !p.ends_with(|c: char| c.is_ascii_digit()) {
-        s.push(char::from(b'0' + r.gen_range(0..10)));
+        s.push(char::from(b'0' + r.random_range(0..10)));
     }
-    let n = [1, 2, 2, 3, 3][r.gen_range(0..5)];
+    let n = [1, 2, 2, 3, 3][r.random_range(0..5)];
     for _ in 0..n {
-        s.push(char::from(b'A' + r.gen_range(0..26)));
+        s.push(char::from(b'A' + r.random_range(0..26)));
     }
-    match r.gen_range(0..25) {
+    match r.random_range(0..25) {
         0 => s.push_str("/P"),
         1 => s.push_str("/QRP"),
         _ => {}
@@ -81,13 +81,13 @@ pub fn table_call(r: &mut StdRng, pfx: &[String]) -> String {
 }
 
 fn cut(n: &str, r: &mut StdRng) -> String {
-    if r.gen_bool(0.4) {
+    if r.random_bool(0.4) {
         n.chars()
             .map(|c| match c {
                 '0' => 'T',
                 '1' => 'A',
                 '9' => 'N',
-                '5' if r.gen_bool(0.3) => 'E',
+                '5' if r.random_bool(0.3) => 'E',
                 c => c,
             })
             .collect()
@@ -105,29 +105,36 @@ const STATES: &[&str] = &["MA", "NY", "PA", "OH", "TX", "CA", "FL", "GA", "IL", 
 /// One contest exchange snippet (run station working one caller).
 pub fn contest_snippet(r: &mut StdRng, pfx: &[String]) -> String {
     let (run, them) = (table_call(r, pfx), table_call(r, pfx));
-    let rst = if r.gen_bool(0.85) { "5NN".to_string() } else { "599".to_string() };
-    let exch = match r.gen_range(0..5) {
-        0 => cut(&format!("{:02}", r.gen_range(1..=40)), r),
-        1 => cut(&format!("{:03}", r.gen_range(1..=1500)), r),
+    let rst = if r.random_bool(0.85) { "5NN".to_string() } else { "599".to_string() };
+    let exch = match r.random_range(0..5) {
+        0 => cut(&format!("{:02}", r.random_range(1..=40)), r),
+        1 => cut(&format!("{:03}", r.random_range(1..=1500)), r),
         2 => {
-            if r.gen_bool(0.6) {
-                STATES[r.gen_range(0..STATES.len())].to_string()
+            if r.random_bool(0.6) {
+                STATES[r.random_range(0..STATES.len())].to_string()
             } else {
-                ["KW", "100", "1TT", "500", "5TT"][r.gen_range(0..5)].to_string()
+                ["KW", "100", "1TT", "500", "5TT"][r.random_range(0..5)].to_string()
             }
         }
-        3 => return format!("CQ FD {run} {them} {}{} {} TU {run} FD", r.gen_range(1..=6), ["A", "B", "D", "E"][r.gen_range(0..4)], SECTIONS[r.gen_range(0..SECTIONS.len())]),
+        3 => {
+            return format!(
+                "CQ FD {run} {them} {}{} {} TU {run} FD",
+                r.random_range(1..=6),
+                ["A", "B", "D", "E"][r.random_range(0..4)],
+                SECTIONS[r.random_range(0..SECTIONS.len())]
+            )
+        }
         _ => {
             return format!(
                 "{them} {} {} {run} {:02} {} TU {run} SS",
-                r.gen_range(1..=999),
-                ["A", "B", "U", "M", "Q", "S"][r.gen_range(0..6)],
-                r.gen_range(50..=99),
-                SECTIONS[r.gen_range(0..SECTIONS.len())]
+                r.random_range(1..=999),
+                ["A", "B", "U", "M", "Q", "S"][r.random_range(0..6)],
+                r.random_range(50..=99),
+                SECTIONS[r.random_range(0..SECTIONS.len())]
             )
         }
     };
-    match r.gen_range(0..4) {
+    match r.random_range(0..4) {
         0 => format!("CQ TEST {run} {run} TEST {them} {them} {rst} {exch} TU {run}"),
         1 => format!("{them} {rst} {exch} R TU {rst} {exch} TU {run} TEST"),
         2 => format!("TEST {run} {them} {rst} {exch} AGN? {rst} {exch} TU QRZ?"),
@@ -151,13 +158,13 @@ pub fn code_cases(seed: u64, repeats: usize) -> Vec<HeldoutCase> {
                 for wpm in CODES_WPMS {
                     for _ in 0..repeats {
                         let text = if kind == "ham" {
-                            let n = rng.gen_range(8..=12);
-                            let s = rng.gen_range(0..hw.len());
+                            let n = rng.random_range(8..=12);
+                            let s = rng.random_range(0..hw.len());
                             (0..n).map(|i| hw[(s + i) % hw.len()].clone()).collect::<Vec<_>>().join(" ")
                         } else {
                             contest_snippet(&mut rng, &pfx)
                         };
-                        out.push(HeldoutCase { cond: "", kind, snr_db, jitter, wpm, text, seed: rng.gen() });
+                        out.push(HeldoutCase { cond: "", kind, snr_db, jitter, wpm, text, seed: rng.random() });
                     }
                 }
             }

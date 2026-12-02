@@ -21,7 +21,7 @@ use morse_decoder::neural::{features, Net, NN_CH, NN_DIL, NN_FRAME, NN_IN, NN_K0
 use morse_decoder::{baseband_tracked, Pcm};
 use morse_synth::{render_audio, ChannelParams, QrmTone, ToneParams};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 const TRAIN_SEED: u64 = 0x4d31_3200_0000;
 const VALID_SEED: u64 = 0x4d31_32ff_0000;
@@ -54,7 +54,7 @@ struct Clip {
 
 fn random_text(rng: &mut StdRng, words: usize) -> String {
     const CH: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZEEEETTTAAOOINNS0123456789/?.=";
-    (0..words.max(1)).map(|_| (0..rng.gen_range(1..=7)).map(|_| CH[rng.gen_range(0..CH.len())] as char).collect::<String>()).collect::<Vec<_>>().join(" ")
+    (0..words.max(1)).map(|_| (0..rng.random_range(1..=7)).map(|_| CH[rng.random_range(0..CH.len())] as char).collect::<String>()).collect::<Vec<_>>().join(" ")
 }
 
 fn spans(text: &str, t: &TimingParams) -> Vec<KeySpan> {
@@ -63,30 +63,30 @@ fn spans(text: &str, t: &TimingParams) -> Vec<KeySpan> {
 
 fn make_clip(seed: u64) -> Clip {
     let mut rng = StdRng::seed_from_u64(seed);
-    let wpm: f32 = rng.gen_range(10.0..45.0);
-    let secs: f32 = rng.gen_range(8.0..20.0);
+    let wpm: f32 = rng.random_range(10.0..45.0);
+    let secs: f32 = rng.random_range(8.0..20.0);
     let text = random_text(&mut rng, (wpm * secs / 60.0).round() as usize);
-    let timing = TimingParams { wpm, jitter: rng.gen_range(0.0..0.3), seed: rng.gen(), ..Default::default() };
+    let timing = TimingParams { wpm, jitter: rng.random_range(0.0..0.3), seed: rng.random(), ..Default::default() };
     let sp = spans(&text, &timing);
-    let freq: f32 = rng.gen_range(450.0..950.0);
-    let tone = ToneParams { freq_hz: freq, drift_hz_per_s: if rng.gen_bool(0.1) { rng.gen_range(-1.5..1.5) } else { 0.0 }, ..Default::default() };
-    let mut ch = ChannelParams { snr_db: if rng.gen_bool(0.05) { None } else { Some(rng.gen_range(-3.0..20.0)) }, seed: rng.gen(), ..Default::default() };
-    if rng.gen_bool(0.35) {
-        ch.fading_depth = rng.gen_range(0.3..0.9);
-        ch.fading_hz = rng.gen_range(0.1..0.6);
+    let freq: f32 = rng.random_range(450.0..950.0);
+    let tone = ToneParams { freq_hz: freq, drift_hz_per_s: if rng.random_bool(0.1) { rng.random_range(-1.5..1.5) } else { 0.0 }, ..Default::default() };
+    let mut ch = ChannelParams { snr_db: if rng.random_bool(0.05) { None } else { Some(rng.random_range(-3.0..20.0)) }, seed: rng.random(), ..Default::default() };
+    if rng.random_bool(0.35) {
+        ch.fading_depth = rng.random_range(0.3..0.9);
+        ch.fading_hz = rng.random_range(0.1..0.6);
     }
-    if rng.gen_bool(0.3) {
-        for _ in 0..rng.gen_range(1..=3) {
-            let off: f32 = rng.gen_range(80.0..300.0) * if rng.gen() { 1.0 } else { -1.0 };
-            ch.qrm.push(QrmTone { freq_hz: freq + off, rel_db: rng.gen_range(-12.0..0.0), wpm: rng.gen_range(12.0..35.0), text: random_text(&mut rng, 30) });
+    if rng.random_bool(0.3) {
+        for _ in 0..rng.random_range(1..=3) {
+            let off: f32 = rng.random_range(80.0..300.0) * if rng.random() { 1.0 } else { -1.0 };
+            ch.qrm.push(QrmTone { freq_hz: freq + off, rel_db: rng.random_range(-12.0..0.0), wpm: rng.random_range(12.0..35.0), text: random_text(&mut rng, 30) });
         }
     }
-    if rng.gen_bool(0.25) {
-        ch.impulse_rate_hz = rng.gen_range(0.5..3.0);
+    if rng.random_bool(0.25) {
+        ch.impulse_rate_hz = rng.random_range(0.5..3.0);
     }
     let lead = 0.5f32;
     let pcm = Pcm { sr: 8000, samples: render_audio(&sp, &tone, &ch, 8000, lead).expect("render") };
-    let (bb, _) = baseband_tracked(&pcm, freq + rng.gen_range(-3.0..3.0));
+    let (bb, _) = baseband_tracked(&pcm, freq + rng.random_range(-3.0..3.0));
     let x = features(&bb);
     let nf = x.len() / NN_IN;
     // fraction of each frame the key is down
@@ -172,7 +172,7 @@ fn grad(net: &Net, x: &[f32], y: &[f32], g: &mut Net) -> f64 {
 fn init(rng: &mut StdRng) -> Net {
     let mut net = Net::zeros();
     let mut gauss = |s: f32| -> f32 {
-        let (u1, u2): (f32, f32) = (rng.gen::<f32>().max(1e-9), rng.gen());
+        let (u1, u2): (f32, f32) = (rng.random::<f32>().max(1e-9), rng.random());
         s * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos()
     };
     let s0 = (2.0 / (NN_IN * NN_K0) as f32).sqrt();
@@ -233,9 +233,9 @@ fn main() -> Result<()> {
         // windows: (clip, start)
         let picks: Vec<(usize, usize)> = (0..a.batch)
             .map(|_| {
-                let c = rng.gen_range(0..train.len());
+                let c = rng.random_range(0..train.len());
                 let n = train[c].y.len();
-                (c, if n > a.window { rng.gen_range(0..n - a.window) } else { 0 })
+                (c, if n > a.window { rng.random_range(0..n - a.window) } else { 0 })
             })
             .collect();
         let parts = par(picks.len(), |i| {
@@ -304,8 +304,8 @@ mod tests {
         let mut net = init(&mut rng);
         net.b0.iter_mut().for_each(|b| *b = 0.1);
         let n = 80;
-        let x: Vec<f32> = (0..n * NN_IN).map(|_| rng.gen_range(-2.0..2.0)).collect();
-        let y: Vec<f32> = (0..n).map(|_| rng.gen_range(0.0..1.0)).collect();
+        let x: Vec<f32> = (0..n * NN_IN).map(|_| rng.random_range(-2.0..2.0)).collect();
+        let y: Vec<f32> = (0..n).map(|_| rng.random_range(0.0..1.0)).collect();
         let mut g = Net::zeros();
         grad(&net, &x, &y, &mut g);
         let (p, gp) = (net.params(), g.params());
