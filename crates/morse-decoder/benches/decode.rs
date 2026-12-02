@@ -1,7 +1,8 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use morse_core::{encode, timeline, EncodeOpts, TimingParams};
 use morse_decoder::{decode_pcm, DecoderConfig, Pcm, StreamConfig, StreamDecoder};
 use morse_synth::{render_audio, ChannelParams, ToneParams};
+use std::hint::black_box;
 
 fn bench(c: &mut Criterion) {
     let text = "PARIS ".repeat(20); // 60 s at 20 WPM

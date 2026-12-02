@@ -13,6 +13,13 @@ backends of the optional `capture` feature are included).
   are compatible with distributing morse-rs under MIT; binaries that include
   them should ship this file. MPL-2.0 is file-level copyleft: changes to
   uniffi's own files would have to stay under MPL-2.0.
+- JVM bindings (`bindings/jvm`, versions in `gradle/libs.versions.toml`): at run
+  time JNA (`net.java.dev.jna:jna`, Apache-2.0 OR LGPL-2.1-or-later; it carries
+  its own native `jnidispatch` library) and the Kotlin standard library
+  (`org.jetbrains.kotlin:kotlin-stdlib` with `org.jetbrains:annotations`, both
+  Apache-2.0). The jars do not bundle them; users add them as dependencies. Build
+  and test only: Gradle and its wrapper jar (Apache-2.0), the Kotlin compiler
+  (Apache-2.0), JUnit (EPL-2.0).
 - `web/light/qrcode.js`: QR Code Generator for JavaScript, Copyright (c) 2009
   Kazuhiko Arase, MIT licence (header kept in the file).
 - Language packs `packs/*.mpk`: see `packs/LICENSE`. Eleven of them
@@ -30,6 +37,7 @@ backends of the optional `capture` feature are included).
 | crate | version | licence | used at |
 |---|---|---|---|
 | aho-corasick | 1.1.5 | Unlicense OR MIT | dev/test |
+| alloca | 0.4.0 | MIT | dev/test |
 | alsa | 0.11.0 | Apache-2.0/MIT | runtime |
 | alsa-sys | 0.4.0 | MIT | runtime |
 | anes | 0.1.6 | MIT OR Apache-2.0 | dev/test |
@@ -54,6 +62,7 @@ backends of the optional `capture` feature are included).
 | cargo-platform | 0.3.3 | MIT OR Apache-2.0 | runtime |
 | cargo_metadata | 0.23.1 | MIT | runtime |
 | cast | 0.3.0 | MIT OR Apache-2.0 | dev/test |
+| cc | 1.12.0 | MIT OR Apache-2.0 | dev/test |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | runtime |
 | ciborium | 0.2.2 | Apache-2.0 | runtime |
 | ciborium-io | 0.2.2 | Apache-2.0 | runtime |
@@ -67,8 +76,8 @@ backends of the optional `capture` feature are included).
 | combine | 4.6.9 | MIT | runtime |
 | coreaudio-rs | 0.14.2 | MIT/Apache-2.0 | runtime |
 | cpal | 0.18.2 | Apache-2.0 | runtime |
-| criterion | 0.5.1 | Apache-2.0 OR MIT | dev/test |
-| criterion-plot | 0.5.0 | MIT/Apache-2.0 | dev/test |
+| criterion | 0.8.2 | Apache-2.0 OR MIT | dev/test |
+| criterion-plot | 0.8.2 | Apache-2.0 OR MIT | dev/test |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | dev/test |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | dev/test |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | dev/test |
@@ -79,6 +88,7 @@ backends of the optional `capture` feature are included).
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | runtime |
 | errno | 0.3.15 | MIT OR Apache-2.0 | runtime |
 | fastrand | 2.5.0 | Apache-2.0 OR MIT | runtime |
+| find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | dev/test |
 | fs-err | 3.3.2 | MIT OR Apache-2.0 | runtime |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | runtime |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 | runtime |
@@ -89,12 +99,10 @@ backends of the optional `capture` feature are included).
 | half | 2.7.1 | MIT OR Apache-2.0 | runtime |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | runtime |
 | heck | 0.5.0 | MIT OR Apache-2.0 | runtime |
-| hermit-abi | 0.5.3 | MIT OR Apache-2.0 | dev/test |
 | hound | 3.5.1 | Apache-2.0 | runtime |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | runtime |
-| is-terminal | 0.4.17 | MIT | dev/test |
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 | runtime |
-| itertools | 0.10.5 | MIT/Apache-2.0 | dev/test |
+| itertools | 0.13.0 | MIT OR Apache-2.0 | dev/test |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | runtime |
 | jni | 0.22.4 | MIT OR Apache-2.0 | runtime |
 | jni-macros | 0.22.4 | MIT OR Apache-2.0 | runtime |
@@ -130,6 +138,7 @@ backends of the optional `capture` feature are included).
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | runtime |
 | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | runtime |
 | oorandom | 11.1.5 | MIT | dev/test |
+| page_size | 0.6.0 | MIT/Apache-2.0 | dev/test |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | runtime |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | runtime |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 | build |
@@ -172,6 +181,7 @@ backends of the optional `capture` feature are included).
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | runtime |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | runtime |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | runtime |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | dev/test |
 | simd_cesu8 | 1.2.0 | Apache-2.0 OR MIT | runtime |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | runtime |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 | runtime |
@@ -216,7 +226,10 @@ backends of the optional `capture` feature are included).
 | wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 | runtime |
 | web-sys | 0.3.107 | MIT OR Apache-2.0 | runtime |
 | weedle2 | 5.0.0 | MIT | runtime |
+| winapi | 0.3.9 | MIT/Apache-2.0 | dev/test |
+| winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | dev/test |
 | winapi-util | 0.1.11 | Unlicense OR MIT | runtime |
+| winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | dev/test |
 | windows | 0.62.2 | MIT OR Apache-2.0 | runtime |
 | windows-collections | 0.3.2 | MIT OR Apache-2.0 | runtime |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | runtime |

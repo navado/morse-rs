@@ -206,19 +206,34 @@ fn ffmpeg_audio(ffmpeg: &Path, file: &Path, cfg: &DecoderConfig, mode: MediumMod
     res
 }
 
-/// Decode any supported media file.
-pub fn decode_media(file: &Path, cfg: &DecoderConfig, mode: MediumMode) -> Result<MediaDecode> {
+/// Decode an audio track.
+pub fn from_pcm(pcm: &morse_decoder::Pcm, cfg: &DecoderConfig, mode: MediumMode) -> MediaDecode {
+    let (medium, r) = decode_pcm_as(pcm, cfg, mode);
+    MediaDecode { primary: r.clone(), source: "audio", video: None, tracks: Tracks { video: None, audio: Some(r) }, medium: Some(medium) }
+}
+
+/// Wrap a video-only decode.
+pub fn from_video(v: morse_decoder::VideoDecode) -> MediaDecode {
+    MediaDecode { primary: v.result.clone(), source: "video", video: Some(v.video), tracks: Tracks { video: Some(v.result), audio: None }, medium: None }
+}
+
+/// Decode any supported media file. `video_only` (`--medium light`) skips
+/// the soundtrack of a container.
+pub fn decode_media(file: &Path, cfg: &DecoderConfig, mode: MediumMode, video_only: bool) -> Result<MediaDecode> {
     if is_wav(file) {
-        let (medium, r) = decode_pcm_as(&read_wav(file)?, cfg, mode);
-        return Ok(MediaDecode { primary: r.clone(), source: "audio", video: None, tracks: Tracks { video: None, audio: Some(r) }, medium: Some(medium) });
+        anyhow::ensure!(!video_only, "--medium light needs video input, {} is audio", file.display());
+        return Ok(from_pcm(&read_wav(file)?, cfg, mode));
     }
     if is_y4m(file) {
-        let v = decode_y4m_file(file, cfg)?;
-        return Ok(MediaDecode { primary: v.result.clone(), source: "video", video: Some(v.video), tracks: Tracks { video: Some(v.result), audio: None }, medium: None });
+        return Ok(from_video(decode_y4m_file(file, cfg)?));
     }
     let ffmpeg =
         find_ffmpeg().with_context(|| format!("{} needs ffmpeg to decode (not found in PATH or MORSE_FFMPEG); install it, or convert to .wav / .y4m first", file.display()))?;
     let (has_v, has_a) = probe(&ffmpeg, file)?;
+    if video_only && !has_v {
+        bail!("{}: --medium light needs a video stream", file.display());
+    }
+    let has_a = has_a && !video_only;
     if !has_v && !has_a {
         bail!("{}: no audio or video stream", file.display());
     }

@@ -12,3 +12,7 @@
 *.mp4  binary
 *.gif  binary
 *.png  binary
+*.jar  binary
+
+# Windows batch files (the Gradle wrapper) need CRLF
+*.bat  text eol=crlf

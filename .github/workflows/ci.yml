@@ -164,6 +164,36 @@ jobs:
       - run: python -m pip install pytest
       - run: PYTHON=python scripts/build-bindings.sh --test c uniffi
 
+  jvm:
+    permissions:
+      contents: read
+    name: JVM bindings, Kotlin and Java (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "stable"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # checks bindings/jvm/gradle/wrapper/gradle-wrapper.jar against the
+      # checksums Gradle publishes; caches with the open-source provider
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          validate-wrappers: true
+          cache-provider: basic
+      - name: Gradle tests and both examples
+        run: scripts/build-bindings.sh --test jvm
+
   package:
     permissions:
       contents: read

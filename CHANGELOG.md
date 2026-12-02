@@ -56,10 +56,20 @@ First public release.
 
 ### Tools and bindings
 
-- `morse` CLI (`crates/morse-cli`): `decode`, `stream`, `listen` (microphone
-  with `--features capture`), `packs list`. `decode --freq HZ` pins a
-  channel, `decode --channels all|N` prints one line per channel, `stream
-  --freq HZ` locks on a given carrier.
+- `morse` CLI (`crates/morse-cli`): `decode`, `stream`, `encode`, `listen`
+  (microphone with `--features capture`), `packs list`. `decode --freq HZ`
+  pins a channel, `decode --channels all|N` prints one line per channel,
+  `stream --freq HZ` locks on a given carrier.
+- CLI pipes: `decode -` and `stream -` read stdin: WAV (also with the
+  unknown sizes a pipe writer puts in the header), Y4M video, or headerless
+  PCM with `--raw --rate N --format s16le|s32le|f32le|u8 --raw-channels N`.
+  `stream` reads in chunks with bounded memory, prints each event as it is
+  decoded, decodes Y4M through the live session, and finalises on end of
+  input or the first Ctrl-C. `--medium light` asks for video. `morse
+  encode` writes text as WAV, raw PCM or Y4M video of a flashing light to
+  stdout, word by word (`--wpm`, `--farnsworth`, `--freq`, `--volume`,
+  `--rate`, `--snr`, `--jitter`, `--table`, `--fps`, `--size`, `--pix`).
+  A closed stdout (`| head`) ends every command quietly with status 0.
 - Bindings:
   - C ABI (`libmorse`, `morse.h`), with `morse_pack_load`,
     `morse_pack_load_file` and `morse_abi_version`;
@@ -71,6 +81,12 @@ First public release.
     `md_last_error`, `md_out_len`, `md_load_pack` and `md_abi_version`, and
     `loadPack` in `morse.js`;
   - UniFFI (Swift, Kotlin), with `load_pack` and `loaded_packs`.
+  - JVM (`bindings/jvm`, Gradle): a Kotlin/Java jar over the UniFFI
+    interface with the native library inside (loaded by JNA from the jar),
+    a facade Java can call (`MorseRs`, `MorseStream`, `int` sample rates,
+    `long` segment ids, `MorseException`), a WAV reader, Kotlin and Java
+    examples, and JUnit tests on the shared fixtures, run in CI on Linux
+    and macOS.
 - All bindings accept sample rates 1000-384000 Hz and report others as
   errors, and can load language packs at run time.
 - Build profiles: `lite` (WebAssembly only; panics abort) and `mobile`
@@ -90,8 +106,9 @@ First public release.
 - MIT licence. Pack licences are in `packs/LICENSE` (some packs are
   CC BY-SA 4.0), and dependency licences in `THIRD_PARTY.md`.
 - CI on Linux, macOS and Windows. A release workflow runs the CI checks,
-  then builds the CLI, the C library, Python wheels and sdist and the wasm
-  bundle; it can be dry-run by hand without publishing.
+  then builds the CLI, the C library, Python wheels and sdist, the wasm
+  bundle, and JVM jars (one per platform and one with all five native
+  libraries); it can be dry-run by hand without publishing.
 - Linux CLI binaries come without microphone input (no ALSA needed) and as
   `-capture` variants that need `libasound.so.2`.
 - The `morse` CLI binary is `MIT AND CC-BY-SA-4.0 AND Unicode-3.0`, since it

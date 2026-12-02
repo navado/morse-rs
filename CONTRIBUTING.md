@@ -17,7 +17,7 @@ The bindings and web pages have their own tests:
 ```sh
 rustup target add wasm32-unknown-unknown
 scripts/build-wasm.sh --lite                 # web/*/morse.wasm and bindings/wasm/morse.wasm
-scripts/build-bindings.sh --test             # C, Python (maturin, pytest, numpy), wasm (node), UniFFI
+scripts/build-bindings.sh --test             # C, Python (maturin, pytest, numpy), wasm (node), UniFFI, JVM (JDK 17+)
 node web/live/test/live.test.mjs             # headless page test (playwright-core + Chromium)
 python3 scripts/third-party.py --check       # after changing dependencies
 ```

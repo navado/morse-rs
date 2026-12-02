@@ -1,19 +1,22 @@
 #!/bin/sh
 # Build (and with --test, test) the host bindings.
 #
-#   scripts/build-bindings.sh [--test] [c] [python] [wasm] [uniffi]   (default: all)
+#   scripts/build-bindings.sh [--test] [c] [python] [wasm] [uniffi] [jvm]   (default: all)
 #
 # Needs: cargo; cc (C test); for python a Python with `maturin` (and pytest,
 # numpy for --test), taken from $PYTHON or `python3`; for wasm a cargo whose
 # toolchain has wasm32-unknown-unknown ($WASM_CARGO, else $CARGO, else `cargo`) and node
-# for --test; cbindgen on PATH to regenerate bindings/c/include/morse.h
-# (otherwise the committed header is kept).
+# for --test; for jvm a JDK 17 or newer ($JAVA_HOME, else java/javac on PATH;
+# skipped without one; the Gradle wrapper fetches Gradle and Kotlin);
+# cbindgen on PATH to regenerate bindings/c/include/morse.h (otherwise the
+# committed header is kept).
 #
 # Outputs:
 #   target/release/libmorse.{a,dylib,so} + bindings/c/include/morse.h
 #   target/wheels/morse_rs-*.whl
 #   bindings/wasm/morse.wasm (lite profile) and target/.../release/morse_wasm.wasm
 #   bindings/uniffi/out/{python,swift,kotlin}/ (gitignored)
+#   bindings/jvm/morse-rs/build/libs/morse-rs-*.jar (host native library inside)
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -23,11 +26,11 @@ TARGETS=""
 for a in "$@"; do
   case "$a" in
     --test) TEST=1 ;;
-    c|python|wasm|uniffi) TARGETS="$TARGETS $a" ;;
+    c|python|wasm|uniffi|jvm) TARGETS="$TARGETS $a" ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
-[ -n "$TARGETS" ] || TARGETS="c python wasm uniffi"
+[ -n "$TARGETS" ] || TARGETS="c python wasm uniffi jvm"
 PYTHON=${PYTHON:-python3}
 WASM_CARGO=${WASM_CARGO:-${CARGO:-cargo}}
 
@@ -106,6 +109,37 @@ build_uniffi() {
       echo "swiftc not found: Swift smoke test skipped"
     fi
   fi
+}
+
+have_jdk() {
+  if [ -n "$JAVA_HOME" ]; then
+    [ -x "$JAVA_HOME/bin/javac" ]
+  else
+    # macOS has a /usr/bin/java stub that fails when no JDK is installed
+    java -version >/dev/null 2>&1 && javac -version >/dev/null 2>&1
+  fi
+}
+
+build_jvm() {
+  echo "== JVM (Kotlin and Java over UniFFI)"
+  if ! have_jdk; then
+    echo "no JDK found (set JAVA_HOME or put java and javac on PATH): JVM bindings skipped"
+    return 0
+  fi
+  G="bindings/jvm/gradlew -p bindings/jvm --console=plain"
+  if [ $TEST = 1 ]; then
+    fixtures
+    $G :morse-rs:test :examples:kotlin:installDist :examples:java:installDist
+    # the installed examples load the native library from the jar
+    for ex in kotlin java; do
+      OUT=$(bindings/jvm/examples/$ex/build/install/$ex/bin/$ex "$FIX/paris_20wpm_clean.wav")
+      echo "$OUT" | grep -E '^(morse|batch|stream text)'
+      echo "$OUT" | grep -qx 'stream text: PARIS CQ DE W1ABC K' || { echo "$ex example: unexpected output" >&2; exit 1; }
+    done
+  else
+    $G :morse-rs:jar :examples:kotlin:installDist :examples:java:installDist
+  fi
+  ls -l bindings/jvm/morse-rs/build/libs/morse-rs-*.jar
 }
 
 for t in $TARGETS; do "build_$t"; done
