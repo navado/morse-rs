@@ -7,7 +7,6 @@ edition.workspace = true
 # CC BY-SA 4.0 and zh.mpk holds Unicode Unihan data.
 license = "MIT AND CC-BY-SA-4.0 AND Unicode-3.0"
 repository.workspace = true
-homepage.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 readme = "../../README.md"

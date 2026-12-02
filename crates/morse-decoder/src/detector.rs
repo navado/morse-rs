@@ -526,10 +526,10 @@ pub fn event_evidence(events: &[KeyEvent], env: &Envelope, t0_s: f64, lv: &SoftL
             let i0 = (((e.start_s - t0_s) * rate).round().max(0.0) as usize).min(n);
             let i1 = (((e.start_s + e.dur_s - t0_s) * rate).round().max(0.0) as usize).min(n);
             let mut sum = 0.0f32;
-            for i in i0..i1 {
+            for (i, &v) in env.values.iter().enumerate().take(i1).skip(i0) {
                 let b = (((i as i64 + shift).max(0) as usize) / lv.block).min(nb - 1);
                 let (sg, a) = (lv.sigma[b] as f64, lv.mark[b] as f64);
-                let r = (env.values[i] as f64).min(SOFT_CLIP as f64 * a);
+                let r = (v as f64).min(SOFT_CLIP as f64 * a);
                 let s2 = sg * sg;
                 sum += ((-a * a / (2.0 * s2) + ln_i0(r * a / s2)) as f32).clamp(-8.0, 8.0);
             }

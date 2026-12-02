@@ -12,18 +12,24 @@ fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Directory holding the cdylib built for this test run: target/<profile>/deps
-/// or target/<profile>. The test binary sits in target/<profile>/deps, or,
-/// with cargo's newer build-dir layout, in
-/// target/<profile>/build/<pkg>/<hash>/out, so walk up from it.
+/// Directory holding the cdylib built for this test run. The test binary
+/// sits in target/<profile>/deps with the library next to it or in
+/// target/<profile>; with cargo's newer build-dir layout both live under
+/// target/<profile>/build/<pkg>/<hash>/out, in different <hash> dirs. Walk up
+/// from the test binary and take the newest library found.
 fn lib_dir() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let names = ["libmorse.dylib", "libmorse.so"];
-    exe.ancestors()
-        .skip(1)
-        .flat_map(|d| [d.to_path_buf(), d.join("deps")])
-        .find(|d| names.iter().any(|n| d.join(n).exists()))
-        .unwrap_or_else(|| panic!("libmorse not built near {}", exe.display()))
+    let mut dirs = Vec::new();
+    for d in exe.ancestors().skip(1) {
+        dirs.push(d.to_path_buf());
+        dirs.push(d.join("deps"));
+        if let Ok(rd) = std::fs::read_dir(d.join("build").join("morse-ffi")) {
+            dirs.extend(rd.flatten().map(|e| e.path().join("out")));
+        }
+    }
+    let modified = |d: &PathBuf| names.iter().filter_map(|n| std::fs::metadata(d.join(n)).ok()?.modified().ok()).max();
+    dirs.iter().filter_map(|d| Some((modified(d)?, d))).max_by_key(|(t, _)| *t).map(|(_, d)| d.clone()).unwrap_or_else(|| panic!("libmorse not built near {}", exe.display()))
 }
 
 fn tmp() -> PathBuf {
