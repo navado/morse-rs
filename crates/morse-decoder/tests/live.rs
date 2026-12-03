@@ -325,3 +325,26 @@ fn redecode_window_matches_batch_decode() {
     assert!(batch.starts_with(&text) && batch.len() - text.len() <= 1, "{text:?} vs {batch:?}");
     assert!(r.tokens[0].start_s >= 42.0 + LEAD as f64 - 0.02);
 }
+
+#[test]
+fn slow_light_at_low_frame_rate_recovers_its_polarity() {
+    // 8 WPM at 15 fps: the first search window holds a single word gap and
+    // reads the light as dark; the trace's word gaps must flip it back
+    let p = VideoParams { fps: 15.0, noise_std: 4.0, exposure_drift: 0.05, seed: 1000, roi: (50, 40, 12, 12), ..Default::default() };
+    let msg = "CQ CQ DE DL1ABC DL1ABC K CQ CQ DE DL1ABC DL1ABC K";
+    let f = render_frames(&spans(msg, TimingParams { wpm: 8.0, ..Default::default() }), &p, 3.0).unwrap();
+    let mut cfg = LiveConfig { sample_rate: 4000, redecode: false, background: false, fusion: false, ..Default::default() };
+    cfg.video.grid_w = 32;
+    let mut s = LiveSession::new(cfg);
+    let mut run = Run::new();
+    let mut pols = Vec::new();
+    for (k, fr) in f.iter().enumerate() {
+        s.push_frame((k as f64 + 0.5) / 15.0, fr, 160, 120);
+        let evs = s.poll();
+        pols.extend(evs.iter().filter_map(|e| if let LiveEvent::Light { polarity, .. } = e { Some(*polarity) } else { None }));
+        run.take(evs);
+    }
+    run.take(s.finish());
+    assert_eq!(pols.last(), Some(&morse_decoder::Polarity::Bright), "{pols:?}");
+    assert_eq!(run.host.final_text, msg);
+}

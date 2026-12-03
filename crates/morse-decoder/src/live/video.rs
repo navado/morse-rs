@@ -66,6 +66,9 @@ pub(crate) struct Roi {
     pub synth: ToneSynth,
     /// Last frame at which the levels showed keying.
     pub keyed_t: f64,
+    /// The polarity was confirmed on the trace (or flipped once).
+    pub pol_settled: bool,
+    pub pol_checked_t: f64,
 }
 
 pub(crate) enum Mode {
@@ -120,6 +123,31 @@ pub(crate) fn same_light(a: ([usize; 4], bool), b: ([usize; 4], bool)) -> bool {
         (2 * r[0]..=2 * (r[0] + r[2])).contains(&cx) && (2 * r[1]..=2 * (r[1] + r[3])).contains(&cy)
     };
     a.1 == b.1 && inside(a.0, b.0) && inside(b.0, a.0)
+}
+
+/// Key-down runs longer than 5 dits inside the trace, per polarity
+/// (bright, dark). Morse marks are 1 or 3 dits; read with the wrong
+/// polarity, every word gap (7 dits) becomes a mark. The dit is the
+/// 25th percentile of all run lengths (dits and element gaps are the
+/// most common runs in either polarity). `None` without levels or runs.
+pub(crate) fn long_marks(trace: &VecDeque<(f64, f32)>, lv: &Levels) -> Option<(usize, usize)> {
+    let mut runs: Vec<(bool, usize)> = Vec::new();
+    for &(_, b) in trace {
+        let on = lv.amp(b, false) >= 0.5;
+        match runs.last_mut() {
+            Some(r) if r.0 == on => r.1 += 1,
+            _ => runs.push((on, 1)),
+        }
+    }
+    if runs.len() < 8 {
+        return None;
+    }
+    let inner = &runs[1..runs.len() - 1];
+    let mut lens: Vec<usize> = inner.iter().map(|r| r.1).collect();
+    lens.sort_unstable();
+    let dit = lens[lens.len() / 4].max(1) as f32;
+    let count = |on: bool| inner.iter().filter(|r| r.0 == on && r.1 as f32 > 5.0 * dit).count();
+    Some((count(true), count(false)))
 }
 
 /// Brightness trace to tone: levels over the whole trace, synthesised from
