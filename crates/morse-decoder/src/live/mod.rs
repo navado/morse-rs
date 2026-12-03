@@ -47,7 +47,7 @@ pub use track::Word;
 
 use buffers::{dither, Levels, Resampler, SampleRing, ToneSynth};
 use track::Track;
-use video::{same_light, trace_tone, Mode, Roi, Shape, VideoIn};
+use video::{long_marks, same_light, trace_tone, Mode, Roi, Shape, VideoIn};
 
 use crate::stream::{StreamConfig, StreamStats};
 use crate::types::{DecoderConfig, Pcm, Status};
@@ -512,6 +512,7 @@ impl LiveSession {
         let g = shape.grid(luma);
         let fps = vin.fps();
         let mut lost = false;
+        let mut flip = false;
         match &mut vin.mode {
             Mode::Grid(frames) => {
                 frames.push_back((t, g));
@@ -556,7 +557,25 @@ impl LiveSession {
                     self.out.push(LiveEvent::Gap { t, source: Source::Video, gap_s: g });
                 }
                 lost = t - r.keyed_t > cfg.video.lost_after_s;
+                // the search reads polarity from a few seconds; recheck it on
+                // the growing trace until word gaps settle it
+                if !r.pol_settled && t - r.pol_checked_t >= cfg.video.discover_every_s {
+                    r.pol_checked_t = t;
+                    if let Some((bright, dark)) = lv.and_then(|l| long_marks(&r.trace, &l)) {
+                        let (cur, other) = if r.dark { (dark, bright) } else { (bright, dark) };
+                        if cur >= 2 && other == 0 {
+                            flip = true;
+                        } else if other >= 2 && cur == 0 {
+                            r.pol_settled = true;
+                        }
+                    }
+                }
             }
+        }
+        if flip {
+            self.flip_polarity();
+            self.step();
+            return;
         }
         if lost {
             vin.mode = Mode::Grid(VecDeque::new());
@@ -742,9 +761,41 @@ impl LiveSession {
             x.extend(synth.push(t, levels.map_or(0.0, |l| l.amp(b, dark))).0);
         }
         let px = roi_px(&vin.shape, roi);
-        vin.mode = Mode::Roi(Box::new(Roi { roi, dark, trace, levels, levels_t: t_last, synth, keyed_t: t_last }));
+        vin.mode = Mode::Roi(Box::new(Roi { roi, dark, trace, levels, levels_t: t_last, synth, keyed_t: t_last, pol_settled: false, pol_checked_t: t_last }));
         match &mut self.video {
             Some(tr) => tr.restart(&cfg, t_first, &mut self.out),
+            None => self.video = Some(Track::new(Source::Video, cfg.sample_rate, &cfg, t_first)),
+        }
+        let tr = self.video.as_mut().expect("video track");
+        tr.push(&x, &cfg, &mut self.out);
+        self.out.push(LiveEvent::Light { t: t_last, roi: px, polarity: pol });
+        if cfg.redecode {
+            tr.fired(t_last);
+            self.submit_redecode(Source::Video, RedecodeReason::Light);
+        }
+    }
+
+    /// The light's polarity was wrong: rebuild its tone from the trace in
+    /// the other polarity and restart the video track on it.
+    fn flip_polarity(&mut self) {
+        let cfg = self.cfg;
+        let Some(vin) = self.vin.as_mut() else { return };
+        let shape = vin.shape;
+        let Mode::Roi(r) = &mut vin.mode else { return };
+        r.dark = !r.dark;
+        r.pol_settled = true;
+        let Some(t_first) = r.trace.front().map(|p| p.0) else { return };
+        let t_last = r.trace.back().map_or(t_first, |p| p.0);
+        let mut synth = ToneSynth::new(t_first, cfg.sample_rate, cfg.video.tone_hz, cfg.max_fill_s);
+        let mut x = Vec::new();
+        for &(t, b) in &r.trace {
+            x.extend(synth.push(t, r.levels.map_or(0.0, |l| l.amp(b, r.dark))).0);
+        }
+        r.synth = synth;
+        let pol = if r.dark { Polarity::Dark } else { Polarity::Bright };
+        let px = roi_px(&shape, r.roi);
+        match &mut self.video {
+            Some(tr) => tr.reset_from(&cfg, t_first),
             None => self.video = Some(Track::new(Source::Video, cfg.sample_rate, &cfg, t_first)),
         }
         let tr = self.video.as_mut().expect("video track");

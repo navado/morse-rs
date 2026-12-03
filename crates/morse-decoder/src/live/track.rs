@@ -110,6 +110,18 @@ impl Track {
         self.status = None;
     }
 
+    /// A fresh decoder from shared time `origin`, dropping what the old
+    /// one read from there on (it read the light in the wrong polarity).
+    pub fn reset_from(&mut self, cfg: &LiveConfig, origin: f64) {
+        self.dec = StreamDecoder::new(self.sr, cfg.stream);
+        self.live.clear();
+        self.finals.retain(|x| x.end < origin);
+        self.ov = None;
+        self.origin = origin;
+        self.n = 0;
+        self.status = None;
+    }
+
     pub fn now(&self) -> f64 {
         self.origin + self.n as f64 / self.sr as f64
     }

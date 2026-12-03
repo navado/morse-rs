@@ -1,0 +1,41 @@
+[package]
+name = "morse-esp32s3"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Runs the morse-rs audio and video decoders on an ESP32-S3 and reports speed and memory"
+
+# Standalone: built with the Espressif Rust toolchain, not part of the workspace.
+[workspace]
+
+[dependencies]
+morse-decoder = { path = "../../crates/morse-decoder" }
+esp-idf-svc = "0.54"
+log = "0.4"
+
+[features]
+# live decoding from the board camera after the benchmarks
+camera = []
+# ESP32-S3-EYE camera pins (default: Seeed XIAO ESP32S3 Sense)
+s3eye = ["camera"]
+
+# the esp32-camera driver, from the Espressif component registry
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp32-camera", version = "^2.0" }
+bindings_header = "components/bindings.h"
+bindings_module = "camera"
+
+[build-dependencies]
+embuild = "0.33"
+morse-core = { path = "../../crates/morse-core" }
+morse-synth = { path = "../../crates/morse-synth" }
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+opt-level = "s"
